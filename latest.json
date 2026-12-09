@@ -1,0 +1,9 @@
+{
+  "versionCode": 200,
+  "versionName": "2.0.0",
+  "downloadUrl": "https://ywcx.nyqking.top/lite/TronClass-Lite-2.0.0.apk",
+  "sha256": "a9874ebdd4b3c1fe662ec004ed1981ba6a103ef33a63a98f51afd7257a30dfd6",
+  "publishedAt": "2026-11-27",
+  "force": false,
+  "changelog": "• 新增应用内检查最新版、下载进度与一键安装能力\n• 修复课程出勤率统计，精准同步官方个人考勤明细（含缺勤、迟到、早退与请假）\n• 课程内部升级六宫格模块，新增测试、讨论发帖回帖、问卷互动与点名统计\n• 精简底部三栏悬浮 Dock，按温润纸感与液态玻璃设计体系全面打磨\n• 修复扫码返回闪烁、公告插图占位符及放大预览二维自由平移"
+}

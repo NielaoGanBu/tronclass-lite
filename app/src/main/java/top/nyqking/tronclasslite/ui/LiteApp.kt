@@ -1,0 +1,856 @@
+package top.nyqking.tronclasslite.ui
+
+import android.webkit.CookieManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import top.nyqking.tronclasslite.BuildConfig
+import top.nyqking.tronclasslite.data.ActivityItem
+import top.nyqking.tronclasslite.data.AppUpdateInfo
+import top.nyqking.tronclasslite.data.AppUpdater
+import top.nyqking.tronclasslite.data.BulletinItem
+import top.nyqking.tronclasslite.data.Course
+import top.nyqking.tronclasslite.data.Fmt
+import top.nyqking.tronclasslite.data.ForumCategoryItem
+import top.nyqking.tronclasslite.data.ForumTopicItem
+import top.nyqking.tronclasslite.data.RollcallItem
+import top.nyqking.tronclasslite.data.Semester
+import top.nyqking.tronclasslite.data.SessionExpiredException
+import top.nyqking.tronclasslite.data.Store
+import top.nyqking.tronclasslite.data.TodoItem
+import top.nyqking.tronclasslite.data.TronClassApi
+import top.nyqking.tronclasslite.data.UpdateCheckResult
+import top.nyqking.tronclasslite.data.UserInfo
+import kotlin.math.abs
+
+sealed interface Route {
+    data object Home : Route
+    data class CoursePage(val course: Course) : Route
+    data class ActivityPage(
+        val activityId: Long,
+        val courseId: Long,
+        val courseName: String,
+        val initial: ActivityItem? = null,
+    ) : Route
+    data class BulletinPage(val bulletin: BulletinItem) : Route
+    data class ForumCategoryPage(
+        val courseId: Long,
+        val courseName: String,
+        val category: ForumCategoryItem,
+    ) : Route
+    data class TopicDetailPage(
+        val courseId: Long,
+        val courseName: String,
+        val topic: ForumTopicItem,
+    ) : Route
+    data class WebPortalPage(
+        val title: String,
+        val subtitle: String,
+        val url: String,
+    ) : Route
+    data class ScanPage(val target: ScanTarget) : Route
+}
+
+sealed interface ScanTarget {
+    data object Smart : ScanTarget
+    data class RollcallQr(val rollcallId: Long, val courseName: String) : ScanTarget
+}
+
+class AppState(val store: Store) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val api = TronClassApi(store)
+
+    var booting by mutableStateOf(true)
+    var user by mutableStateOf<UserInfo?>(null)
+    var sessionExpired by mutableStateOf(false)
+    var themeMode by mutableStateOf(store.themeMode)
+
+    var tab by mutableStateOf(LiteTab.Rollcall)
+    var backStack by mutableStateOf<List<Route>>(listOf(Route.Home))
+    var navigatingBack by mutableStateOf(false)
+
+    var semesters by mutableStateOf<List<Semester>>(emptyList())
+    var selectedSemesterId by mutableStateOf<Long?>(null)
+    var courses by mutableStateOf<List<Course>>(emptyList())
+    var todos by mutableStateOf<List<TodoItem>>(emptyList())
+    var rollcalls by mutableStateOf<List<RollcallItem>>(emptyList())
+
+    var loadingCore by mutableStateOf(false)
+    var loadingRollcalls by mutableStateOf(false)
+    var hasLoadedRollcalls by mutableStateOf(false)
+    private var rollcallInFlight = false
+    var notice by mutableStateOf<String?>(null)
+
+    var updateUrl by mutableStateOf(store.updateUrl)
+    var checkingUpdate by mutableStateOf(false)
+    var availableUpdate by mutableStateOf<AppUpdateInfo?>(null)
+    var showUpdateSheet by mutableStateOf(false)
+    var lastUpdateStatus by mutableStateOf<String?>(null)
+
+    val currentRoute: Route get() = backStack.lastOrNull() ?: Route.Home
+
+    fun start() {
+        scope.launch {
+            booting = true
+            val ok = if (store.cookie.isNotBlank()) {
+                runCatching { api.verifySession() }.getOrNull()
+            } else {
+                null
+            }
+            if (ok != null) {
+                user = ok
+                refreshAll()
+            }
+            booting = false
+        }
+    }
+
+    fun onAuthenticated(info: UserInfo) {
+        user = info
+        sessionExpired = false
+        backStack = listOf(Route.Home)
+        tab = LiteTab.Rollcall
+        showNotice("欢迎回来，${info.name}")
+        refreshAll()
+    }
+
+    fun logout() {
+        CookieManager.getInstance().removeAllCookies(null)
+        CookieManager.getInstance().flush()
+        store.clearSession()
+        user = null
+        courses = emptyList()
+        todos = emptyList()
+        rollcalls = emptyList()
+        hasLoadedRollcalls = false
+        backStack = listOf(Route.Home)
+        sessionExpired = false
+    }
+
+    fun updateTheme(mode: String) {
+        store.themeMode = mode
+        themeMode = mode
+    }
+
+    fun updateSourceUrl(url: String) {
+        store.updateUrl = url
+        updateUrl = store.updateUrl
+        lastUpdateStatus = null
+    }
+
+    fun checkUpdate(silent: Boolean = false) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        scope.launch {
+            try {
+                when (val res = AppUpdater.check(store.updateUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)) {
+                    is UpdateCheckResult.Available -> {
+                        availableUpdate = res.info
+                        lastUpdateStatus = "发现新版本 v${res.info.versionName}"
+                        val skipped = silent && !res.info.force && store.ignoredUpdateVersion == res.info.versionName
+                        if (!skipped) {
+                            showUpdateSheet = true
+                        }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        availableUpdate = null
+                        lastUpdateStatus = "已是最新版 v${res.currentVersionName}"
+                        if (!silent) {
+                            showNotice("当前已是最新版 v${res.currentVersionName}")
+                        }
+                    }
+                    is UpdateCheckResult.Failed -> {
+                        if (!silent) {
+                            lastUpdateStatus = res.message
+                            showNotice(res.message)
+                        }
+                    }
+                }
+            } finally {
+                checkingUpdate = false
+            }
+        }
+    }
+
+    fun showNotice(msg: String) {
+        notice = msg
+    }
+
+    fun push(route: Route) {
+        navigatingBack = false
+        backStack = backStack + route
+    }
+
+    fun pop(): Boolean {
+        if (backStack.size <= 1) return false
+        navigatingBack = true
+        backStack = backStack.dropLast(1)
+        return true
+    }
+
+    fun openCourse(course: Course) = push(Route.CoursePage(course))
+
+    fun openActivity(activityId: Long, courseId: Long, courseName: String, initial: ActivityItem? = null) =
+        push(Route.ActivityPage(activityId, courseId, courseName, initial))
+
+    fun openBulletin(bulletin: BulletinItem) = push(Route.BulletinPage(bulletin))
+
+    fun openForumCategory(courseId: Long, courseName: String, category: ForumCategoryItem) =
+        push(Route.ForumCategoryPage(courseId, courseName, category))
+
+    fun openTopic(courseId: Long, courseName: String, topic: ForumTopicItem) =
+        push(Route.TopicDetailPage(courseId, courseName, topic))
+
+    fun openWebPortal(title: String, subtitle: String, url: String) =
+        push(Route.WebPortalPage(title, subtitle, url))
+
+    fun jumpToRollcallTab() {
+        navigatingBack = true
+        backStack = listOf(Route.Home)
+        tab = LiteTab.Rollcall
+        loadRollcalls(quiet = false)
+    }
+
+    fun openScan(target: ScanTarget) = push(Route.ScanPage(target))
+
+    fun refreshAll() {
+        if (user == null) return
+        scope.launch {
+            loadingCore = true
+            try {
+                val semDeferred = async { api.semesters() }
+                val todoDeferred = async { api.todos() }
+
+                val sems = semDeferred.await()
+                if (semesters != sems) semesters = sems
+                val activeSem = selectedSemesterId ?: sems.firstOrNull { it.isActive }?.id ?: sems.firstOrNull()?.id
+                selectedSemesterId = activeSem
+
+                val crs = api.courses(activeSem)
+                if (courses != crs) courses = crs
+                val nextTodos = todoDeferred.await()
+                if (todos != nextTodos) todos = nextTodos
+                loadRollcalls(quiet = true)
+            } catch (_: SessionExpiredException) {
+                handleExpired()
+            } catch (e: Exception) {
+                showNotice(e.message ?: "刷新失败")
+            } finally {
+                loadingCore = false
+            }
+        }
+    }
+
+    fun switchSemester(semId: Long) {
+        if (semId == selectedSemesterId) return
+        selectedSemesterId = semId
+        scope.launch {
+            loadingCore = true
+            try {
+                val crs = api.courses(semId)
+                if (courses != crs) courses = crs
+                loadRollcalls(quiet = true)
+            } catch (_: SessionExpiredException) {
+                handleExpired()
+            } catch (e: Exception) {
+                showNotice(e.message ?: "切换学期失败")
+            } finally {
+                loadingCore = false
+            }
+        }
+    }
+
+    fun loadRollcalls(quiet: Boolean = false) {
+        if (user == null || rollcallInFlight) return
+        rollcallInFlight = true
+        scope.launch {
+            if (!quiet || !hasLoadedRollcalls) loadingRollcalls = true
+            try {
+                val beforeLive = rollcalls
+                    .filter { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
+                    .map { it.id }
+                    .toSet()
+                val next = api.todayRollcalls(courses, forceScan = !quiet)
+                val fresh = next.firstOrNull {
+                    Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS && it.id !in beforeLive
+                }
+                if (fresh != null && rollcalls.isNotEmpty()) {
+                    showNotice("新点名：${fresh.courseName}")
+                }
+                if (rollcalls != next) {
+                    rollcalls = next
+                }
+            } catch (_: SessionExpiredException) {
+                handleExpired()
+            } catch (e: Exception) {
+                if (!quiet) showNotice(e.message ?: "刷新点名失败")
+            } finally {
+                hasLoadedRollcalls = true
+                loadingRollcalls = false
+                rollcallInFlight = false
+            }
+        }
+    }
+
+    private fun handleExpired() {
+        store.clearSession()
+        user = null
+        sessionExpired = true
+        hasLoadedRollcalls = false
+        backStack = listOf(Route.Home)
+    }
+
+    fun dispose() = scope.cancel()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TronClassLiteRoot(store: Store) {
+    val app = remember { AppState(store) }
+    val rootScope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) { app.start() }
+    LaunchedEffect(app.booting) {
+        if (!app.booting) app.checkUpdate(silent = true)
+    }
+    DisposableEffect(Unit) { onDispose { app.dispose() } }
+
+    // 停在主页时每 4 秒静默轮询一次今日点名（数据无变化时不重排 UI）
+    LaunchedEffect(app.user, app.courses) {
+        if (app.user == null) return@LaunchedEffect
+        while (isActive) {
+            delay(4_000)
+            if (app.currentRoute == Route.Home) {
+                app.loadRollcalls(quiet = true)
+            }
+        }
+    }
+
+    LaunchedEffect(app.notice) {
+        if (app.notice != null) {
+            delay(2_600)
+            app.notice = null
+        }
+    }
+
+    TronClassLiteTheme(themeMode = app.themeMode) {
+        val p = LocalLiteColors.current
+        var showSettings by remember { mutableStateOf(false) }
+        var showUpdateSourceDialog by remember { mutableStateOf(false) }
+
+        BackHandler(enabled = app.backStack.size > 1) {
+            app.pop()
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(p.canvas),
+        ) {
+            when {
+                app.booting -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("畅课 Lite", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                            Spacer(Modifier.height(6.dp))
+                            Text("正在校验学校会话…", style = MaterialTheme.typography.bodySmall, color = p.ink3)
+                        }
+                    }
+                }
+
+                app.user == null -> {
+                    LoginScreen(app)
+                }
+
+                else -> {
+                    val pagerState = rememberPagerState(
+                        initialPage = app.tab.ordinal,
+                        pageCount = { LiteTab.entries.size },
+                    )
+
+                    LaunchedEffect(app.tab) {
+                        if (pagerState.currentPage != app.tab.ordinal && !pagerState.isScrollInProgress) {
+                            pagerState.animateScrollToPage(
+                                page = app.tab.ordinal,
+                                animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f),
+                            )
+                        }
+                    }
+
+                    LaunchedEffect(pagerState.settledPage) {
+                        val settled = LiteTab.entries.getOrNull(pagerState.settledPage)
+                        if (settled != null && app.tab != settled) {
+                            app.tab = settled
+                        }
+                    }
+
+                    val activeScan = app.currentRoute as? Route.ScanPage
+                    val baseRoute = if (activeScan != null) {
+                        app.backStack.dropLast(1).lastOrNull() ?: Route.Home
+                    } else {
+                        app.currentRoute
+                    }
+                    var lastScanTarget by remember { mutableStateOf<ScanTarget>(ScanTarget.Smart) }
+                    if (activeScan != null) {
+                        lastScanTarget = activeScan.target
+                    }
+
+                    // 全页面弹簧视差前进/返回转场动画（扫码页以叠加浮层切换，避免底层首页卸载重建闪烁）
+                    AnimatedContent(
+                        targetState = baseRoute,
+                        transitionSpec = {
+                            val slideSpec = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 420f)
+                            if (app.navigatingBack) {
+                                (slideInHorizontally(slideSpec) { -it / 6 } +
+                                    scaleIn(initialScale = 0.96f, animationSpec = spring(0.86f, 420f)) +
+                                    fadeIn(tween(200)))
+                                    .togetherWith(
+                                        slideOutHorizontally(tween(220)) { it / 3 } +
+                                            scaleOut(targetScale = 0.97f, animationSpec = tween(200)) +
+                                            fadeOut(tween(170)),
+                                    )
+                            } else {
+                                (slideInHorizontally(slideSpec) { it / 3 } +
+                                    scaleIn(initialScale = 0.97f, animationSpec = spring(0.86f, 420f)) +
+                                    fadeIn(tween(200)))
+                                    .togetherWith(
+                                        slideOutHorizontally(tween(220)) { -it / 6 } +
+                                            scaleOut(targetScale = 0.96f, animationSpec = tween(200)) +
+                                            fadeOut(tween(170)),
+                                    )
+                            }
+                        },
+                        label = "route_transition",
+                    ) { route ->
+                        when (route) {
+                            Route.Home -> {
+                                val liveCount = app.rollcalls.count {
+                                    Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS
+                                }
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        GlassTopBar(
+                                            title = app.tab.label,
+                                            subtitle = "${app.user?.name.orEmpty()} · 直连学校",
+                                            actions = {
+                                                GlassIconButton(
+                                                    icon = LiteIcon.Scan,
+                                                    onClick = { app.openScan(ScanTarget.Smart) },
+                                                )
+                                                GlassIconButton(
+                                                    icon = LiteIcon.Refresh,
+                                                    spinning = app.loadingCore || app.loadingRollcalls,
+                                                    onClick = { app.refreshAll() },
+                                                )
+                                                Box(contentAlignment = Alignment.TopEnd) {
+                                                    GlassIconButton(
+                                                        icon = LiteIcon.Settings,
+                                                        onClick = { showSettings = true },
+                                                    )
+                                                    if (app.availableUpdate != null) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .offset(x = (-2).dp, y = 2.dp)
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(p.signal),
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                        )
+
+                                        // 全屏左右跟手滑动切页 + 景深微缩放，与底部悬浮 Dock 1:1 联动
+                                        HorizontalPager(
+                                            state = pagerState,
+                                            beyondViewportPageCount = 1,
+                                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        ) { page ->
+                                            val pageOffset = abs(
+                                                (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction,
+                                            ).coerceIn(0f, 1f)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        val s = 1f - 0.032f * pageOffset
+                                                        scaleX = s
+                                                        scaleY = s
+                                                        alpha = 1f - 0.14f * pageOffset
+                                                    },
+                                            ) {
+                                                when (LiteTab.entries[page]) {
+                                                    LiteTab.Rollcall -> RollcallScreen(app)
+                                                    LiteTab.Tasks -> TasksScreen(app)
+                                                    LiteTab.Courses -> CoursesScreen(app)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    val pagerProgress = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                    LiquidGlassDock(
+                                        selected = app.tab,
+                                        liveRollcallCount = liveCount,
+                                        todoCount = app.todos.size,
+                                        externalProgress = pagerProgress,
+                                        onSelect = { nextTab ->
+                                            app.tab = nextTab
+                                            rootScope.launch {
+                                                pagerState.animateScrollToPage(
+                                                    page = nextTab.ordinal,
+                                                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f),
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.align(Alignment.BottomCenter),
+                                    )
+                                }
+                            }
+
+                            is Route.CoursePage -> {
+                                InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                    CourseDetailScreen(app, route.course) { app.pop() }
+                                }
+                            }
+
+                            is Route.ActivityPage -> {
+                                InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                    ActivityDetailScreen(
+                                        app = app,
+                                        activityId = route.activityId,
+                                        courseId = route.courseId,
+                                        courseName = route.courseName,
+                                        initialActivity = route.initial,
+                                        onBack = { app.pop() },
+                                    )
+                                }
+                            }
+
+                            is Route.BulletinPage -> {
+                                InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                    BulletinDetailScreen(app, route.bulletin) { app.pop() }
+                                }
+                            }
+
+                            is Route.ForumCategoryPage -> {
+                                InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                    ForumCategoryScreen(
+                                        app = app,
+                                        courseId = route.courseId,
+                                        courseName = route.courseName,
+                                        category = route.category,
+                                        onBack = { app.pop() },
+                                    )
+                                }
+                            }
+
+                            is Route.TopicDetailPage -> {
+                                InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                    TopicDetailScreen(
+                                        app = app,
+                                        courseId = route.courseId,
+                                        courseName = route.courseName,
+                                        initialTopic = route.topic,
+                                        onBack = { app.pop() },
+                                    )
+                                }
+                            }
+
+                            is Route.WebPortalPage -> {
+                                InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                    WebPortalScreen(
+                                        app = app,
+                                        title = route.title,
+                                        subtitle = route.subtitle,
+                                        url = route.url,
+                                        onBack = { app.pop() },
+                                    )
+                                }
+                            }
+
+                            is Route.ScanPage -> Unit
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = activeScan != null,
+                        enter = fadeIn(tween(200)) + slideInVertically(
+                            spring(dampingRatio = 0.88f, stiffness = 420f),
+                        ) { it / 10 },
+                        exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 10 },
+                    ) {
+                        ScanScreen(app, lastScanTarget) { app.pop() }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = app.notice != null,
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 56.dp, start = 20.dp, end = 20.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = p.ink,
+                    shadowElevation = 10.dp,
+                ) {
+                    Text(
+                        text = app.notice.orEmpty(),
+                        color = p.canvas,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    )
+                }
+            }
+        }
+
+        if (showSettings) {
+            ModalBottomSheet(
+                onDismissRequest = { showSettings = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = p.card,
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text("设置与账号", style = MaterialTheme.typography.titleLarge, color = p.ink)
+                    Surface(shape = RoundedCornerShape(14.dp), color = p.cardAlt) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                            Text("当前用户：${app.user?.name.orEmpty()}（ID ${app.user?.id ?: 0}）", color = p.ink, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Text("直连地址：${app.store.baseUrl}", color = p.ink3, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    Text("外观主题", style = MaterialTheme.typography.titleSmall, color = p.ink)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("auto" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (mode, label) ->
+                            val selected = app.themeMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) p.primary else p.cardAlt)
+                                    .springClickable { app.updateTheme(mode) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) p.onPrimary else p.ink2,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.cardAlt,
+                        border = BorderStroke(0.75.dp, p.line),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "畅课 Lite v${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = p.ink,
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = app.lastUpdateStatus ?: "Build ${BuildConfig.VERSION_CODE} · 点击检查最新版",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (app.availableUpdate != null) p.signal else p.ink3,
+                                    )
+                                }
+                                if (app.availableUpdate != null) {
+                                    GlassBadge("有新版", Color.White, p.signal)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(p.primary)
+                                        .springClickable(enabled = !app.checkingUpdate) {
+                                            if (app.availableUpdate != null) {
+                                                showSettings = false
+                                                app.showUpdateSheet = true
+                                            } else {
+                                                app.checkUpdate(silent = false)
+                                            }
+                                        }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (app.checkingUpdate) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(13.dp),
+                                                strokeWidth = 1.7.dp,
+                                                color = p.onPrimary,
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        Text(
+                                            text = when {
+                                                app.checkingUpdate -> "检查中…"
+                                                app.availableUpdate != null -> "升级 v${app.availableUpdate!!.versionName}"
+                                                else -> "检查最新版"
+                                            },
+                                            color = p.onPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = p.card,
+                                    border = BorderStroke(0.75.dp, p.line),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .springClickable { showUpdateSourceDialog = true },
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 9.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "更新源设置",
+                                            color = p.ink2,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showSettings = false
+                            app.logout()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Text("退出当前学校账号", color = p.signal, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+        }
+
+        if (showUpdateSourceDialog) {
+            UpdateSourceDialog(
+                currentUrl = app.updateUrl,
+                onDismiss = { showUpdateSourceDialog = false },
+                onSave = { nextUrl ->
+                    app.updateSourceUrl(nextUrl)
+                    showUpdateSourceDialog = false
+                    app.checkUpdate(silent = false)
+                },
+            )
+        }
+
+        val pendingUpdate = app.availableUpdate
+        if (app.showUpdateSheet && pendingUpdate != null) {
+            UpdateModalSheet(
+                app = app,
+                info = pendingUpdate,
+                onDismiss = { app.showUpdateSheet = false },
+            )
+        }
+    }
+}

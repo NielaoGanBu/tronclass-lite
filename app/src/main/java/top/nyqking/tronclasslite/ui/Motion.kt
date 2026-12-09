@@ -1,0 +1,737 @@
+package top.nyqking.tronclasslite.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalOverscrollFactory
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sign
+
+/**
+ * 课表同款不对称弹簧按压：按下干脆、松手欠阻尼 Q 弹回弹，并支持轻触觉反馈。
+ */
+fun Modifier.springClickable(
+    enabled: Boolean = true,
+    scaleTarget: Float = 0.958f,
+    haptic: Boolean = true,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val hapticFeedback = LocalHapticFeedback.current
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) scaleTarget else 1f,
+        animationSpec = if (pressed) {
+            spring(dampingRatio = 0.9f, stiffness = 950f)
+        } else {
+            spring(dampingRatio = 0.46f, stiffness = 420f)
+        },
+        label = "press_scale",
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            onClick = {
+                if (haptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        )
+}
+
+/**
+ * 多卡片级联惯性弹性状态（参考课表 App ElasticScrollState）：
+ * 仅消费纵向滚动与越界拖拽，绝不干扰 HorizontalPager 横向切页手势。
+ */
+@Stable
+class LiteElasticScrollState {
+    var overscrollY by mutableFloatStateOf(0f)
+        internal set
+    var scrollImpulse by mutableFloatStateOf(0f)
+        internal set
+    var isDraggingEdge by mutableStateOf(false)
+        internal set
+    var lastPullSign by mutableFloatStateOf(1f)
+        internal set
+}
+
+val LocalLiteElasticScroll = compositionLocalOf<LiteElasticScrollState?> { null }
+
+@Composable
+fun LiteElasticOverscrollBox(
+    modifier: Modifier = Modifier,
+    maxPullDp: Dp = 110.dp,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val maxPullPx = with(density) { maxPullDp.toPx() }
+    val maxImpulsePx = with(density) { 15.dp.toPx() }
+    val state = remember { LiteElasticScrollState() }
+    val overscrollAnim = remember { Animatable(0f) }
+    var impulseDecayJob by remember { mutableStateOf<Job?>(null) }
+
+    fun releaseEdge() {
+        state.isDraggingEdge = false
+        if (abs(state.overscrollY) > 0.5f) {
+            scope.launch {
+                overscrollAnim.snapTo(state.overscrollY)
+                overscrollAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 320f),
+                ) {
+                    state.overscrollY = value
+                }
+            }
+        }
+    }
+
+    fun scheduleImpulseDecay() {
+        impulseDecayJob?.cancel()
+        impulseDecayJob = scope.launch {
+            delay(55)
+            state.scrollImpulse = 0f
+        }
+    }
+
+    val connection = remember(maxPullPx, maxImpulsePx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val cur = state.overscrollY
+                if (source == NestedScrollSource.UserInput && cur != 0f && available.y != 0f) {
+                    if ((cur > 0f && available.y < 0f) || (cur < 0f && available.y > 0f)) {
+                        val next = if (cur > 0f) (cur + available.y).coerceAtLeast(0f) else (cur + available.y).coerceAtMost(0f)
+                        val consumedY = next - cur
+                        state.overscrollY = next
+                        if (next == 0f) state.isDraggingEdge = false
+                        return Offset(0f, consumedY)
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (abs(consumed.y) > 0.5f && state.overscrollY == 0f) {
+                    val push = (consumed.y * 0.22f).coerceIn(-maxImpulsePx, maxImpulsePx)
+                    state.scrollImpulse = (state.scrollImpulse * 0.55f + push * 0.45f)
+                        .coerceIn(-maxImpulsePx, maxImpulsePx)
+                    state.lastPullSign = if (consumed.y > 0f) 1f else -1f
+                    scheduleImpulseDecay()
+                }
+
+                if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                    state.isDraggingEdge = true
+                    state.scrollImpulse = 0f
+                    val cur = state.overscrollY
+                    val resistance = 1f / (1f + abs(cur) / (maxPullPx * 0.68f))
+                    val delta = available.y * 0.48f * resistance
+                    val next = (cur + delta).coerceIn(-maxPullPx, maxPullPx)
+                    state.overscrollY = next
+                    if (next != 0f) state.lastPullSign = if (next > 0f) 1f else -1f
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                releaseEdge()
+                if (abs(available.y) > 250f) {
+                    val kick = (available.y / 260f).coerceIn(-maxImpulsePx, maxImpulsePx)
+                    state.scrollImpulse = kick
+                    state.lastPullSign = if (kick > 0f) 1f else -1f
+                    scheduleImpulseDecay()
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                releaseEdge()
+                scheduleImpulseDecay()
+                return Velocity.Zero
+            }
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalOverscrollFactory provides null,
+        LocalLiteElasticScroll provides state,
+    ) {
+        Box(
+            modifier = modifier.nestedScroll(connection),
+            content = content,
+        )
+    }
+}
+
+/**
+ * 级联果冻弹性卡片：每张卡片按索引递进跟随纵向拖拽和惯性波动，松手时波浪回弹。
+ */
+@Composable
+fun LiteElasticCard(
+    index: Int,
+    totalCount: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val state = LocalLiteElasticScroll.current
+    val safeCount = totalCount.coerceAtLeast(1)
+    val clampedIdx = index.coerceIn(0, safeCount - 1)
+    val fromBottom = (safeCount - 1 - clampedIdx).coerceAtLeast(0)
+
+    val pull = state?.overscrollY ?: 0f
+    val impulse = state?.scrollImpulse ?: 0f
+    val dragging = state?.isDraggingEdge ?: false
+    val pullSign = state?.lastPullSign ?: 1f
+
+    val targetY = when {
+        pull > 0.2f -> pull * (0.26f + clampedIdx * 0.22f)
+        pull < -0.2f -> pull * (0.26f + fromBottom * 0.22f)
+        impulse > 0.2f -> impulse * (0.16f + clampedIdx * 0.16f)
+        impulse < -0.2f -> impulse * (0.16f + fromBottom * 0.16f)
+        else -> 0f
+    }
+
+    val waveOrder = if (pullSign >= 0f) clampedIdx else fromBottom
+    val stiffness = if (dragging) {
+        (760f - waveOrder * 80f).coerceAtLeast(240f)
+    } else {
+        (385f - waveOrder * 36f).coerceAtLeast(155f)
+    }
+    val damping = if (dragging) 0.78f else (0.58f - waveOrder * 0.02f).coerceAtLeast(0.45f)
+
+    val animatedY by animateFloatAsState(
+        targetValue = targetY,
+        animationSpec = spring(dampingRatio = damping, stiffness = stiffness),
+        label = "liteElasticCard$index",
+    )
+
+    Box(modifier = modifier.graphicsLayer { translationY = animatedY }) {
+        content()
+    }
+}
+
+/**
+ * 兼容常规容器的果冻越界修饰符。
+ */
+fun Modifier.jellyOverscroll(
+    allowTopPull: Boolean = true,
+): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    val offsetY = remember { Animatable(0f) }
+
+    val connection = remember(allowTopPull) {
+        object : NestedScrollConnection {
+            private fun damped(raw: Float): Float {
+                val maxPx = 120f
+                return sign(raw) * maxPx * (1f - exp(-abs(raw) / 240f))
+            }
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val cur = offsetY.value
+                if ((cur > 0.5f && available.y < 0f) || (cur < -0.5f && available.y > 0f)) {
+                    val next = cur + available.y * 0.55f
+                    val clamped = if ((cur > 0f && next <= 0f) || (cur < 0f && next >= 0f)) 0f else next
+                    val consumed = (clamped - cur) / 0.55f
+                    scope.launch { offsetY.snapTo(clamped) }
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (abs(available.y) < 0.5f) return Offset.Zero
+                if (!allowTopPull && available.y > 0f && offsetY.value >= 0f) return Offset.Zero
+                val target = damped(offsetY.value + available.y * 0.42f)
+                scope.launch { offsetY.snapTo(target) }
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (abs(offsetY.value) > 0.5f) {
+                    offsetY.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 320f))
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    this
+        .nestedScroll(connection)
+        .graphicsLayer {
+            val y = offsetY.value
+            translationY = y
+            val ratio = (abs(y) / 120f).coerceIn(0f, 1f)
+            scaleY = 1f + ratio * 0.02f
+            scaleX = 1f - ratio * 0.006f
+            transformOrigin = if (y >= 0f) TransformOrigin(0.5f, 0f) else TransformOrigin(0.5f, 1f)
+        }
+}
+
+/**
+ * 子页面左边缘 1:1 跟手右滑返回容器：
+ * 仅在屏幕左侧 36.dp 热区响应向右拖拽，松手按位置/速度弹簧回弹或滑出返回。
+ */
+@Composable
+fun InteractiveSwipeBackContainer(
+    enabled: Boolean = true,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val edgeZonePx = with(density) { 36.dp.toPx() }
+    val dragX = remember { Animatable(0f) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val progress = (dragX.value / widthPx).coerceIn(0f, 1f)
+
+        // 底层半透明压暗遮罩随拖拽进度消散
+        if (progress > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.24f * (1f - progress))),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = dragX.value
+                    val s = 1f - progress * 0.028f
+                    scaleX = s
+                    scaleY = s
+                    val corner = progress * 24.dp.toPx()
+                    if (corner > 0.5f) {
+                        shape = RoundedCornerShape(corner)
+                        clip = true
+                    }
+                },
+        ) {
+            content()
+
+            // 左侧边缘手势热区，避免干扰内部纵向滚动或分段选择
+            if (enabled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(36.dp)
+                        .fillMaxHeight()
+                        .pointerInput(widthPx) {
+                            val tracker = VelocityTracker()
+                            var active = false
+                            detectHorizontalDragGestures(
+                                onDragStart = { start ->
+                                    active = start.x <= edgeZonePx
+                                    tracker.resetTracking()
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    if (!active) return@detectHorizontalDragGestures
+                                    change.consume()
+                                    tracker.addPosition(change.uptimeMillis, change.position)
+                                    val next = (dragX.value + dragAmount).coerceIn(0f, widthPx)
+                                    scope.launch { dragX.snapTo(next) }
+                                },
+                                onDragEnd = {
+                                    if (!active) return@detectHorizontalDragGestures
+                                    active = false
+                                    val vx = tracker.calculateVelocity().x
+                                    val shouldPop = dragX.value > widthPx * 0.28f || (vx > 850f && dragX.value > 24f)
+                                    scope.launch {
+                                        if (shouldPop) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            dragX.animateTo(
+                                                targetValue = widthPx,
+                                                animationSpec = spring(dampingRatio = 0.9f, stiffness = 460f),
+                                            )
+                                            onBack()
+                                        } else {
+                                            dragX.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    active = false
+                                    scope.launch {
+                                        dragX.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    radius: Dp = 18.dp,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val p = LocalLiteColors.current
+    val shape = RoundedCornerShape(radius)
+    val base = if (onClick != null) modifier.springClickable(onClick = onClick) else modifier
+
+    Surface(
+        modifier = base.shadow(
+            elevation = if (p.dark) 8.dp else 6.dp,
+            shape = shape,
+            ambientColor = if (p.dark) Color.Black.copy(alpha = 0.42f) else Color(0x1C463214),
+            spotColor = if (p.dark) Color.Black.copy(alpha = 0.42f) else Color(0x14463214),
+        ),
+        shape = shape,
+        color = p.card,
+        border = BorderStroke(0.75.dp, p.line),
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+fun SpotCard(
+    modifier: Modifier = Modifier,
+    radius: Dp = 20.dp,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val p = LocalLiteColors.current
+    val shape = RoundedCornerShape(radius)
+    val base = if (onClick != null) modifier.springClickable(onClick = onClick) else modifier
+
+    Surface(
+        modifier = base.shadow(
+            elevation = if (p.dark) 12.dp else 10.dp,
+            shape = shape,
+            ambientColor = p.spot.copy(alpha = 0.28f),
+            spotColor = p.spot.copy(alpha = 0.24f),
+        ),
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(listOf(p.spot, p.spotEnd))),
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun SectionLabel(
+    title: String,
+    trailing: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalLiteColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = p.ink2,
+        )
+        if (!trailing.isNullOrBlank()) {
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.labelSmall,
+                color = p.ink3,
+            )
+        }
+    }
+}
+
+@Composable
+fun GlassBadge(
+    text: String,
+    fg: Color,
+    bg: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .padding(horizontal = 8.5.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun GlassTopBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val p = LocalLiteColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    listOf(p.glassTop, p.glassBottom),
+                ),
+            )
+            .statusBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = p.card.copy(alpha = 0.84f),
+                    border = BorderStroke(0.75.dp, p.line),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .springClickable(scaleTarget = 0.9f, onClick = onBack),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        LiteIconView(LiteIcon.Back, tint = p.ink, size = 18.dp)
+                    }
+                }
+                Spacer(Modifier.size(10.dp))
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = p.ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = p.ink3,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.6.dp)
+                .background(p.line),
+        )
+    }
+}
+
+@Composable
+fun GlassIconButton(
+    icon: LiteIcon,
+    onClick: () -> Unit,
+    tint: Color = LocalLiteColors.current.ink,
+    bg: Color = LocalLiteColors.current.card.copy(alpha = 0.84f),
+    spinning: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalLiteColors.current
+    val spinTransition = rememberInfiniteTransition(label = "icon_spin")
+    val spinDeg by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "icon_spin_deg",
+    )
+
+    Surface(
+        modifier = modifier
+            .size(36.dp)
+            .springClickable(scaleTarget = 0.9f, onClick = onClick),
+        shape = CircleShape,
+        color = bg,
+        border = BorderStroke(0.75.dp, p.line),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            LiteIconView(
+                icon = icon,
+                tint = tint,
+                size = 18.dp,
+                modifier = if (spinning) {
+                    Modifier.graphicsLayer { rotationZ = spinDeg }
+                } else {
+                    Modifier
+                },
+            )
+        }
+    }
+}
+
+@Composable
+fun EmptyPlaceholder(
+    icon: LiteIcon,
+    title: String,
+    subtitle: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val p = LocalLiteColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                modifier = Modifier.size(56.dp),
+                shape = CircleShape,
+                color = p.card,
+                border = BorderStroke(0.75.dp, p.line),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    LiteIconView(icon, tint = p.primary, size = 24.dp)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, color = p.ink)
+            Spacer(Modifier.height(4.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.ink3)
+            if (actionLabel != null && onAction != null) {
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(p.primary)
+                        .springClickable(onClick = onAction)
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                ) {
+                    Text(actionLabel, color = p.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}

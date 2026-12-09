@@ -1,0 +1,19 @@
+# Gradle & Android build artifacts
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+
+# IDE & macOS
+.idea/
+*.iml
+.DS_Store
+shots/
+
+# Signing keys
+*.keystore
+*.jks
+
+# Root build APK copies (tracked release lives under releases/)
+/TronClass-Lite-*.apk
