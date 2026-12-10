@@ -1,5 +1,7 @@
 package top.nyqking.tronclasslite.data
 
+import com.google.gson.JsonElement
+
 data class UserInfo(
     val id: Long = 0L,
     val name: String = "",
@@ -104,8 +106,11 @@ data class RollcallItem(
     val statusDetail: String = "",
     val startAt: String? = null,
     val endAt: String? = null,
-    val useBeacon: Boolean = false,
+    /** 三态：true / false 为服务端显式返回，null 表示列表未提供 `use_beacon` 字段。 */
+    val useBeacon: Boolean? = null,
     val numberCode: String? = null,
+    /** 本条目仅由逐课扫描（`student-onprogress-rollcalls`）发现；静默轮询会定向复查其所在课程，避免被误删。 */
+    val courseScanOnly: Boolean = false,
 )
 
 data class SubmissionItem(
@@ -131,8 +136,20 @@ data class HomeworkDetail(
 
 data class QrRollcallPayload(
     val rollcallId: Long,
-    val data: String,
+    /** 二维码中的 `data` 原样保留（字符串、对象、数组、显式 JsonNull 等），提交时原样回传；字段缺失时为 null。 */
+    val data: JsonElement?,
     val courseId: Long = 0L,
+)
+
+/** 雷达签到使用的单次定位结果（WGS-84）；无对应传感器值时为 null，提交时原样传 null。 */
+data class RadarFix(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracy: Float,
+    val altitude: Double? = null,
+    val altitudeAccuracy: Float? = null,
+    val heading: Float? = null,
+    val speed: Float? = null,
 )
 
 data class AnswerOutcome(

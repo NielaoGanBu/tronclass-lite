@@ -59,7 +59,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -77,6 +82,7 @@ import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.ForumCategoryItem
 import top.nyqking.tronclasslite.data.ForumTopicItem
 import top.nyqking.tronclasslite.data.RollcallItem
+import top.nyqking.tronclasslite.data.RollcallProtocol
 import top.nyqking.tronclasslite.data.Semester
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
@@ -141,7 +147,10 @@ class AppState(val store: Store) {
     var loadingCore by mutableStateOf(false)
     var loadingRollcalls by mutableStateOf(false)
     var hasLoadedRollcalls by mutableStateOf(false)
-    private var rollcallInFlight = false
+    private var rollcallJob: Job? = null
+    private var rollcallGeneration = 0L
+    /** 是否已成功加载过至少一轮点名列表（空列表也算），用作「新点名」提醒门控。 */
+    private var rollcallsLoadedOnce = false
     var notice by mutableStateOf<String?>(null)
 
     var updateUrl by mutableStateOf(store.updateUrl)
@@ -184,6 +193,8 @@ class AppState(val store: Store) {
         user = null
         courses = emptyList()
         todos = emptyList()
+        cancelRollcallRefresh()
+        rollcallsLoadedOnce = false
         rollcalls = emptyList()
         hasLoadedRollcalls = false
         backStack = listOf(Route.Home)
@@ -276,7 +287,11 @@ class AppState(val store: Store) {
 
     fun openScan(target: ScanTarget) = push(Route.ScanPage(target))
 
-    fun refreshAll() {
+    /**
+     * 刷新学期、课程、待办与点名。[userInitiated] 为 true（顶栏 / 页面上的刷新按钮）时点名刷新会做逐课兜底扫描，
+     * 启动、登录等非主动场景保持静默刷新语义。
+     */
+    fun refreshAll(userInitiated: Boolean = false) {
         if (user == null) return
         scope.launch {
             loadingCore = true
@@ -291,11 +306,27 @@ class AppState(val store: Store) {
 
                 val crs = api.courses(activeSem)
                 if (courses != crs) courses = crs
-                val nextTodos = todoDeferred.await()
-                if (todos != nextTodos) todos = nextTodos
-                loadRollcalls(quiet = true)
+                // 课程就绪后立即独立启动点名刷新，不等待无关的待办接口
+                if (userInitiated) {
+                    loadRollcalls(quiet = false, forceScan = true)
+                } else {
+                    loadRollcalls(quiet = true)
+                }
+                // 待办接口的非会话异常单独处理，不影响点名刷新；会话过期与取消照常上抛
+                try {
+                    val nextTodos = todoDeferred.await()
+                    if (todos != nextTodos) todos = nextTodos
+                } catch (e: SessionExpiredException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    showNotice(e.message ?: "刷新待办失败")
+                }
             } catch (_: SessionExpiredException) {
                 handleExpired()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 showNotice(e.message ?: "刷新失败")
             } finally {
@@ -323,39 +354,94 @@ class AppState(val store: Store) {
         }
     }
 
-    fun loadRollcalls(quiet: Boolean = false) {
-        if (user == null || rollcallInFlight) return
-        rollcallInFlight = true
-        scope.launch {
-            if (!quiet || !hasLoadedRollcalls) loadingRollcalls = true
+    /**
+     * 刷新今日点名。
+     * - 静默轮询（[quiet] 且非 [forceScan]）遇到正在进行的请求时直接跳过；
+     * - 手动刷新（`!quiet` 或 [forceScan]）会取消正在进行的请求并立即重新发起，绝不静默丢弃；
+     * - 每次请求带单调递增的代次，晚返回的旧请求不会覆盖新结果，也不会提前清掉 loading 状态。
+     */
+    fun loadRollcalls(quiet: Boolean = false, forceScan: Boolean = !quiet) {
+        if (user == null) return
+        val running = rollcallJob?.takeIf { it.isActive }
+        if (running != null) {
+            // 静默轮询不打断进行中的请求；手动刷新取消旧请求后立即重发
+            if (quiet && !forceScan) return
+            running.cancel()
+        }
+        val gen = ++rollcallGeneration
+        val visible = !quiet || !hasLoadedRollcalls
+        loadingRollcalls = visible
+        // 本轮通知基线：只对本轮开始前不在进行中、且本轮尚未提示过的点名弹「新点名」
+        val baseline = rollcalls
+        val baselineLiveIds = RollcallProtocol.liveIds(baseline)
+        val wasLoadedBeforeRound = rollcallsLoadedOnce
+        val notifiedInRound = mutableSetOf<Long>()
+        rollcallJob = scope.launch {
             try {
-                val beforeLive = rollcalls
-                    .filter { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
-                    .map { it.id }
-                    .toSet()
-                val next = api.todayRollcalls(courses, forceScan = !quiet)
-                val fresh = next.firstOrNull {
-                    Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS && it.id !in beforeLive
+                val next = api.todayRollcalls(
+                    courses = courses,
+                    forceScan = forceScan,
+                    previous = baseline,
+                ) { partial ->
+                    if (gen == rollcallGeneration) {
+                        applyRollcalls(partial, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
+                        // 主列表已展示，辅助接口 / 逐课兜底在后台继续合并
+                        hasLoadedRollcalls = true
+                        loadingRollcalls = false
+                    }
                 }
-                if (fresh != null && rollcalls.isNotEmpty()) {
-                    showNotice("新点名：${fresh.courseName}")
-                }
-                if (rollcalls != next) {
-                    rollcalls = next
+                if (gen == rollcallGeneration) {
+                    applyRollcalls(next, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
                 }
             } catch (_: SessionExpiredException) {
-                handleExpired()
+                if (gen == rollcallGeneration) handleExpired()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (!quiet) showNotice(e.message ?: "刷新点名失败")
+                // 非会话类错误：保留上一次的列表，不用空结果覆盖
+                if (gen == rollcallGeneration && !quiet) showNotice(e.message ?: "刷新点名失败")
             } finally {
-                hasLoadedRollcalls = true
-                loadingRollcalls = false
-                rollcallInFlight = false
+                if (gen == rollcallGeneration) {
+                    hasLoadedRollcalls = true
+                    loadingRollcalls = false
+                    rollcallJob = null
+                }
             }
         }
     }
 
-    private fun handleExpired() {
+    private fun applyRollcalls(
+        next: List<RollcallItem>,
+        wasLoadedBeforeRound: Boolean,
+        baselineLiveIds: Set<Long>,
+        notifiedInRound: MutableSet<Long>,
+    ) {
+        val fresh = RollcallProtocol.rollcallNotices(next, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
+        notifiedInRound += fresh.map { it.id }
+        if (fresh.isNotEmpty()) {
+            showNotice("新点名：${fresh.first().courseName}")
+        }
+        rollcallsLoadedOnce = true
+        if (rollcalls != next) {
+            rollcalls = next
+        }
+    }
+
+    private fun cancelRollcallRefresh() {
+        rollcallGeneration++
+        rollcallJob?.cancel()
+        rollcallJob = null
+        loadingRollcalls = false
+    }
+
+    /** App 回到前台：立即静默刷新一次点名。 */
+    fun onForeground() {
+        if (user != null) loadRollcalls(quiet = true)
+    }
+
+    fun handleExpired() {
+        cancelRollcallRefresh()
+        rollcallsLoadedOnce = false
         store.clearSession()
         user = null
         sessionExpired = true
@@ -378,14 +464,34 @@ fun TronClassLiteRoot(store: Store) {
     }
     DisposableEffect(Unit) { onDispose { app.dispose() } }
 
-    // 停在主页时每 4 秒静默轮询一次今日点名（数据无变化时不重排 UI）
-    LaunchedEffect(app.user, app.courses) {
-        if (app.user == null) return@LaunchedEffect
+    // 前台生命周期：ON_RESUME 立即刷新，ON_STOP 暂停轮询
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var inForeground by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> inForeground = true
+                Lifecycle.Event.ON_RESUME -> {
+                    inForeground = true
+                    app.onForeground()
+                }
+                Lifecycle.Event.ON_STOP -> inForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 已登录且 App 在前台时，无论处于哪个页面都每 4 秒静默轮询今日点名；
+    // 只更新列表数据（无变化时不重排 UI），不打断弹窗或扫码。
+    LaunchedEffect(app.user, app.courses, inForeground) {
+        if (app.user == null || !inForeground) return@LaunchedEffect
         while (isActive) {
             delay(4_000)
-            if (app.currentRoute == Route.Home) {
-                app.loadRollcalls(quiet = true)
-            }
+            app.loadRollcalls(quiet = true)
         }
     }
 
@@ -503,7 +609,7 @@ fun TronClassLiteRoot(store: Store) {
                                                 GlassIconButton(
                                                     icon = LiteIcon.Refresh,
                                                     spinning = app.loadingCore || app.loadingRollcalls,
-                                                    onClick = { app.refreshAll() },
+                                                    onClick = { app.refreshAll(userInitiated = true) },
                                                 )
                                                 Box(contentAlignment = Alignment.TopEnd) {
                                                     GlassIconButton(

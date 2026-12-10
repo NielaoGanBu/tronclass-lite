@@ -259,6 +259,13 @@ object Fmt {
     fun explainRollcallError(status: Int, code: String?, serverMsg: String?): String {
         val map = mapOf(
             "wrong_number_code" to "数字口令不正确",
+            "NUMBER_ROLLCALL_WRONG_NUMBER_CODE" to "数字口令不正确",
+            "ROLLCALL_RADAR_OUT_OF_SCOPE" to "不在雷达点名范围内，请靠近教室后重试",
+            "RADAR_ROLLCALL_POSITION_INVALID" to "定位信息无效，请重新获取定位后再试",
+            "ROLLCALL_BEACON_NONCE_INVALID" to "教室蓝牙信号已失效，请重新接收广播后再试",
+            "RADAR_SIGNAL_INVALID_NO_SIGNAL" to "未携带教室蓝牙信号，本场需要靠近教室蓝牙设备签到",
+            "RADAR_SIGNAL_INVALID_TIMESTAMP" to "教室蓝牙信号时间戳无效，请检查手机时间后重试",
+            "RADAR_DEVICE_ID_INVALID" to "设备标识无效，请重启应用后再试",
             "rollcall_already_closed" to "点名已经结束了",
             "QR_ROLLCALL_ALREADY_CLOSED" to "二维码点名已结束",
             "not_found_qr_rollcall" to "找不到这场点名",
