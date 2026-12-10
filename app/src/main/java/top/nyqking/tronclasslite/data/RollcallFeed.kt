@@ -102,7 +102,8 @@ class RollcallFeed(
             }
         }
         // 尚未得到逐课复查结果前，视为这些课程全部「未确认」，保留其仅逐课发现的进行中点名
-        var scanFailedCourseIds: Set<Long> = scanTargets.map { it.id }.toSet()
+        val scanTargetIds = scanTargets.map { it.id }.toSet()
+        var scanFailedCourseIds: Set<Long> = scanTargetIds
 
         var radar: List<RollcallItem>? = null
         var radarError: Throwable? = null
@@ -138,6 +139,7 @@ class RollcallFeed(
                         previous = previous,
                         keepPrevious = radar == null || pending.isNotEmpty(),
                         retained = retainedScanOnly(previous, scanFailedCourseIds),
+                        scanSucceededCourseIds = scanTargetIds - scanFailedCourseIds,
                     ),
                 )
             }
@@ -150,6 +152,7 @@ class RollcallFeed(
             radar, courseScan, timetable, previous,
             keepPrevious = radar == null,
             retained = retainedScanOnly(previous, scanFailedCourseIds),
+            scanSucceededCourseIds = scanTargetIds - scanFailedCourseIds,
         )
     }
 
@@ -231,6 +234,9 @@ class RollcallFeed(
          * 按固定优先级重建列表，与返回顺序无关：
          * - 本轮成功来源之间：主接口 > 逐课扫描 > 课表，高优先级条目为主、低优先级补齐空缺字段；
          * - 本轮任一成功来源返回的 ID 始终整体覆盖 [previous] 中的旧记录；
+         * - 本轮所有来源都缺 `use_beacon` 的条目，沿用 [previous] 中同 ID 已确认的显式值；
+         * - [scanSucceededCourseIds]：本轮逐课扫描 / 定向复查成功返回的课程，其旧的「仅逐课发现」条目若不在本轮结果中，
+         *   即使 [keepPrevious] 也不再保留（该课程已确认点名消失）；
          * - [keepPrevious] 为 true 时（主接口失败，或其他来源尚未返回的中间态），
          *   保留 [previous] 中本轮尚未出现的条目，避免列表闪烁或旧点名被误删。
          */
@@ -241,6 +247,7 @@ class RollcallFeed(
             previous: List<RollcallItem>,
             keepPrevious: Boolean,
             retained: List<RollcallItem> = emptyList(),
+            scanSucceededCourseIds: Set<Long> = emptySet(),
         ): List<RollcallItem> {
             val round = linkedMapOf<Long, RollcallItem>()
             // 低优先级先放入，高优先级后到时作为主条目合并
@@ -254,12 +261,19 @@ class RollcallFeed(
             val radarIds = radar.orEmpty().map { it.id }.toSet()
             val timetableIds = timetable.orEmpty().map { it.id }.toSet()
             val scanIds = courseScan.orEmpty().map { it.id }.toSet()
+            val previousById = previous.associateBy { it.id }
             round.replaceAll { id, item ->
-                item.copy(courseScanOnly = id in scanIds && id !in radarIds && id !in timetableIds)
+                item.copy(
+                    courseScanOnly = id in scanIds && id !in radarIds && id !in timetableIds,
+                    useBeacon = item.useBeacon ?: previousById[id]?.useBeacon,
+                )
             }
             val out = linkedMapOf<Long, RollcallItem>()
             if (keepPrevious) {
-                previous.forEach { if (it.id !in round) out[it.id] = it }
+                previous.forEach {
+                    val confirmedGone = it.courseScanOnly && it.courseId in scanSucceededCourseIds
+                    if (it.id !in round && !confirmedGone) out[it.id] = it
+                }
             }
             retained.forEach { if (it.id !in round) out[it.id] = it }
             out.putAll(round)

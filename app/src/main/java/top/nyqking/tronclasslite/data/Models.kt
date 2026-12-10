@@ -136,7 +136,7 @@ data class HomeworkDetail(
 
 data class QrRollcallPayload(
     val rollcallId: Long,
-    /** 二维码中的 `data` 原样保留（字符串、对象、数组等），提交时原样回传；缺失时为 null。 */
+    /** 二维码中的 `data` 原样保留（字符串、对象、数组、显式 JsonNull 等），提交时原样回传；字段缺失时为 null。 */
     val data: JsonElement?,
     val courseId: Long = 0L,
 )

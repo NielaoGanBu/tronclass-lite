@@ -306,12 +306,22 @@ class AppState(val store: Store) {
 
                 val crs = api.courses(activeSem)
                 if (courses != crs) courses = crs
-                val nextTodos = todoDeferred.await()
-                if (todos != nextTodos) todos = nextTodos
+                // 课程就绪后立即独立启动点名刷新，不等待无关的待办接口
                 if (userInitiated) {
                     loadRollcalls(quiet = false, forceScan = true)
                 } else {
                     loadRollcalls(quiet = true)
+                }
+                // 待办接口的非会话异常单独处理，不影响点名刷新；会话过期与取消照常上抛
+                try {
+                    val nextTodos = todoDeferred.await()
+                    if (todos != nextTodos) todos = nextTodos
+                } catch (e: SessionExpiredException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    showNotice(e.message ?: "刷新待办失败")
                 }
             } catch (_: SessionExpiredException) {
                 handleExpired()

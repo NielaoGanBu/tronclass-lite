@@ -45,7 +45,8 @@ object QrRollcallParser {
         val obj = normalizeToObject(text) ?: return null
         val rid = readId(obj.get("rollcallId")) ?: return null
         if (rid <= 0L) return null
-        val data = obj.get("data")?.takeIf { !it.isJsonNull }
+        // 字段缺失 → null（提交时省略）；显式 "data": null → 保留 JsonNull，提交时原样写回 "data":null
+        val data = if (obj.has("data")) obj.get("data") else null
         val cid = readId(obj.get("courseId"))?.takeIf { it > 0L } ?: 0L
         return QrRollcallPayload(rollcallId = rid, data = data, courseId = cid)
     }

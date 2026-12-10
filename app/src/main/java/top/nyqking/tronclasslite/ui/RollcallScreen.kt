@@ -39,6 +39,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,8 @@ fun RollcallScreen(app: AppState) {
     // /lite 详情状态：成功时记录其 use_beacon（可能缺失为 null）；最终三态由列表最新值实时推导
     var liteSucceeded by remember { mutableStateOf(false) }
     var liteValue by remember { mutableStateOf<Boolean?>(null) }
+    // 本次弹窗会话中已观测到的列表显式 use_beacon（true > false > null 单调保留），后续轮询缺字段不会把它退回 null
+    var observedListUseBeacon by remember { mutableStateOf<Boolean?>(null) }
     var detailLoading by remember { mutableStateOf(false) }
     var detailFailed by remember { mutableStateOf(false) }
     var manualBluetooth by remember { mutableStateOf(false) }
@@ -126,6 +129,7 @@ fun RollcallScreen(app: AppState) {
         detailToken++
         liteSucceeded = false
         liteValue = null
+        observedListUseBeacon = item.useBeacon
         manualBluetooth = false
         detailFailed = false
         detailLoading = false
@@ -322,8 +326,12 @@ fun RollcallScreen(app: AppState) {
     if (target != null) {
         // 弹窗按点名 ID 动态读取列表最新条目：后续刷新补回的显式 use_beacon 会实时生效（true > false > null）
         val latestListUseBeacon = app.rollcalls.firstOrNull { it.id == target.id }?.useBeacon
+        val observed = RollcallProtocol.mergeUseBeacon(observedListUseBeacon, latestListUseBeacon)
+        SideEffect {
+            if (observedListUseBeacon != observed) observedListUseBeacon = observed
+        }
         val resolvedUseBeacon = RollcallProtocol.resolveSheetUseBeacon(
-            openedListValue = target.useBeacon,
+            openedListValue = observed,
             latestListValue = latestListUseBeacon,
             liteSucceeded = liteSucceeded,
             liteValue = liteValue,

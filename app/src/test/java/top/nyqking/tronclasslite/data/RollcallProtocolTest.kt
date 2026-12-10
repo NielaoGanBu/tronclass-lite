@@ -345,4 +345,51 @@ class RollcallProtocolTest {
         assertEquals(false, RollcallProtocol.resolveSheetUseBeacon(null, true, liteSucceeded = true, liteValue = false, liteFailed = false))
         assertEquals(true, RollcallProtocol.resolveSheetUseBeacon(null, true, liteSucceeded = true, liteValue = null, liteFailed = false))
     }
+
+    // ---------- 弹窗已确认的 use_beacon 不会被后续缺字段的轮询退回 null ----------
+
+    @Test
+    fun sheetKeepsConfirmedBeaconRequirementAcrossLaterMissingField() {
+        // 模拟弹窗：observed 为本次会话已观测到的列表显式值（与 RollcallScreen 相同的单调合并）
+        var observed: Boolean? = null // 打开时列表缺字段
+        var liteFailed = false
+        var liteLoading = true
+        fun step(latestList: Boolean?): Boolean? {
+            observed = RollcallProtocol.mergeUseBeacon(observed, latestList)
+            return RollcallProtocol.resolveSheetUseBeacon(observed, latestList, liteSucceeded = false, liteValue = null, liteFailed = liteFailed)
+        }
+        fun canSubmitWithoutBeacon(resolved: Boolean?) = ready(resolved, loading = liteLoading, hit = false)
+
+        // 1) 列表缺字段，/lite 请求中
+        var r = step(null)
+        assertNull(r)
+        assertFalse(canSubmitWithoutBeacon(r))
+        // 2) /lite 超时失败：未知，尚无蓝牙要求
+        liteLoading = false
+        liteFailed = true
+        r = step(null)
+        assertNull(r)
+        // 3) 逐课补回 use_beacon = true：需要蓝牙，无广播时禁止提交
+        r = step(true)
+        assertEquals(true, r)
+        assertFalse(canSubmitWithoutBeacon(r))
+        // 4) 下一轮主接口再次缺字段：仍保持需要蓝牙，绝不退回 null
+        r = step(null)
+        assertEquals(true, r)
+        assertFalse(canSubmitWithoutBeacon(r))
+        // 5) 再后续轮询依旧缺字段
+        r = step(null)
+        assertEquals(true, r)
+        assertFalse(canSubmitWithoutBeacon(r))
+        // /lite 成功返回显式值时以 /lite 为准
+        assertEquals(false, RollcallProtocol.resolveSheetUseBeacon(observed, null, liteSucceeded = true, liteValue = false, liteFailed = false))
+    }
+
+    @Test
+    fun qrBodyDistinguishesExplicitNullDataFromMissing() {
+        val explicitNull = QrRollcallParser.parse("""{"rollcallId":5,"data":null}""")!!
+        val missing = QrRollcallParser.parse("""{"rollcallId":5}""")!!
+        assertEquals("""{"data":null,"deviceId":"d"}""", RollcallProtocol.qrBody(explicitNull.data, "d").toString())
+        assertEquals("""{"deviceId":"d"}""", RollcallProtocol.qrBody(missing.data, "d").toString())
+    }
 }

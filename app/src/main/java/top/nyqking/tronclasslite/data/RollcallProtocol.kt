@@ -154,10 +154,11 @@ object RollcallProtocol {
         addProperty("deviceId", deviceId)
     }
 
-    /** 二维码 `data` 原样回传：字符串用 addProperty，对象 / 数组 / 其他原样 add，缺失时不写。 */
+    /** 二维码 `data` 原样回传：字符串用 addProperty，对象 / 数组 / 显式 JsonNull 等原样 add，字段缺失（null）时不写。 */
     fun qrBody(data: JsonElement?, deviceId: String): JsonObject = JsonObject().apply {
         when {
-            data == null || data.isJsonNull -> Unit
+            data == null -> Unit
+            data.isJsonNull -> add("data", JsonNull.INSTANCE)
             data.isJsonPrimitive && data.asJsonPrimitive.isString -> addProperty("data", data.asString)
             else -> add("data", data.deepCopy())
         }

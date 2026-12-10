@@ -261,4 +261,20 @@ class QrRollcallParserTest {
         assertEquals(1000L, big.rollcallId)
         assertEquals(0L, big.courseId)
     }
+
+    @Test
+    fun explicitNullDataIsPreservedButMissingDataIsOmitted() {
+        val explicitNull = QrRollcallParser.parse("""{"rollcallId":5,"data":null}""")!!
+        assertNotNull(explicitNull.data)
+        assertTrue(explicitNull.data!!.isJsonNull)
+        val body = RollcallProtocol.qrBody(explicitNull.data, "dev")
+        assertTrue(body.has("data"))
+        assertEquals("""{"data":null,"deviceId":"dev"}""", body.toString())
+
+        val missing = QrRollcallParser.parse("""{"rollcallId":5}""")!!
+        assertNull(missing.data)
+        val body2 = RollcallProtocol.qrBody(missing.data, "dev")
+        assertFalse(body2.has("data"))
+        assertEquals("""{"deviceId":"dev"}""", body2.toString())
+    }
 }

@@ -571,4 +571,48 @@ class RollcallFeedTest {
         assertTrue(RollcallProtocol.rollcallNotices(listOf(a), wasLoadedBeforeRound = false, baselineLiveIds = emptySet(), notifiedInRound = emptySet()).isEmpty())
         assertEquals(listOf(1L), RollcallProtocol.rollcallNotices(listOf(a), true, emptySet(), emptySet()).map { it.id })
     }
+
+    // ---------- 主接口失败时，已成功复查为空的逐课条目不再从 previous 加回 ----------
+
+    @Test
+    fun primaryFailureDoesNotRestoreScanOnlyRollcallConfirmedGone() = runTest {
+        val prev1 = RollcallItem(id = 101, courseId = 10, courseName = "A 课", kind = RollcallKind.QR, status = "in_progress", sessionStatus = "in_progress", courseScanOnly = true)
+        val prev2 = RollcallItem(id = 202, courseId = 20, courseName = "B 课", kind = RollcallKind.QR, status = "in_progress", sessionStatus = "in_progress", courseScanOnly = true)
+        val fetch: suspend (String) -> JsonElement = { path ->
+            when {
+                path == primaryPath -> throw ApiException("网络错误")
+                path.startsWith("/api/timetable_rollcalls") -> throw ApiException("请求失败（404）")
+                path.startsWith("/api/course/10/") -> rollcalls() // 课程 1 成功复查：已无进行中点名
+                path.startsWith("/api/course/20/") -> throw ApiException("timeout") // 课程 2 复查超时
+                else -> error("unexpected $path")
+            }
+        }
+        val updates = mutableListOf<List<Long>>()
+        val result = RollcallFeed(fetch, { "d" }).load(courses, forceScan = false, previous = listOf(prev1, prev2)) {
+            updates += it.map { r -> r.id }
+        }
+        assertEquals(listOf(202L), result.map { it.id })
+        assertTrue(updates.all { 101L !in it })
+    }
+
+    @Test
+    fun explicitUseBeaconCarriesOverWhenAllSourcesOmitIt() = runTest {
+        val prev = RollcallItem(id = 5, courseId = 10, kind = RollcallKind.RADAR, status = "in_progress", useBeacon = true)
+        val fetch: suspend (String) -> JsonElement = { path ->
+            when {
+                path == primaryPath -> rollcalls("""{"rollcall_id":5,"course_id":10,"is_radar":true}""")
+                else -> rollcalls()
+            }
+        }
+        val result = RollcallFeed(fetch, { "d" }).load(courses, forceScan = false, previous = listOf(prev))
+        assertEquals(true, result.single().useBeacon)
+        // 本轮显式 false 时以本轮为准
+        val fetch2: suspend (String) -> JsonElement = { path ->
+            when {
+                path == primaryPath -> rollcalls("""{"rollcall_id":5,"course_id":10,"is_radar":true,"use_beacon":false}""")
+                else -> rollcalls()
+            }
+        }
+        assertEquals(false, RollcallFeed(fetch2, { "d" }).load(courses, forceScan = false, previous = listOf(prev)).single().useBeacon)
+    }
 }
