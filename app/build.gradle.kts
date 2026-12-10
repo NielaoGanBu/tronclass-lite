@@ -3,7 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseKeystore = rootProject.file("../work/resign.keystore")
+// 签名证书路径：优先读取环境变量 TRONCLASS_KEYSTORE，其次 Gradle property `tronclass.keystore`，
+// 均未设置时回退到仓库同级目录下的 ../work/resign.keystore（worktree 构建时请通过环境变量传入）。
+val releaseKeystore = (
+    System.getenv("TRONCLASS_KEYSTORE")?.takeIf { it.isNotBlank() }
+        ?: (findProperty("tronclass.keystore") as String?)?.takeIf { it.isNotBlank() }
+)?.let { rootProject.file(it) } ?: rootProject.file("../work/resign.keystore")
 
 android {
     namespace = "top.nyqking.tronclasslite"
@@ -13,8 +18,8 @@ android {
         applicationId = "top.nyqking.tronclasslite"
         minSdk = 26
         targetSdk = 36
-        versionCode = 200
-        versionName = "2.0.0"
+        versionCode = 201
+        versionName = "2.0.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
