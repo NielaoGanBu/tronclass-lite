@@ -311,4 +311,38 @@ class RollcallProtocolTest {
             RollcallProtocol.missingRadarPermissions(30, hasLocation = false, needBeacon = true, hasBeaconPermission = false),
         )
     }
+
+    // ---------- 雷达弹窗：列表补回 use_beacon 与 /lite 失败的时序 ----------
+
+    @Test
+    fun sheetPicksUpLateListUseBeaconTrueRegardlessOfOrder() {
+        val opened: Boolean? = null
+        // 顺序一：列表先补回 true（/lite 仍在请求），再 /lite 失败
+        val step1 = RollcallProtocol.resolveSheetUseBeacon(opened, latestListValue = true, liteSucceeded = false, liteValue = null, liteFailed = false)
+        assertEquals(true, step1)
+        assertFalse(ready(step1, loading = true, hit = true))
+        val final1 = RollcallProtocol.resolveSheetUseBeacon(opened, latestListValue = true, liteSucceeded = false, liteValue = null, liteFailed = true)
+        // 顺序二：/lite 先失败（此时未知），列表随后补回 true
+        val mid2 = RollcallProtocol.resolveSheetUseBeacon(opened, latestListValue = null, liteSucceeded = false, liteValue = null, liteFailed = true)
+        assertNull(mid2)
+        val final2 = RollcallProtocol.resolveSheetUseBeacon(opened, latestListValue = true, liteSucceeded = false, liteValue = null, liteFailed = true)
+        for (final in listOf(final1, final2)) {
+            assertEquals(true, final)
+            assertTrue(RollcallProtocol.effectiveUseBeacon(final, manualBluetoothEnabled = false))
+            // 未收到教室广播前禁止提交
+            assertFalse(ready(final, loading = false, hit = false))
+            assertTrue(ready(final, loading = false, hit = true))
+        }
+    }
+
+    @Test
+    fun sheetListValueMergeDoesNotLetMissingFieldOverrideExplicitValue() {
+        // 打开时显式 true，之后列表临时缺字段：仍需蓝牙
+        assertEquals(true, RollcallProtocol.resolveSheetUseBeacon(true, null, false, null, liteFailed = true))
+        // 打开时 false，后续列表补回 true：true 优先
+        assertEquals(true, RollcallProtocol.resolveSheetUseBeacon(false, true, false, null, liteFailed = true))
+        // /lite 成功时以详情为准
+        assertEquals(false, RollcallProtocol.resolveSheetUseBeacon(null, true, liteSucceeded = true, liteValue = false, liteFailed = false))
+        assertEquals(true, RollcallProtocol.resolveSheetUseBeacon(null, true, liteSucceeded = true, liteValue = null, liteFailed = false))
+    }
 }

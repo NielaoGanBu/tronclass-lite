@@ -73,8 +73,9 @@ fun RollcallScreen(app: AppState) {
     val scope = rememberCoroutineScope()
 
     var activeSheetTarget by remember { mutableStateOf<RollcallItem?>(null) }
-    // 本场蓝牙要求（三态）：true 需要 / false 不需要 / null 未知
-    var resolvedUseBeacon by remember { mutableStateOf<Boolean?>(null) }
+    // /lite 详情状态：成功时记录其 use_beacon（可能缺失为 null）；最终三态由列表最新值实时推导
+    var liteSucceeded by remember { mutableStateOf(false) }
+    var liteValue by remember { mutableStateOf<Boolean?>(null) }
     var detailLoading by remember { mutableStateOf(false) }
     var detailFailed by remember { mutableStateOf(false) }
     var manualBluetooth by remember { mutableStateOf(false) }
@@ -92,7 +93,8 @@ fun RollcallScreen(app: AppState) {
             try {
                 val detail = app.api.rollcallDetail(item.id, item.courseName)
                 if (current()) {
-                    resolvedUseBeacon = RollcallProtocol.resolveUseBeacon(item.useBeacon, detail.useBeacon, liteFailed = false)
+                    liteValue = detail.useBeacon
+                    liteSucceeded = true
                     detailFailed = false
                 }
             } catch (_: SessionExpiredException) {
@@ -105,7 +107,8 @@ fun RollcallScreen(app: AppState) {
                 throw e
             } catch (_: Exception) {
                 if (current()) {
-                    resolvedUseBeacon = RollcallProtocol.resolveUseBeacon(item.useBeacon, null, liteFailed = true)
+                    liteSucceeded = false
+                    liteValue = null
                     detailFailed = true
                 }
             } finally {
@@ -121,7 +124,8 @@ fun RollcallScreen(app: AppState) {
         }
         detailJob?.cancel()
         detailToken++
-        resolvedUseBeacon = item.useBeacon
+        liteSucceeded = false
+        liteValue = null
         manualBluetooth = false
         detailFailed = false
         detailLoading = false
@@ -316,6 +320,15 @@ fun RollcallScreen(app: AppState) {
 
     val target = activeSheetTarget
     if (target != null) {
+        // 弹窗按点名 ID 动态读取列表最新条目：后续刷新补回的显式 use_beacon 会实时生效（true > false > null）
+        val latestListUseBeacon = app.rollcalls.firstOrNull { it.id == target.id }?.useBeacon
+        val resolvedUseBeacon = RollcallProtocol.resolveSheetUseBeacon(
+            openedListValue = target.useBeacon,
+            latestListValue = latestListUseBeacon,
+            liteSucceeded = liteSucceeded,
+            liteValue = liteValue,
+            liteFailed = detailFailed,
+        )
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = {

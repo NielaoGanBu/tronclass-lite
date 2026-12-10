@@ -149,6 +149,8 @@ class AppState(val store: Store) {
     var hasLoadedRollcalls by mutableStateOf(false)
     private var rollcallJob: Job? = null
     private var rollcallGeneration = 0L
+    /** 是否已成功加载过至少一轮点名列表（空列表也算），用作「新点名」提醒门控。 */
+    private var rollcallsLoadedOnce = false
     var notice by mutableStateOf<String?>(null)
 
     var updateUrl by mutableStateOf(store.updateUrl)
@@ -192,6 +194,7 @@ class AppState(val store: Store) {
         courses = emptyList()
         todos = emptyList()
         cancelRollcallRefresh()
+        rollcallsLoadedOnce = false
         rollcalls = emptyList()
         hasLoadedRollcalls = false
         backStack = listOf(Route.Home)
@@ -361,6 +364,7 @@ class AppState(val store: Store) {
         // 本轮通知基线：只对本轮开始前不在进行中、且本轮尚未提示过的点名弹「新点名」
         val baseline = rollcalls
         val baselineLiveIds = RollcallProtocol.liveIds(baseline)
+        val wasLoadedBeforeRound = rollcallsLoadedOnce
         val notifiedInRound = mutableSetOf<Long>()
         rollcallJob = scope.launch {
             try {
@@ -370,14 +374,14 @@ class AppState(val store: Store) {
                     previous = baseline,
                 ) { partial ->
                     if (gen == rollcallGeneration) {
-                        applyRollcalls(partial, baseline.isNotEmpty(), baselineLiveIds, notifiedInRound)
+                        applyRollcalls(partial, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
                         // 主列表已展示，辅助接口 / 逐课兜底在后台继续合并
                         hasLoadedRollcalls = true
                         loadingRollcalls = false
                     }
                 }
                 if (gen == rollcallGeneration) {
-                    applyRollcalls(next, baseline.isNotEmpty(), baselineLiveIds, notifiedInRound)
+                    applyRollcalls(next, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
                 }
             } catch (_: SessionExpiredException) {
                 if (gen == rollcallGeneration) handleExpired()
@@ -398,15 +402,16 @@ class AppState(val store: Store) {
 
     private fun applyRollcalls(
         next: List<RollcallItem>,
-        hadBaseline: Boolean,
+        wasLoadedBeforeRound: Boolean,
         baselineLiveIds: Set<Long>,
         notifiedInRound: MutableSet<Long>,
     ) {
-        val fresh = RollcallProtocol.newLiveRollcalls(next, baselineLiveIds, notifiedInRound)
+        val fresh = RollcallProtocol.rollcallNotices(next, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
         notifiedInRound += fresh.map { it.id }
-        if (fresh.isNotEmpty() && hadBaseline) {
+        if (fresh.isNotEmpty()) {
             showNotice("新点名：${fresh.first().courseName}")
         }
+        rollcallsLoadedOnce = true
         if (rollcalls != next) {
             rollcalls = next
         }
@@ -426,6 +431,7 @@ class AppState(val store: Store) {
 
     fun handleExpired() {
         cancelRollcallRefresh()
+        rollcallsLoadedOnce = false
         store.clearSession()
         user = null
         sessionExpired = true

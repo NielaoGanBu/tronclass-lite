@@ -439,4 +439,136 @@ class RollcallFeedTest {
         assertTrue(RollcallProtocol.newLiveRollcalls(listOf(a, b), setOf(1L), notified).isEmpty())
         assertTrue(RollcallProtocol.newLiveRollcalls(listOf(a), setOf(1L), notified).isEmpty())
     }
+
+    // ---------- 仅逐课扫描发现的进行中点名：静默轮询定向复查 ----------
+
+    private val scanOnlyB = """{"rollcall_id":2,"is_radar":true,"use_beacon":true}"""
+
+    /** 主接口只返 A、课表为空；课程 20 的进行中接口由 [course20] 决定，课程 10 返回空。 */
+    private fun scanFetch(calls: MutableList<String>, course20: suspend () -> JsonElement): suspend (String) -> JsonElement = { path ->
+        calls += path
+        when {
+            path == primaryPath -> rollcalls(itemA)
+            path.startsWith("/api/timetable_rollcalls") -> rollcalls()
+            path.startsWith("/api/course/20/") -> course20()
+            path.startsWith("/api/course/") -> rollcalls()
+            else -> error("unexpected $path")
+        }
+    }
+
+    @Test
+    fun quietPollRechecksScanOnlyLiveRollcallAcrossRounds() = runTest {
+        // 第 1 轮：手动刷新，逐课扫描发现 B（主接口 / 课表均未返回 B）
+        val calls1 = mutableListOf<String>()
+        val r1 = RollcallFeed(scanFetch(calls1) { rollcalls(scanOnlyB) }, { "d" }).load(courses, forceScan = true)
+        val b1 = r1.single { it.id == 2L }
+        assertTrue(b1.courseScanOnly)
+        assertFalse(r1.single { it.id == 1L }.courseScanOnly)
+
+        // 第 2 轮：静默轮询，只定向复查课程 20，B 仍在进行 → 保留且可签到
+        val calls2 = mutableListOf<String>()
+        val r2 = RollcallFeed(scanFetch(calls2) { rollcalls(scanOnlyB) }, { "d" }).load(courses, forceScan = false, previous = r1)
+        val b2 = r2.single { it.id == 2L }
+        assertEquals(Fmt.AttendanceBucket.IN_PROGRESS, Fmt.attendanceBucket(b2))
+        assertEquals(RollcallKind.RADAR, b2.kind)
+        assertEquals(true, b2.useBeacon)
+        assertTrue(calls2.any { it.startsWith("/api/course/20/") })
+        assertFalse(calls2.any { it.startsWith("/api/course/10/") })
+
+        // 第 3 轮：定向复查返回空 → B 被移除
+        val r3 = RollcallFeed(scanFetch(mutableListOf()) { rollcalls() }, { "d" }).load(courses, forceScan = false, previous = r2)
+        assertFalse(r3.any { it.id == 2L })
+        // 下一轮不再复查课程 20
+        val calls4 = mutableListOf<String>()
+        RollcallFeed(scanFetch(calls4) { rollcalls() }, { "d" }).load(courses, forceScan = false, previous = r3)
+        assertFalse(calls4.any { it.startsWith("/api/course/") })
+    }
+
+    @Test
+    fun quietRecheckReportingEndedUpdatesStatus() = runTest {
+        val r1 = RollcallFeed(scanFetch(mutableListOf()) { rollcalls(scanOnlyB) }, { "d" }).load(courses, forceScan = true)
+        val ended = """{"rollcall_id":2,"is_radar":true,"rollcall_status":"finished","status":"absent"}"""
+        val r2 = RollcallFeed(scanFetch(mutableListOf()) { rollcalls(ended) }, { "d" }).load(courses, forceScan = false, previous = r1)
+        val b = r2.single { it.id == 2L }
+        assertFalse(Fmt.attendanceBucket(b) == Fmt.AttendanceBucket.IN_PROGRESS)
+    }
+
+    @Test
+    fun quietRecheckNetworkFailureKeepsScanOnlyRollcall() = runTest {
+        val r1 = RollcallFeed(scanFetch(mutableListOf()) { rollcalls(scanOnlyB) }, { "d" }).load(courses, forceScan = true)
+        val r2 = RollcallFeed(scanFetch(mutableListOf()) { throw ApiException("timeout") }, { "d" })
+            .load(courses, forceScan = false, previous = r1)
+        val b = r2.single { it.id == 2L }
+        assertEquals(Fmt.AttendanceBucket.IN_PROGRESS, Fmt.attendanceBucket(b))
+        assertTrue(b.courseScanOnly)
+    }
+
+    @Test
+    fun quietRecheckSessionExpiredPropagates() = runTest {
+        val r1 = RollcallFeed(scanFetch(mutableListOf()) { rollcalls(scanOnlyB) }, { "d" }).load(courses, forceScan = true)
+        try {
+            RollcallFeed(scanFetch(mutableListOf()) { throw SessionExpiredException() }, { "d" })
+                .load(courses, forceScan = false, previous = r1)
+            fail("should throw")
+        } catch (_: SessionExpiredException) {
+        }
+    }
+
+    @Test
+    fun scanOnlyRollcallStaysVisibleWhileRecheckPending() = runTest {
+        val r1 = RollcallFeed(scanFetch(mutableListOf()) { rollcalls(scanOnlyB) }, { "d" }).load(courses, forceScan = true)
+        val gate = CompletableDeferred<JsonElement>()
+        val updates = mutableListOf<List<Long>>()
+        val job = async {
+            RollcallFeed(scanFetch(mutableListOf()) { gate.await() }, { "d" })
+                .load(courses, forceScan = false, previous = r1) { updates += it.map { r -> r.id } }
+        }
+        runCurrent()
+        assertTrue(updates.isNotEmpty())
+        assertTrue(updates.all { 2L in it })
+        gate.complete(rollcalls(scanOnlyB))
+        advanceUntilIdle()
+        assertTrue(job.await().any { it.id == 2L })
+    }
+
+    // ---------- 首次加载为空后的第一场新点名 ----------
+
+    @Test
+    fun firstNewRollcallAfterEmptyFirstLoadIsNotifiedOnce() = runTest {
+        var loadedOnce = false
+        var list: List<RollcallItem> = emptyList()
+        val notices = mutableListOf<List<Long>>()
+
+        suspend fun round(primary: JsonElement, timetable: JsonElement) {
+            val wasLoaded = loadedOnce
+            val baseline = RollcallProtocol.liveIds(list)
+            val notified = mutableSetOf<Long>()
+            val roundNotices = mutableListOf<Long>()
+            val fetch: suspend (String) -> JsonElement = { path ->
+                if (path == primaryPath) primary else timetable
+            }
+            val apply: (List<RollcallItem>) -> Unit = { next ->
+                val fresh = RollcallProtocol.rollcallNotices(next, wasLoaded, baseline, notified)
+                notified += fresh.map { it.id }
+                roundNotices += fresh.map { it.id }
+                list = next
+                loadedOnce = true
+            }
+            val next = RollcallFeed(fetch, { "d" }).load(courses, forceScan = false, previous = list) { apply(it) }
+            apply(next)
+            notices += roundNotices.toList()
+        }
+
+        round(rollcalls(), rollcalls()) // 首次成功加载：空列表，不提示
+        round(rollcalls(itemA), rollcalls(itemA)) // 第一场新点名：提示一次（多次回调不重复）
+        round(rollcalls(itemA), rollcalls(itemA)) // 相同数据：不再提示
+        assertEquals(listOf(emptyList(), listOf(1L), emptyList<Long>()), notices)
+    }
+
+    @Test
+    fun firstEverLoadWithLiveRollcallDoesNotNotify() {
+        val a = RollcallItem(id = 1, status = "in_progress")
+        assertTrue(RollcallProtocol.rollcallNotices(listOf(a), wasLoadedBeforeRound = false, baselineLiveIds = emptySet(), notifiedInRound = emptySet()).isEmpty())
+        assertEquals(listOf(1L), RollcallProtocol.rollcallNotices(listOf(a), true, emptySet(), emptySet()).map { it.id })
+    }
 }

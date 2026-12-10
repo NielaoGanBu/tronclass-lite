@@ -210,6 +210,26 @@ object RollcallProtocol {
     fun resolveUseBeacon(listValue: Boolean?, liteValue: Boolean?, liteFailed: Boolean): Boolean? =
         if (liteFailed) listValue else liteValue ?: listValue ?: false
 
+    /**
+     * 雷达弹窗中的实时蓝牙要求：列表值取「打开时快照」与「列表最新条目」按 true > false > null 合并，
+     * 再结合 `/lite` 状态（成功 → 以详情为准；失败 → 按列表三态回退；进行中 → 暂用列表值，提交另由 loading 守卫拦截）。
+     * 结果只取决于当前输入，与列表补回和 `/lite` 返回的先后顺序无关。
+     */
+    fun resolveSheetUseBeacon(
+        openedListValue: Boolean?,
+        latestListValue: Boolean?,
+        liteSucceeded: Boolean,
+        liteValue: Boolean?,
+        liteFailed: Boolean,
+    ): Boolean? {
+        val list = mergeUseBeacon(openedListValue, latestListValue)
+        return when {
+            liteSucceeded -> resolveUseBeacon(list, liteValue, liteFailed = false)
+            liteFailed -> resolveUseBeacon(list, null, liteFailed = true)
+            else -> list
+        }
+    }
+
     /** 提交前守卫与 `radarSignal` 签名生成共用的同一条件。 */
     fun effectiveUseBeacon(resolvedUseBeacon: Boolean?, manualBluetoothEnabled: Boolean): Boolean =
         resolvedUseBeacon == true || (resolvedUseBeacon == null && manualBluetoothEnabled)
@@ -261,6 +281,18 @@ object RollcallProtocol {
         Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS &&
             it.id !in baselineLiveIds && it.id !in notifiedInRound
     }
+
+    /**
+     * 需要弹「新点名」提示的条目：[wasLoadedBeforeRound] 为 false（此前从未成功加载过列表）时不提示，
+     * 首次成功加载无论空还是非空都只作为基线；此后每轮只对新出现且本轮未提示过的进行中点名提示一次。
+     */
+    fun rollcallNotices(
+        next: List<RollcallItem>,
+        wasLoadedBeforeRound: Boolean,
+        baselineLiveIds: Set<Long>,
+        notifiedInRound: Set<Long>,
+    ): List<RollcallItem> =
+        if (!wasLoadedBeforeRound) emptyList() else newLiveRollcalls(next, baselineLiveIds, notifiedInRound)
 
     fun liveIds(items: List<RollcallItem>): Set<Long> =
         items.filter { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }.map { it.id }.toSet()

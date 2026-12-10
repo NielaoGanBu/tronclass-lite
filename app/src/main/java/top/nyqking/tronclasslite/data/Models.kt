@@ -109,6 +109,8 @@ data class RollcallItem(
     /** 三态：true / false 为服务端显式返回，null 表示列表未提供 `use_beacon` 字段。 */
     val useBeacon: Boolean? = null,
     val numberCode: String? = null,
+    /** 本条目仅由逐课扫描（`student-onprogress-rollcalls`）发现；静默轮询会定向复查其所在课程，避免被误删。 */
+    val courseScanOnly: Boolean = false,
 )
 
 data class SubmissionItem(

@@ -250,4 +250,15 @@ class QrRollcallParserTest {
         assertEquals(67L, rel.rollcallId)
         assertEquals("/j?p=foo", rel.data!!.asString)
     }
+
+    @Test(timeout = 2_000)
+    fun hugeScientificNumberIdFailsFast() {
+        assertNull(QrRollcallParser.parse("""{"rollcallId": 1e10000000, "data": "abc"}"""))
+        assertNull(QrRollcallParser.parse("""{"rollcallId": 1e30, "data": "abc"}"""))
+        assertNull(QrRollcallParser.parse("""{"rollcallId": -1e10000000, "data": "abc"}"""))
+        assertNull(QrRollcallParser.parse("""{"rollcallId": 1e-10000000, "data": "abc"}"""))
+        val big = QrRollcallParser.parse("""{"rollcallId": 1e3, "data": "abc", "courseId": 1e10000000}""")!!
+        assertEquals(1000L, big.rollcallId)
+        assertEquals(0L, big.courseId)
+    }
 }

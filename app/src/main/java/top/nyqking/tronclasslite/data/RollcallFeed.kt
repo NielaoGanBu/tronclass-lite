@@ -28,8 +28,18 @@ class RollcallFeed(
 ) {
     private enum class Source { RADAR, TIMETABLE, COURSE_SCAN }
 
-    /** 单个来源的结果：[items] 为 null 表示该来源因非会话错误失败。 */
-    private class Batch(val source: Source, val items: List<RollcallItem>?, val error: Throwable? = null)
+    /**
+     * 单个来源的结果：[items] 为 null 表示该来源因非会话错误失败。
+     * [failedCourseIds] 仅用于逐课扫描：网络失败的课程，其上一轮「仅逐课发现的进行中点名」会被保留。
+     */
+    private class Batch(
+        val source: Source,
+        val items: List<RollcallItem>?,
+        val error: Throwable? = null,
+        val failedCourseIds: Set<Long> = emptySet(),
+    )
+
+    private class ScanResult(val items: List<RollcallItem>?, val failedCourseIds: Set<Long>, val firstError: Throwable?)
 
     suspend fun load(
         courses: List<Course>,
@@ -74,12 +84,25 @@ class RollcallFeed(
             }
         }
 
-        // 3) 逐课兜底：全部课程，带并发上限；任一课程的取消 / 会话过期立即向上传播
-        if (forceScan && courses.isNotEmpty()) {
+        // 3) 逐课兜底：forceScan 时扫描全部课程；静默轮询时只定向复查上一轮「仅由逐课扫描发现的进行中点名」所在课程。
+        //    带并发上限；任一课程的取消 / 会话过期立即向上传播
+        val scanTargets = if (forceScan) courses else scanOnlyRecheckTargets(courses, previous)
+        if (scanTargets.isNotEmpty()) {
             pending += async {
-                runSource(Source.COURSE_SCAN) { scanCourses(courses) }
+                try {
+                    val r = scanCourses(scanTargets)
+                    Batch(Source.COURSE_SCAN, r.items, r.firstError, r.failedCourseIds)
+                } catch (e: SessionExpiredException) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Batch(Source.COURSE_SCAN, null, e, scanTargets.map { it.id }.toSet())
+                }
             }
         }
+        // 尚未得到逐课复查结果前，视为这些课程全部「未确认」，保留其仅逐课发现的进行中点名
+        var scanFailedCourseIds: Set<Long> = scanTargets.map { it.id }.toSet()
 
         var radar: List<RollcallItem>? = null
         var radarError: Throwable? = null
@@ -100,7 +123,10 @@ class RollcallFeed(
                     radarError = batch.error
                 }
                 Source.TIMETABLE -> timetable = batch.items
-                Source.COURSE_SCAN -> courseScan = batch.items
+                Source.COURSE_SCAN -> {
+                    courseScan = batch.items
+                    scanFailedCourseIds = batch.failedCourseIds
+                }
             }
             val anyOk = radar != null || timetable != null || courseScan != null
             if (radarDone && anyOk && (batch.items != null || batch.source == Source.RADAR)) {
@@ -111,6 +137,7 @@ class RollcallFeed(
                         timetable = timetable,
                         previous = previous,
                         keepPrevious = radar == null || pending.isNotEmpty(),
+                        retained = retainedScanOnly(previous, scanFailedCourseIds),
                     ),
                 )
             }
@@ -119,10 +146,14 @@ class RollcallFeed(
         if (radar == null && timetable == null && courseScan == null) {
             throw ApiException(radarError?.message?.takeIf { it.isNotBlank() } ?: "刷新点名失败")
         }
-        combine(radar, courseScan, timetable, previous, keepPrevious = radar == null)
+        combine(
+            radar, courseScan, timetable, previous,
+            keepPrevious = radar == null,
+            retained = retainedScanOnly(previous, scanFailedCourseIds),
+        )
     }
 
-    private suspend fun scanCourses(courses: List<Course>): List<RollcallItem> = coroutineScope {
+    private suspend fun scanCourses(courses: List<Course>): ScanResult = coroutineScope {
         val gate = Semaphore(scanConcurrency.coerceAtLeast(1))
         val perCourse = courses.map { c ->
             async {
@@ -152,10 +183,9 @@ class RollcallFeed(
                 }
             }
         }.awaitAll()
-        if (perCourse.all { it.first == null }) {
-            throw perCourse.firstNotNullOfOrNull { it.second } ?: ApiException("逐课扫描失败")
-        }
-        perCourse.flatMap { it.first.orEmpty() }
+        val failed = courses.indices.filter { perCourse[it].first == null }.map { courses[it].id }.toSet()
+        val items = if (perCourse.all { it.first == null }) null else perCourse.flatMap { it.first.orEmpty() }
+        ScanResult(items, failed, perCourse.firstNotNullOfOrNull { it.second })
     }
 
     /** 执行单个来源：会话过期与取消向上抛出，其余错误记为该来源失败。 */
@@ -177,6 +207,26 @@ class RollcallFeed(
         get(key)?.takeIf { it.isJsonArray }?.asJsonArray
 
     companion object {
+        private fun isLive(item: RollcallItem) =
+            Fmt.attendanceBucket(item) == Fmt.AttendanceBucket.IN_PROGRESS
+
+        /** 静默轮询需要定向复查的课程：上一轮中仅由逐课扫描发现、且仍在进行中的点名所在课程。 */
+        fun scanOnlyRecheckTargets(courses: List<Course>, previous: List<RollcallItem>): List<Course> {
+            val byId = courses.associateBy { it.id }
+            return previous
+                .filter { it.courseScanOnly && it.courseId > 0L && isLive(it) }
+                .distinctBy { it.courseId }
+                .map { byId[it.courseId] ?: Course(id = it.courseId, name = it.courseName) }
+        }
+
+        /** 逐课复查网络失败（或尚未返回）的课程：保留其上一轮仅逐课发现的进行中点名，不误删。 */
+        fun retainedScanOnly(previous: List<RollcallItem>, failedCourseIds: Set<Long>): List<RollcallItem> =
+            if (failedCourseIds.isEmpty()) {
+                emptyList()
+            } else {
+                previous.filter { it.courseScanOnly && isLive(it) && it.courseId in failedCourseIds }
+            }
+
         /**
          * 按固定优先级重建列表，与返回顺序无关：
          * - 本轮成功来源之间：主接口 > 逐课扫描 > 课表，高优先级条目为主、低优先级补齐空缺字段；
@@ -190,6 +240,7 @@ class RollcallFeed(
             timetable: List<RollcallItem>?,
             previous: List<RollcallItem>,
             keepPrevious: Boolean,
+            retained: List<RollcallItem> = emptyList(),
         ): List<RollcallItem> {
             val round = linkedMapOf<Long, RollcallItem>()
             // 低优先级先放入，高优先级后到时作为主条目合并
@@ -199,10 +250,18 @@ class RollcallFeed(
                     round[item.id] = if (lower == null) item else RollcallProtocol.mergeRollcall(item, lower)
                 }
             }
+            // 标记仅由逐课扫描发现的条目，供下一轮静默轮询定向复查
+            val radarIds = radar.orEmpty().map { it.id }.toSet()
+            val timetableIds = timetable.orEmpty().map { it.id }.toSet()
+            val scanIds = courseScan.orEmpty().map { it.id }.toSet()
+            round.replaceAll { id, item ->
+                item.copy(courseScanOnly = id in scanIds && id !in radarIds && id !in timetableIds)
+            }
             val out = linkedMapOf<Long, RollcallItem>()
             if (keepPrevious) {
                 previous.forEach { if (it.id !in round) out[it.id] = it }
             }
+            retained.forEach { if (it.id !in round) out[it.id] = it }
             out.putAll(round)
             return RollcallProtocol.sortRollcalls(out.values)
         }

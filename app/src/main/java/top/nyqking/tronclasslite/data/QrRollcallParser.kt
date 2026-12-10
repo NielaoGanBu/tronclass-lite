@@ -215,14 +215,19 @@ object QrRollcallParser {
         return m.value.toDoubleOrNull() ?: Double.NaN
     }
 
+    private val LONG_MIN = BigDecimal(Long.MIN_VALUE)
+    private val LONG_MAX = BigDecimal(Long.MAX_VALUE)
+
     /** rollcallId / courseId 兼容数字和数字字符串。 */
     private fun readId(el: JsonElement?): Long? {
         if (el == null || el.isJsonNull || !el.isJsonPrimitive) return null
         val p = el.asJsonPrimitive
         return when {
             p.isNumber -> {
-                val bd = p.asBigDecimal
-                if (bd.stripTrailingZeros().scale() <= 0) runCatching { bd.toBigInteger().longValueExact() }.getOrNull() else null
+                // 先做 O(1) 范围检查，避免 1e10000000 之类的指数在 toBigInteger / stripTrailingZeros 时展开成超大整数；
+                // Gson 对超大指数可能直接拒绝解析，同样视为无效 ID 而不是让整个二维码解析失败
+                val bd = runCatching { p.asBigDecimal }.getOrNull()
+                if (bd != null && bd >= LONG_MIN && bd <= LONG_MAX) runCatching { bd.longValueExact() }.getOrNull() else null
             }
             p.isString -> p.asString.trim().toLongOrNull()
             else -> null
