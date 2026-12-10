@@ -238,4 +238,16 @@ class QrRollcallParserTest {
         assertNotNull(qr)
         assertEquals(88L, qr!!.rollcallId)
     }
+
+    @Test
+    fun bareJsonWhoseDataContainsJPathIsNotTruncated() {
+        val raw = """{"rollcallId":66,"data":"https://x/j?p=foo","courseId":3}"""
+        val qr = QrRollcallParser.parse(raw)!!
+        assertEquals(66L, qr.rollcallId)
+        assertEquals(3L, qr.courseId)
+        assertEquals("https://x/j?p=foo", qr.data!!.asString)
+        val rel = QrRollcallParser.parse("""{"rollcallId":67,"data":"/j?p=foo"}""")!!
+        assertEquals(67L, rel.rollcallId)
+        assertEquals("/j?p=foo", rel.data!!.asString)
+    }
 }

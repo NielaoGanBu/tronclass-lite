@@ -218,6 +218,53 @@ object RollcallProtocol {
     fun radarSubmitBlockReason(effectiveUseBeacon: Boolean, userId: Long): String? =
         if (effectiveUseBeacon && userId <= 0L) "本场需要蓝牙签名，但未读取到有效的用户 ID，请重新登录后再试" else null
 
+    /**
+     * 雷达提交按钮是否可用：`/lite` 详情请求进行中（首次或重试）时一律禁用，
+     * 不论列表 `use_beacon` 是 null 还是 false，避免 `/lite` 晚到把 false 改成 true 时发出缺少 `radarSignal` 的请求。
+     */
+    fun radarReadyToSubmit(
+        busy: Boolean,
+        hasLocation: Boolean,
+        detailLoading: Boolean,
+        effectiveUseBeacon: Boolean,
+        hasBeaconHit: Boolean,
+    ): Boolean = !busy && hasLocation && !detailLoading && (!effectiveUseBeacon || hasBeaconHit)
+
+    /**
+     * Android 12+ 雷达签到当前还缺的权限；定位权限优先，蓝牙权限仅在 [needBeacon] 时才需要。
+     * API 31 以下蓝牙扫描依赖精确定位权限。
+     */
+    fun missingRadarPermissions(
+        sdkInt: Int,
+        hasLocation: Boolean,
+        needBeacon: Boolean,
+        hasBeaconPermission: Boolean,
+    ): List<String> = buildList {
+        if (!hasLocation) {
+            add("android.permission.ACCESS_FINE_LOCATION")
+            add("android.permission.ACCESS_COARSE_LOCATION")
+        }
+        if (needBeacon && !hasBeaconPermission) {
+            add(if (sdkInt >= 31) "android.permission.BLUETOOTH_SCAN" else "android.permission.ACCESS_FINE_LOCATION")
+        }
+    }.distinct()
+
+    /**
+     * 本轮刷新中需要提示「新点名」的条目：只针对不在本轮开始前基线 [baselineLiveIds]、
+     * 且本轮尚未提示过（[notifiedInRound]）的进行中点名。分批回调多次调用也不会重复提示。
+     */
+    fun newLiveRollcalls(
+        next: List<RollcallItem>,
+        baselineLiveIds: Set<Long>,
+        notifiedInRound: Set<Long>,
+    ): List<RollcallItem> = next.filter {
+        Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS &&
+            it.id !in baselineLiveIds && it.id !in notifiedInRound
+    }
+
+    fun liveIds(items: List<RollcallItem>): Set<Long> =
+        items.filter { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }.map { it.id }.toSet()
+
     // ---------- JSON 小工具 ----------
 
     internal fun JsonObject.str(key: String): String? =

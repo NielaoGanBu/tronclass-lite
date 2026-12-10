@@ -82,6 +82,7 @@ import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.ForumCategoryItem
 import top.nyqking.tronclasslite.data.ForumTopicItem
 import top.nyqking.tronclasslite.data.RollcallItem
+import top.nyqking.tronclasslite.data.RollcallProtocol
 import top.nyqking.tronclasslite.data.Semester
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
@@ -357,21 +358,27 @@ class AppState(val store: Store) {
         val gen = ++rollcallGeneration
         val visible = !quiet || !hasLoadedRollcalls
         loadingRollcalls = visible
+        // 本轮通知基线：只对本轮开始前不在进行中、且本轮尚未提示过的点名弹「新点名」
+        val baseline = rollcalls
+        val baselineLiveIds = RollcallProtocol.liveIds(baseline)
+        val notifiedInRound = mutableSetOf<Long>()
         rollcallJob = scope.launch {
             try {
                 val next = api.todayRollcalls(
                     courses = courses,
                     forceScan = forceScan,
-                    previous = rollcalls,
+                    previous = baseline,
                 ) { partial ->
                     if (gen == rollcallGeneration) {
-                        applyRollcalls(partial)
+                        applyRollcalls(partial, baseline.isNotEmpty(), baselineLiveIds, notifiedInRound)
                         // 主列表已展示，辅助接口 / 逐课兜底在后台继续合并
                         hasLoadedRollcalls = true
                         loadingRollcalls = false
                     }
                 }
-                if (gen == rollcallGeneration) applyRollcalls(next)
+                if (gen == rollcallGeneration) {
+                    applyRollcalls(next, baseline.isNotEmpty(), baselineLiveIds, notifiedInRound)
+                }
             } catch (_: SessionExpiredException) {
                 if (gen == rollcallGeneration) handleExpired()
             } catch (e: CancellationException) {
@@ -389,16 +396,16 @@ class AppState(val store: Store) {
         }
     }
 
-    private fun applyRollcalls(next: List<RollcallItem>) {
-        val beforeLive = rollcalls
-            .filter { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
-            .map { it.id }
-            .toSet()
-        val fresh = next.firstOrNull {
-            Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS && it.id !in beforeLive
-        }
-        if (fresh != null && rollcalls.isNotEmpty()) {
-            showNotice("新点名：${fresh.courseName}")
+    private fun applyRollcalls(
+        next: List<RollcallItem>,
+        hadBaseline: Boolean,
+        baselineLiveIds: Set<Long>,
+        notifiedInRound: MutableSet<Long>,
+    ) {
+        val fresh = RollcallProtocol.newLiveRollcalls(next, baselineLiveIds, notifiedInRound)
+        notifiedInRound += fresh.map { it.id }
+        if (fresh.isNotEmpty() && hadBaseline) {
+            showNotice("新点名：${fresh.first().courseName}")
         }
         if (rollcalls != next) {
             rollcalls = next

@@ -250,4 +250,65 @@ class RollcallProtocolTest {
         assertTrue(fail(200, null).ok)
         assertEquals("已签到（迟到）", fail(200, """{"status":"late"}""").message)
     }
+
+    // ---------- /lite 进行中禁止抢先提交 ----------
+
+    private fun ready(resolved: Boolean?, loading: Boolean, manual: Boolean = false, hit: Boolean = false) =
+        RollcallProtocol.radarReadyToSubmit(
+            busy = false,
+            hasLocation = true,
+            detailLoading = loading,
+            effectiveUseBeacon = RollcallProtocol.effectiveUseBeacon(resolved, manual),
+            hasBeaconHit = hit,
+        )
+
+    @Test
+    fun radarSubmitBlockedWhileLiteLoadingEvenIfListSaysFalse() {
+        val listValue: Boolean? = false
+        // 首次 /lite 请求中：列表显式 false 也禁止提交
+        assertFalse(ready(listValue, loading = true))
+        assertFalse(ready(null, loading = true))
+        assertFalse(ready(true, loading = true, hit = true))
+        // /lite 返回 true：要求蓝牙，未收到广播时不能提交
+        val afterTrue = RollcallProtocol.resolveUseBeacon(listValue, liteValue = true, liteFailed = false)
+        assertFalse(ready(afterTrue, loading = false))
+        assertTrue(ready(afterTrue, loading = false, hit = true))
+        // /lite 失败：回退为列表 false，开放普通 GPS 提交
+        val afterFail = RollcallProtocol.resolveUseBeacon(listValue, liteValue = null, liteFailed = true)
+        assertTrue(ready(afterFail, loading = false))
+        // 重试期间再次进入 loading：同样禁止
+        assertFalse(ready(afterFail, loading = true))
+    }
+
+    @Test
+    fun radarSubmitOtherPreconditions() {
+        assertFalse(
+            RollcallProtocol.radarReadyToSubmit(busy = true, hasLocation = true, detailLoading = false, effectiveUseBeacon = false, hasBeaconHit = false),
+        )
+        assertFalse(
+            RollcallProtocol.radarReadyToSubmit(busy = false, hasLocation = false, detailLoading = false, effectiveUseBeacon = false, hasBeaconHit = false),
+        )
+    }
+
+    // ---------- 权限补申请 ----------
+
+    @Test
+    fun missingRadarPermissionsFollowsLatestBeaconRequirement() {
+        // 定位未获批、尚不知道需要蓝牙：只申请定位
+        assertEquals(
+            listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"),
+            RollcallProtocol.missingRadarPermissions(33, hasLocation = false, needBeacon = false, hasBeaconPermission = false),
+        )
+        // 定位已获批、/lite 期间得知需要蓝牙：Android 12+ 补申请 BLUETOOTH_SCAN
+        assertEquals(
+            listOf("android.permission.BLUETOOTH_SCAN"),
+            RollcallProtocol.missingRadarPermissions(33, hasLocation = true, needBeacon = true, hasBeaconPermission = false),
+        )
+        assertTrue(RollcallProtocol.missingRadarPermissions(33, hasLocation = true, needBeacon = true, hasBeaconPermission = true).isEmpty())
+        // Android 11 及以下：蓝牙扫描依赖精确定位，去重
+        assertEquals(
+            listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"),
+            RollcallProtocol.missingRadarPermissions(30, hasLocation = false, needBeacon = true, hasBeaconPermission = false),
+        )
+    }
 }

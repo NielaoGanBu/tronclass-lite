@@ -52,6 +52,11 @@ object QrRollcallParser {
 
     /** 把扫码内容统一转成 JSON 对象（对齐原版 `ue()` 的输出）。 */
     internal fun normalizeToObject(text: String): JsonObject? {
+        // 顶层裸 JSON 优先：避免 data 中恰好含有 "/j?p=" 时被误当作相对链接截断
+        if (text.startsWith("{")) {
+            return runCatching { JsonParser.parseString(text) }.getOrNull()
+                ?.takeIf { it.isJsonObject }?.asJsonObject
+        }
         var url = text
         if (url.contains("/j?p=") && !url.startsWith("http")) {
             url = "http://localhost" + url.substring(url.indexOf("/j?p="))
