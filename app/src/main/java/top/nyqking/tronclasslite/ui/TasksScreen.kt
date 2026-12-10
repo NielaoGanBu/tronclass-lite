@@ -125,7 +125,7 @@ fun TasksScreen(app: AppState) {
                     title = if (query.isBlank()) "暂无待交作业" else "没有匹配的待办",
                     subtitle = if (query.isBlank()) "可以从「课程」进入查看全部历史作业和课件" else "换个关键词试试",
                     actionLabel = "刷新",
-                    onAction = { app.refreshAll() },
+                    onAction = { app.refreshAll(userInitiated = true) },
                 )
             }
 

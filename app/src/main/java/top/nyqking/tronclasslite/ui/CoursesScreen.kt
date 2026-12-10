@@ -134,7 +134,7 @@ fun CoursesScreen(app: AppState) {
                     title = "当前学期暂无课程",
                     subtitle = "可以切换学期或点击刷新",
                     actionLabel = "刷新",
-                    onAction = { app.refreshAll() },
+                    onAction = { app.refreshAll(userInitiated = true) },
                 )
             }
 

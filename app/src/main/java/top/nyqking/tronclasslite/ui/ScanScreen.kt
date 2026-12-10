@@ -61,13 +61,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.gson.JsonParser
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.launch
+import top.nyqking.tronclasslite.data.AnswerOutcome
+import top.nyqking.tronclasslite.data.QrRollcallParser
 import top.nyqking.tronclasslite.data.QrRollcallPayload
+import top.nyqking.tronclasslite.data.SessionExpiredException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -128,7 +130,7 @@ fun ScanScreen(
     }
 
     fun handleRawQr(raw: String) {
-        val qr = parseTronClassQr(raw)
+        val qr = QrRollcallParser.parse(raw)
         if (qr == null) {
             errorMsg = "未识别为 TronClass 点名二维码"
             handled.set(false)
@@ -159,7 +161,10 @@ fun ScanScreen(
                 if (handled.get()) return@addOnSuccessListener
                 val raw = codes.firstOrNull { it.rawValue != null }?.rawValue ?: return@addOnSuccessListener
                 handled.set(true)
-                handleRawQr(raw)
+                runCatching { handleRawQr(raw) }.onFailure {
+                    errorMsg = "二维码解析失败，请重新扫描"
+                    handled.set(false)
+                }
             }
             .addOnCompleteListener { proxy.close() }
     }
@@ -315,11 +320,15 @@ fun ScanScreen(
                     onClick = {
                         busy = true
                         scope.launch {
-                            val outcome = runCatching {
-                                app.api.answerQrRollcall(qr.rollcallId, qr.data)
-                            }.getOrElse {
-                                top.nyqking.tronclasslite.data.AnswerOutcome(false, it.message ?: "签到失败")
+                            val result = runCatching { app.api.answerQrRollcall(qr.rollcallId, qr.data) }
+                            if (result.exceptionOrNull() is SessionExpiredException) {
+                                busy = false
+                                pendingQr = null
+                                safeClose()
+                                app.handleExpired()
+                                return@launch
                             }
+                            val outcome = result.getOrElse { AnswerOutcome(false, it.message ?: "签到失败") }
                             busy = false
                             if (outcome.ok) {
                                 app.showNotice(outcome.message)
@@ -356,12 +365,4 @@ fun ScanScreen(
             }
         }
     }
-}
-
-private fun parseTronClassQr(raw: String): QrRollcallPayload? {
-    val obj = runCatching { JsonParser.parseString(raw.trim()).asJsonObject }.getOrNull() ?: return null
-    val rid = obj.get("rollcallId")?.takeIf { !it.isJsonNull }?.asLong ?: return null
-    val data = obj.get("data")?.takeIf { !it.isJsonNull }?.asString ?: return null
-    val cid = obj.get("courseId")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
-    return QrRollcallPayload(rollcallId = rid, data = data, courseId = cid)
 }

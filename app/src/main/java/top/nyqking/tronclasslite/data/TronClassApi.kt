@@ -751,85 +751,18 @@ class TronClassApi(private val store: Store) {
 
     // ---------- 签到点名 ----------
 
-    suspend fun todayRollcalls(courses: List<Course>, forceScan: Boolean = false): List<RollcallItem> = coroutineScope {
-        val courseNameById = courses.associate { it.id to it.name }
-
-        // 1) 主通道：官方 App 实时监测全局进行中点名（扫码 / 数字 / 雷达 / 自主，不依赖课表槽位）
-        val radarDef = async {
-            runCatching { apiJson("/api/radar/rollcalls?api_version=1.1.0").asJsonObjectOrNull() }.getOrNull()
-        }
-        // 2) 课表点名：获取当日课表内已开启及已结束的点名历史
-        val timetableDef = async {
-            if (courses.isEmpty()) {
-                null
-            } else {
-                val qs = buildString {
-                    courses.forEach { append("course_ids[]=${it.id}&") }
-                    append("rollcall_date=${Fmt.shanghaiToday()}")
-                }
-                runCatching { apiJson("/api/timetable_rollcalls?$qs").asJsonObjectOrNull() }.getOrNull()
-            }
-        }
-
-        val merged = linkedMapOf<Long, RollcallItem>()
-
-        timetableDef.await()?.arr("rollcalls")?.forEach { el ->
-            val r = el.asJsonObjectOrNull() ?: return@forEach
-            val cid = r.lng("course_id").takeIf { it > 0L } ?: r.lng("courseId")
-            val item = parseRollcall(r, cid, courseNameById[cid] ?: "")
-            if (item.id > 0L) merged[item.id] = item
-        }
-
-        radarDef.await()?.arr("rollcalls")?.forEach { el ->
-            val r = el.asJsonObjectOrNull() ?: return@forEach
-            val radarItem = parseOngoingRadarRollcall(r, courseNameById)
-            if (radarItem.id > 0L) {
-                val existing = merged[radarItem.id]
-                merged[radarItem.id] = if (existing == null) {
-                    radarItem
-                } else {
-                    radarItem.copy(
-                        courseId = radarItem.courseId.takeIf { it > 0L } ?: existing.courseId,
-                        courseName = radarItem.courseName.ifBlank { existing.courseName },
-                        title = radarItem.title.ifBlank { existing.title },
-                        kind = if (radarItem.kind != RollcallKind.UNKNOWN) radarItem.kind else existing.kind,
-                        startAt = radarItem.startAt ?: existing.startAt,
-                        endAt = radarItem.endAt ?: existing.endAt,
-                        useBeacon = radarItem.useBeacon || existing.useBeacon,
-                    )
-                }
-            }
-        }
-
-        // 3) 用户主动手动刷新且尚未发现进行中点名时，并发扫描各课程进行中接口兜底
-        val hasLiveNow = merged.values.any { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
-        if (forceScan && !hasLiveNow && courses.isNotEmpty()) {
-            val extra = courses.take(12).map { c ->
-                async {
-                    val root = runCatching {
-                        apiJson("/api/course/${c.id}/student-onprogress-rollcalls").asJsonObjectOrNull()
-                    }.getOrNull()
-                    root?.arr("rollcalls")?.mapNotNull { el ->
-                        val r = el.asJsonObjectOrNull() ?: return@mapNotNull null
-                        val item = parseRollcall(r, c.id, c.name, defaultSessionStatus = "in_progress")
-                        item.takeIf { it.id > 0L }
-                    }.orEmpty()
-                }
-            }
-            extra.forEach { d ->
-                d.await().forEach { item ->
-                    merged.putIfAbsent(item.id, item)
-                }
-            }
-        }
-
-        merged.values.sortedWith(
-            compareBy<RollcallItem> {
-                if (Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS) 0 else 1
-            }.thenByDescending { it.startAt.orEmpty() }
-                .thenByDescending { it.id },
-        )
-    }
+    /**
+     * 今日点名列表：主接口返回后立即经 [onUpdate] 展示，辅助接口与逐课兜底异步合并。
+     * 会话过期（[SessionExpiredException]）与取消一律向上抛出；所有来源均失败时抛出 [ApiException]。
+     */
+    suspend fun todayRollcalls(
+        courses: List<Course>,
+        forceScan: Boolean = false,
+        previous: List<RollcallItem> = emptyList(),
+        onUpdate: suspend (List<RollcallItem>) -> Unit = {},
+    ): List<RollcallItem> =
+        RollcallFeed(fetch = { path -> apiJson(path) }, today = { Fmt.shanghaiToday() })
+            .load(courses, forceScan, previous, onUpdate)
 
     suspend fun courseRollcalls(courseId: Long, courseName: String): List<RollcallItem> = coroutineScope {
         var uid = store.userId
@@ -849,12 +782,16 @@ class TronClassApi(private val store: Store) {
         val merged = linkedMapOf<Long, RollcallItem>()
         historyDef.await()?.arr("rollcalls")?.forEach { el ->
             val r = el.asJsonObjectOrNull() ?: return@forEach
-            val item = parseRollcall(r, courseId, courseName)
+            val item = RollcallProtocol.parseRollcall(r, courseId, courseName)
             if (item.id > 0L) merged[item.id] = item
         }
         ongoingDef.await()?.arr("rollcalls")?.forEach { el ->
             val r = el.asJsonObjectOrNull() ?: return@forEach
-            val item = parseRollcall(r, courseId, courseName, defaultSessionStatus = "in_progress")
+            val item = RollcallProtocol.parseRollcall(
+                r, courseId, courseName,
+                defaultSessionStatus = "in_progress",
+                ongoing = true,
+            )
             if (item.id > 0L) {
                 val existing = merged[item.id]
                 merged[item.id] = if (existing == null || Fmt.attendanceBucket(item) == Fmt.AttendanceBucket.IN_PROGRESS) {
@@ -865,168 +802,69 @@ class TronClassApi(private val store: Store) {
             }
         }
 
-        merged.values.sortedWith(
-            compareBy<RollcallItem> {
-                if (Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS) 0 else 1
-            }.thenByDescending { it.startAt.orEmpty() }
-                .thenByDescending { it.id },
-        )
+        RollcallProtocol.sortRollcalls(merged.values)
     }
 
-    suspend fun rollcallDetail(rollcallId: Long, fallbackCourseName: String = ""): RollcallDetail? {
-        val raw = runCatching { apiJson("/api/rollcall/$rollcallId/student_rollcalls").asJsonObjectOrNull() }.getOrNull()
-            ?: return null
-        val lite = runCatching { apiJson("/api/rollcall/$rollcallId/lite").asJsonObjectOrNull() }.getOrNull()
-        val cid = raw.lng("course_id").takeIf { it > 0 } ?: raw.obj("course")?.lng("id") ?: 0L
+    /**
+     * 直接读取 `GET /api/rollcall/{id}/lite`（对齐原版，不再依赖教师视图接口 `student_rollcalls`）。
+     * [SessionExpiredException] 向上抛出；其他错误也直接抛出，由调用方按列表三态回退。
+     */
+    suspend fun rollcallDetail(rollcallId: Long, fallbackCourseName: String = ""): RollcallDetail {
+        val lite = apiJson("/api/rollcall/$rollcallId/lite").asJsonObjectOrNull()
+            ?: throw ApiException("读取点名详情失败")
+        val cid = lite.lng("course_id").takeIf { it > 0 } ?: lite.obj("course")?.lng("id") ?: 0L
         return RollcallDetail(
             id = rollcallId,
             courseId = cid,
             courseName = fallbackCourseName,
-            kind = parseRollcallKind(raw),
-            status = raw.str("status") ?: "unknown",
-            numberCode = raw.str("number_code")?.takeIf { it.isNotBlank() },
-            useBeacon = lite?.bool("use_beacon") == true,
-            title = raw.str("title") ?: "",
+            useBeacon = RollcallProtocol.readUseBeacon(lite),
+            title = lite.str("title") ?: "",
         )
     }
 
     suspend fun answerNumberRollcall(rollcallId: Long, code: String): AnswerOutcome {
-        val body = JsonObject().apply { addProperty("numberCode", code.trim()) }.toString()
+        val body = RollcallProtocol.numberBody(deviceId, code).toString()
         val (status, resObj) = putExpectResult("/api/rollcall/$rollcallId/answer_number_rollcall", body)
-        return interpretAnswer(status, resObj, "数字点名签到成功")
+        return RollcallProtocol.interpretAnswer(status, resObj, "数字点名签到成功")
     }
 
-    suspend fun answerQrRollcall(rollcallId: Long, qrData: String): AnswerOutcome {
-        val body = JsonObject().apply {
-            addProperty("data", qrData)
-            addProperty("deviceId", deviceId)
-        }.toString()
+    suspend fun answerQrRollcall(rollcallId: Long, qrData: JsonElement?): AnswerOutcome {
+        val body = RollcallProtocol.qrBody(qrData, deviceId).toString()
         val (status, resObj) = putExpectResult("/api/rollcall/$rollcallId/answer_qr_rollcall", body)
-        return interpretAnswer(status, resObj, "扫码签到成功")
+        return RollcallProtocol.interpretAnswer(status, resObj, "扫码签到成功")
     }
 
     suspend fun answerSelfRollcall(rollcallId: Long): AnswerOutcome {
-        val (status, resObj) = putExpectResult("/api/rollcall/$rollcallId/answer_self_registration_rollcall", "{}")
-        return interpretAnswer(status, resObj, "自主签到成功")
+        val body = RollcallProtocol.selfBody(deviceId).toString()
+        val (status, resObj) = putExpectResult("/api/rollcall/$rollcallId/answer_self_registration_rollcall", body)
+        return RollcallProtocol.interpretAnswer(status, resObj, "自主签到成功")
     }
 
+    /**
+     * 雷达签到。[effectiveUseBeacon] 与界面提交守卫共用同一条件：
+     * 为 true 时必须带有效的教室广播与 userId 才生成 `radarSignal`，否则拒绝提交；为 false 时不带签名。
+     */
     suspend fun answerRadarRollcall(
         rollcallId: Long,
-        lat: Double,
-        lng: Double,
-        accuracy: Float,
+        fix: RadarFix,
+        effectiveUseBeacon: Boolean,
         beaconMessage: String? = null,
         beaconTimestampMs: Long? = null,
     ): AnswerOutcome {
-        val (gcjLat, gcjLng) = GeoCrypto.toGcj02(lat, lng)
         val uid = store.userId
-        val payload = JsonObject().apply {
-            addProperty("deviceId", deviceId)
-            if (!beaconMessage.isNullOrBlank() && beaconTimestampMs != null && uid > 0L) {
-                addProperty(
-                    "radarSignal",
-                    GeoCrypto.radarSignalOf(beaconMessage, deviceId, uid, beaconTimestampMs),
-                )
+        RollcallProtocol.radarSubmitBlockReason(effectiveUseBeacon, uid)?.let { throw ApiException(it) }
+        val signal = if (effectiveUseBeacon) {
+            if (beaconMessage.isNullOrBlank() || beaconTimestampMs == null) {
+                throw ApiException("本场需要教室蓝牙信号，请等待接收到广播后再提交")
             }
-            addProperty("latitude", gcjLat)
-            addProperty("longitude", gcjLng)
-            addProperty("accuracy", accuracy.takeIf { it > 0f } ?: 8f)
-            addProperty("altitude", 0)
-            addProperty("altitudeAccuracy", 0)
-            addProperty("heading", 0)
-            addProperty("speed", 0)
+            GeoCrypto.radarSignalOf(beaconMessage, deviceId, uid, beaconTimestampMs)
+        } else {
+            null
         }
+        val (gcjLat, gcjLng) = GeoCrypto.toGcj02(fix.latitude, fix.longitude)
+        val payload = RollcallProtocol.radarBody(deviceId, gcjLat, gcjLng, fix, signal)
         val (status, resObj) = putExpectResult("/api/rollcall/$rollcallId/answer?api_version=1.76", payload.toString())
-        return interpretAnswer(status, resObj, "雷达签到成功")
-    }
-
-    private fun interpretAnswer(status: Int, body: JsonObject?, okText: String): AnswerOutcome {
-        if (status in 200..299) {
-            val st = body?.str("status")
-            if (st == null || st == "on_call" || st == "on_call_fine" || st == "late") {
-                return AnswerOutcome(true, if (st == "late") "已签到（迟到）" else okText)
-            }
-        }
-        val errCode = body?.str("error_code") ?: body?.str("errorCode")
-        val msg = body?.str("message")
-        return AnswerOutcome(false, Fmt.explainRollcallError(status, errCode, msg))
-    }
-
-    private fun parseOngoingRadarRollcall(r: JsonObject, courseNameById: Map<Long, String>): RollcallItem {
-        val rid = r.lng("rollcall_id").takeIf { it > 0L } ?: r.lng("id")
-        val cid = r.lng("course_id").takeIf { it > 0L } ?: r.lng("courseId")
-        val cTitle = Fmt.shortCourseName(r.str("course_title").orEmpty())
-            .ifBlank { courseNameById[cid].orEmpty() }
-        val rawStatus = r.str("status").orEmpty()
-        val answered = rawStatus.lowercase() in setOf(
-            "on_call_fine", "on_call", "on_call_arrive_late",
-            "on_call_leave_early", "on_call_arrive_late_leave_early", "attended",
-        )
-        return RollcallItem(
-            id = rid,
-            courseId = cid,
-            courseName = cTitle,
-            title = r.str("title") ?: "",
-            kind = parseRollcallKind(r),
-            status = if (answered) rawStatus else "in_progress",
-            studentStatus = if (answered) "on_call" else "absent",
-            sessionStatus = "in_progress",
-            startAt = r.str("rollcall_time") ?: r.str("created_at"),
-            endAt = r.str("end_time"),
-            useBeacon = r.bool("use_beacon"),
-            numberCode = r.str("number_code")?.takeIf { it.isNotBlank() },
-        )
-    }
-
-    private fun parseRollcall(
-        r: JsonObject,
-        courseId: Long,
-        courseName: String,
-        defaultSessionStatus: String = "",
-    ): RollcallItem {
-        val rid = r.lng("rollcall_id").takeIf { it > 0L } ?: r.lng("id")
-        val sessionStatus = r.str("rollcall_status")?.takeIf { it.isNotBlank() } ?: defaultSessionStatus
-        val studentStatus = r.str("student_status").orEmpty()
-        val rawStatus = r.str("status").orEmpty()
-        val statusDetail = r.str("student_status_detail").orEmpty()
-        val effectiveStatus = when {
-            sessionStatus == "in_progress" && studentStatus != "on_call" &&
-                (rawStatus.isBlank() || rawStatus == "absent" || rawStatus == "in_progress") -> "in_progress"
-            rawStatus.isNotBlank() && rawStatus != "finished" && rawStatus != "in_progress" -> rawStatus
-            studentStatus.isNotBlank() -> studentStatus
-            rawStatus.isNotBlank() -> rawStatus
-            else -> "unknown"
-        }
-        return RollcallItem(
-            id = rid,
-            courseId = courseId,
-            courseName = courseName,
-            title = r.str("title") ?: "",
-            kind = parseRollcallKind(r),
-            status = effectiveStatus,
-            studentStatus = studentStatus,
-            sessionStatus = sessionStatus,
-            statusDetail = statusDetail,
-            startAt = r.str("rollcall_time") ?: r.str("created_at"),
-            endAt = r.str("end_time"),
-            useBeacon = r.bool("use_beacon"),
-            numberCode = r.str("number_code")?.takeIf { it.isNotBlank() },
-        )
-    }
-
-    private fun parseRollcallKind(r: JsonObject): RollcallKind {
-        if (r.bool("is_radar")) return RollcallKind.RADAR
-        if (r.bool("is_number")) return RollcallKind.NUMBER
-        val source = r.str("source")?.lowercase().orEmpty()
-        val type = r.str("type")?.lowercase().orEmpty()
-        return when {
-            source == "radar" || type == "radar" -> RollcallKind.RADAR
-            source == "number" || type == "number" -> RollcallKind.NUMBER
-            source == "qr" || type == "qr" || type == "qr_rollcall" -> RollcallKind.QR
-            source == "self_registration" || type == "self_registration" -> RollcallKind.SELF_REGISTRATION
-            source == "manual" || type == "another" -> RollcallKind.MANUAL
-            else -> RollcallKind.UNKNOWN
-        }
+        return RollcallProtocol.interpretAnswer(status, resObj, "雷达签到成功")
     }
 
     // ---------- 作业查看、上传、提交、撤回 ----------
@@ -1481,9 +1319,7 @@ data class RollcallDetail(
     val id: Long,
     val courseId: Long,
     val courseName: String,
-    val kind: RollcallKind,
-    val status: String,
-    val numberCode: String?,
-    val useBeacon: Boolean,
+    /** `/lite` 返回的 `use_beacon`；字段缺失时为 null。 */
+    val useBeacon: Boolean?,
     val title: String,
 )

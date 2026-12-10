@@ -31,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,12 +53,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.BeaconScanner
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.Locator
+import top.nyqking.tronclasslite.data.RadarFix
 import top.nyqking.tronclasslite.data.RollcallItem
 import top.nyqking.tronclasslite.data.RollcallKind
+import top.nyqking.tronclasslite.data.RollcallProtocol
+import top.nyqking.tronclasslite.data.SessionExpiredException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,23 +73,52 @@ fun RollcallScreen(app: AppState) {
     val scope = rememberCoroutineScope()
 
     var activeSheetTarget by remember { mutableStateOf<RollcallItem?>(null) }
-    var useBeaconForTarget by remember { mutableStateOf(false) }
+    // 本场蓝牙要求（三态）：true 需要 / false 不需要 / null 未知
+    var resolvedUseBeacon by remember { mutableStateOf<Boolean?>(null) }
+    var detailLoading by remember { mutableStateOf(false) }
+    var detailFailed by remember { mutableStateOf(false) }
+    var manualBluetooth by remember { mutableStateOf(false) }
+    var detailJob by remember { mutableStateOf<Job?>(null) }
+
+    fun loadRadarDetail(item: RollcallItem) {
+        detailJob?.cancel()
+        detailLoading = true
+        detailFailed = false
+        detailJob = scope.launch {
+            try {
+                val detail = app.api.rollcallDetail(item.id, item.courseName)
+                if (activeSheetTarget?.id == item.id) {
+                    resolvedUseBeacon = RollcallProtocol.resolveUseBeacon(item.useBeacon, detail.useBeacon, liteFailed = false)
+                    detailFailed = false
+                }
+            } catch (_: SessionExpiredException) {
+                // 会话过期：不回退、不允许提交，直接重新登录
+                activeSheetTarget = null
+                app.handleExpired()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (activeSheetTarget?.id == item.id) {
+                    resolvedUseBeacon = RollcallProtocol.resolveUseBeacon(item.useBeacon, null, liteFailed = true)
+                    detailFailed = true
+                }
+            } finally {
+                if (activeSheetTarget == null || activeSheetTarget?.id == item.id) detailLoading = false
+            }
+        }
+    }
 
     fun openRollcallSheet(item: RollcallItem) {
         if (item.kind == RollcallKind.QR) {
             app.openScan(ScanTarget.RollcallQr(item.id, item.courseName))
             return
         }
-        useBeaconForTarget = item.useBeacon
+        resolvedUseBeacon = item.useBeacon
+        manualBluetooth = false
+        detailFailed = false
+        detailLoading = false
         activeSheetTarget = item
-        if (item.kind == RollcallKind.RADAR) {
-            scope.launch {
-                val detail = runCatching { app.api.rollcallDetail(item.id, item.courseName) }.getOrNull()
-                if (detail != null && activeSheetTarget?.id == item.id) {
-                    useBeaconForTarget = detail.useBeacon
-                }
-            }
-        }
+        if (item.kind == RollcallKind.RADAR) loadRadarDetail(item)
     }
 
     val live = app.rollcalls.filter { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
@@ -274,7 +310,10 @@ fun RollcallScreen(app: AppState) {
     if (target != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { activeSheetTarget = null },
+            onDismissRequest = {
+                detailJob?.cancel()
+                activeSheetTarget = null
+            },
             sheetState = sheetState,
             containerColor = p.card,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -282,8 +321,16 @@ fun RollcallScreen(app: AppState) {
             RollcallActionSheet(
                 app = app,
                 item = target,
-                useBeacon = useBeaconForTarget,
-                onDismiss = { activeSheetTarget = null },
+                resolvedUseBeacon = resolvedUseBeacon,
+                detailLoading = detailLoading,
+                detailFailed = detailFailed,
+                manualBluetooth = manualBluetooth,
+                onManualBluetoothChange = { manualBluetooth = it },
+                onRetryDetail = { loadRadarDetail(target) },
+                onDismiss = {
+                    detailJob?.cancel()
+                    activeSheetTarget = null
+                },
             )
         }
     }
@@ -395,10 +442,18 @@ private fun RollcallCard(
 private fun RollcallActionSheet(
     app: AppState,
     item: RollcallItem,
-    useBeacon: Boolean,
+    resolvedUseBeacon: Boolean?,
+    detailLoading: Boolean,
+    detailFailed: Boolean,
+    manualBluetooth: Boolean,
+    onManualBluetoothChange: (Boolean) -> Unit,
+    onRetryDetail: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val p = LocalLiteColors.current
+    // 提交守卫与 radarSignal 签名生成共用同一条件
+    val useBeacon = RollcallProtocol.effectiveUseBeacon(resolvedUseBeacon, manualBluetooth)
+    val beaconUnknown = item.kind == RollcallKind.RADAR && resolvedUseBeacon == null
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -414,57 +469,65 @@ private fun RollcallActionSheet(
     var beaconHit by remember { mutableStateOf<BeaconScanner.Hit?>(null) }
     var beaconStatus by remember { mutableStateOf("等待教室蓝牙广播…") }
 
+    fun startBeaconScan() {
+        val err = beaconScanner.start { hit ->
+            if (hit.rollcallId == item.id) {
+                beaconHit = hit
+                beaconStatus = "已收到教室广播（信号 ${hit.rssi} dBm）"
+            }
+        }
+        if (err != null) beaconStatus = err
+    }
+
+    fun beaconPermissions(): List<String> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        listOf(Manifest.permission.BLUETOOTH_SCAN)
+    } else {
+        listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
-        if (locator.hasPermission()) {
+        if (locator.hasPermission() && location == null && !locating) {
             scope.launch {
                 locating = true
                 location = locator.locate()
                 locating = false
             }
         }
-        if (useBeacon && beaconScanner.hasPermission()) {
-            val err = beaconScanner.start { hit ->
-                if (hit.rollcallId == item.id) {
-                    beaconHit = hit
-                    beaconStatus = "已收到教室广播（信号 ${hit.rssi} dBm）"
-                }
-            }
-            if (err != null) beaconStatus = err
-        }
+        if (useBeacon && beaconScanner.hasPermission()) startBeaconScan()
     }
 
-    LaunchedEffect(item.id, item.kind, useBeacon) {
+    // 定位只随点名变化启动一次；蓝牙要求变化不重启定位
+    LaunchedEffect(item.id, item.kind) {
         if (item.kind != RollcallKind.RADAR) return@LaunchedEffect
-        val needPerms = buildList {
-            if (!locator.hasPermission()) {
+        if (!locator.hasPermission()) {
+            val needPerms = buildList {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            }
-            if (useBeacon && !beaconScanner.hasPermission()) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    add(Manifest.permission.BLUETOOTH_SCAN)
-                } else {
-                    add(Manifest.permission.ACCESS_FINE_LOCATION)
-                }
-            }
-        }
-        if (needPerms.isNotEmpty()) {
+                if (useBeacon && !beaconScanner.hasPermission()) addAll(beaconPermissions())
+            }.distinct()
             permissionLauncher.launch(needPerms.toTypedArray())
         } else {
             locating = true
             location = locator.locate()
             locating = false
-            if (useBeacon) {
-                val err = beaconScanner.start { hit ->
-                    if (hit.rollcallId == item.id) {
-                        beaconHit = hit
-                        beaconStatus = "已收到教室广播（信号 ${hit.rssi} dBm）"
-                    }
-                }
-                if (err != null) beaconStatus = err
-            }
+        }
+    }
+
+    // 蓝牙扫描随本场实际提交方式（effectiveUseBeacon）启停
+    LaunchedEffect(item.id, item.kind, useBeacon) {
+        if (item.kind != RollcallKind.RADAR) return@LaunchedEffect
+        if (!useBeacon) {
+            beaconScanner.stop()
+            return@LaunchedEffect
+        }
+        // 定位权限尚未授予时由上面的权限请求统一处理，回调中会启动蓝牙扫描
+        if (!locator.hasPermission()) return@LaunchedEffect
+        if (beaconScanner.hasPermission()) {
+            startBeaconScan()
+        } else {
+            permissionLauncher.launch(beaconPermissions().toTypedArray())
         }
     }
 
@@ -522,12 +585,58 @@ private fun RollcallActionSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (location != null) p.ok else p.ink2,
                         )
-                        if (useBeacon) {
-                            Text(
+                        when {
+                            detailLoading && resolvedUseBeacon == null -> Text(
+                                text = "正在确认本场是否需要教室蓝牙…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.ink3,
+                            )
+                            useBeacon -> Text(
                                 text = "教室蓝牙广播：$beaconStatus",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (beaconHit != null) p.ok else p.amber,
                             )
+                            resolvedUseBeacon == false -> Text(
+                                text = "本场无需教室蓝牙，按普通 GPS 雷达签到",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.ink3,
+                            )
+                        }
+                    }
+                }
+                if (beaconUnknown && !detailLoading) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.amberSoft,
+                        border = BorderStroke(0.75.dp, p.amber.copy(alpha = 0.3f)),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = if (detailFailed) {
+                                    "无法确认是否需要蓝牙：读取点名详情失败。可重试，或手动选择提交方式。"
+                                } else {
+                                    "无法确认是否需要蓝牙，请手动选择提交方式。"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = p.amber,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(onClick = onRetryDetail) {
+                                    Text("重试获取详情", fontSize = 12.5.sp)
+                                }
+                                OutlinedButton(onClick = { onManualBluetoothChange(!manualBluetooth) }) {
+                                    Text(
+                                        text = if (manualBluetooth) "需要蓝牙：已开启" else "需要蓝牙：未开启",
+                                        fontSize = 12.5.sp,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -550,16 +659,23 @@ private fun RollcallActionSheet(
         val readyToSubmit = when (item.kind) {
             RollcallKind.NUMBER -> numberCode.isNotBlank() && !busy
             RollcallKind.SELF_REGISTRATION -> !busy
-            RollcallKind.RADAR -> !busy && location != null && (!useBeacon || beaconHit != null)
+            RollcallKind.RADAR -> !busy && location != null && (!useBeacon || beaconHit != null) &&
+                !(detailLoading && resolvedUseBeacon == null)
             else -> false
         }
 
         Button(
             onClick = {
+                if (item.kind == RollcallKind.RADAR) {
+                    RollcallProtocol.radarSubmitBlockReason(useBeacon, app.store.userId)?.let { reason ->
+                        feedback = false to reason
+                        return@Button
+                    }
+                }
                 busy = true
                 feedback = null
                 scope.launch {
-                    val outcome = runCatching {
+                    val result = runCatching {
                         when (item.kind) {
                             RollcallKind.NUMBER -> app.api.answerNumberRollcall(item.id, numberCode)
                             RollcallKind.SELF_REGISTRATION -> app.api.answerSelfRollcall(item.id)
@@ -568,18 +684,22 @@ private fun RollcallActionSheet(
                                 val hit = beaconHit
                                 app.api.answerRadarRollcall(
                                     rollcallId = item.id,
-                                    lat = loc.latitude,
-                                    lng = loc.longitude,
-                                    accuracy = loc.accuracy,
+                                    fix = loc.toRadarFix(),
+                                    effectiveUseBeacon = useBeacon,
                                     beaconMessage = hit?.message,
                                     beaconTimestampMs = hit?.timestamp,
                                 )
                             }
                             else -> throw IllegalStateException("不支持的签到方式")
                         }
-                    }.getOrElse { e ->
-                        top.nyqking.tronclasslite.data.AnswerOutcome(false, e.message ?: "请求失败")
                     }
+                    if (result.exceptionOrNull() is SessionExpiredException) {
+                        busy = false
+                        onDismiss()
+                        app.handleExpired()
+                        return@launch
+                    }
+                    val outcome = result.getOrElse { e -> AnswerOutcome(false, e.message ?: "请求失败") }
                     busy = false
                     feedback = outcome.ok to outcome.message
                     if (outcome.ok) {
@@ -602,6 +722,8 @@ private fun RollcallActionSheet(
                     busy -> "正在提交签到…"
                     item.kind == RollcallKind.RADAR && useBeacon && beaconHit == null -> "等待教室蓝牙广播…"
                     item.kind == RollcallKind.RADAR && location == null -> "正在定位…"
+                    item.kind == RollcallKind.RADAR && detailLoading && resolvedUseBeacon == null -> "正在确认蓝牙要求…"
+                    beaconUnknown && !useBeacon -> "按普通 GPS 提交"
                     else -> "确认签到"
                 },
                 fontWeight = FontWeight.SemiBold,
@@ -610,3 +732,14 @@ private fun RollcallActionSheet(
         Spacer(Modifier.height(8.dp))
     }
 }
+
+/** 把系统定位转为雷达提交参数；没有对应传感器值时保留为 null，提交时传 JSON null。 */
+private fun Location.toRadarFix(): RadarFix = RadarFix(
+    latitude = latitude,
+    longitude = longitude,
+    accuracy = accuracy,
+    altitude = if (hasAltitude()) altitude else null,
+    altitudeAccuracy = if (hasVerticalAccuracy()) verticalAccuracyMeters else null,
+    heading = if (hasBearing()) bearing else null,
+    speed = if (hasSpeed()) speed else null,
+)
