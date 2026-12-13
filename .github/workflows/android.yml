@@ -29,6 +29,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test GitHub release policy offline (no secrets)
+        run: python3 -m unittest discover -s scripts -p 'test_github_release.py' -v
       - name: Install SDK
         run: >-
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
