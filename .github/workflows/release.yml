@@ -1,0 +1,158 @@
+name: Publish signed Lite APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Confirm versionName on main (x.y.z, without v)"
+        type: string
+        required: true
+      notes:
+        description: "Public release notes (no secrets)"
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: lite-production-release
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+env:
+  CONFIRM_VERSION: ${{ inputs.version }}
+  CHANGELOG: ${{ inputs.notes }}
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'NielaoGanBu/tronclass-lite' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            app
+            gradle
+            scripts
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install SDK
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
+      - name: Check exact main revision, prior manifest and new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/github_release.py check
+      - name: Verify policy, tests, lint and debug build without signing access
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_github_release.py' -v
+          ./gradlew --no-daemon --continue :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+
+  sign:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: android-release
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.verify.outputs.apk_sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            app
+            gradle
+            scripts
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install SDK
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
+      - name: Check exact main revision, prior manifest and new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/github_release.py check
+      - name: Sign with the protected Lite identity
+        env:
+          TRONCLASS_KEYSTORE_BASE64: ${{ secrets.TRONCLASS_KEYSTORE_BASE64 }}
+          TRONCLASS_STORE_PASSWORD: ${{ secrets.TRONCLASS_STORE_PASSWORD }}
+          TRONCLASS_KEY_ALIAS: ${{ secrets.TRONCLASS_KEY_ALIAS }}
+          TRONCLASS_KEY_PASSWORD: ${{ secrets.TRONCLASS_KEY_PASSWORD }}
+        run: |
+          set +x
+          umask 077
+          : "${TRONCLASS_KEYSTORE_BASE64:?}" "${TRONCLASS_STORE_PASSWORD:?}" "${TRONCLASS_KEY_ALIAS:?}" "${TRONCLASS_KEY_PASSWORD:?}"
+          work="$(mktemp -d "$RUNNER_TEMP/lite-sign.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          trap 'exit 1' HUP INT TERM
+          chmod 700 "$work"
+          export TRONCLASS_KEYSTORE="$work/lite.keystore"
+          export GRADLE_USER_HOME="$work/gradle"
+          printf '%s' "$TRONCLASS_KEYSTORE_BASE64" | base64 --decode > "$TRONCLASS_KEYSTORE"
+          unset TRONCLASS_KEYSTORE_BASE64
+          chmod 600 "$TRONCLASS_KEYSTORE"
+          test -s "$TRONCLASS_KEYSTORE"
+          if ! ./gradlew --no-daemon --no-build-cache --no-configuration-cache --quiet :app:assembleRelease >"$work/build.log" 2>&1; then
+            echo "Signing failed. Private build output discarded." >&2
+            exit 1
+          fi
+      - name: Verify signed package, version, ABI and original certificate
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/github_release.py stage --apk app/build/outputs/apk/release/app-release.apk
+      - name: Pass only the verified APK to the publisher
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: signed-lite-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            app
+            gradle
+            scripts
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install SDK
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/signed
+      - name: Recheck main, signed APK and version; create and verify new GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_SHA256: ${{ needs.sign.outputs.digest }}
+        run: python3 scripts/github_release.py publish --apk "$RUNNER_TEMP/signed/app-release.apk"
