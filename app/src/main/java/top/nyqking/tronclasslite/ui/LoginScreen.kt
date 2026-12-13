@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,27 +69,30 @@ fun LoginScreen(app: AppState) {
     var showSiteDialog by remember { mutableStateOf(false) }
     var showWebLogin by remember { mutableStateOf(app.sessionExpired) }
     var webProgress by remember { mutableIntStateOf(0) }
-    var checking by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf<String?>(null) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val ticket = remember(baseUrl) { app.store.sessionEpoch.capture() }
+    var checking by remember(baseUrl) { mutableStateOf(false) }
+    var statusText by remember(baseUrl) { mutableStateOf<String?>(null) }
+    var webViewRef by remember(baseUrl) { mutableStateOf<WebView?>(null) }
+    fun current() = showWebLogin && ticket == app.store.sessionEpoch.capture()
 
     fun finishLoginCheck() {
-        if (checking) return
+        if (checking || !current()) return
         checking = true
         statusText = "正在同步学校会话…"
         scope.launch {
+            if (!current()) {
+                checking = false
+                statusText = null
+                return@launch
+            }
             val cm = CookieManager.getInstance()
             cm.flush()
             val cookie = cm.getCookie(baseUrl).orEmpty()
             if (cookie.isNotBlank()) app.store.cookie = cookie
             val ok = runCatching { app.api.verifySession() }.getOrNull()
             checking = false
-            if (ok != null) {
-                statusText = null
-                app.onAuthenticated(ok)
-            } else {
-                statusText = null
-            }
+            statusText = null
+            if (ok != null && current()) app.onAuthenticated(ok)
         }
     }
 
@@ -256,9 +260,9 @@ fun LoginScreen(app: AppState) {
                 )
             }
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            key(baseUrl) {
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     factory = { ctx ->
                         WebView(ctx).apply {
                             val cm = CookieManager.getInstance()
@@ -292,6 +296,7 @@ fun LoginScreen(app: AppState) {
                                         view?.evaluateJavascript(
                                             "(function(){var e=document.getElementById('userId');return e?e.getAttribute('data-id'):'';})()",
                                         ) { raw ->
+                                            if (!current() || view !== webViewRef) return@evaluateJavascript
                                             val uid = raw?.trim('"', ' ')?.toLongOrNull()
                                             if (uid != null && uid > 0L) app.store.userId = uid
                                             finishLoginCheck()
@@ -370,10 +375,10 @@ fun LoginScreen(app: AppState) {
                 TextButton(
                     onClick = {
                         val normalized = Store.normalizeUrl(input)
+                        // 切站时由 key(baseUrl) 重建 WebView，旧页面回调不能接管新站。
                         app.store.baseUrl = normalized
                         baseUrl = normalized
                         showSiteDialog = false
-                        webViewRef?.loadUrl("$normalized/login")
                     },
                 ) { Text("保存", color = p.primary, fontWeight = FontWeight.Bold) }
             },
