@@ -168,7 +168,11 @@ fun RollcallScreen(app: AppState) {
                                             .background(if (live.isNotEmpty()) p.signal else Color(0xFF66C28F)),
                                     )
                                     Text(
-                                        text = if (live.isNotEmpty()) "进行中 ${live.size} 场" else "每 4 秒自动监测",
+                                        text = when {
+                                            app.rollcallError != null -> "同步异常，列表可能不是最新"
+                                            live.isNotEmpty() -> "进行中 ${live.size} 场"
+                                            else -> "每 4 秒自动监测"
+                                        },
                                         color = p.spotMute,
                                         style = MaterialTheme.typography.labelSmall,
                                     )
@@ -218,7 +222,7 @@ fun RollcallScreen(app: AppState) {
                 item(key = "live_head") {
                     SectionLabel(
                         title = "正在进行",
-                        trailing = "${live.size} 场 · 自动同步",
+                        trailing = if (app.rollcallError != null) "上次同步结果" else "${live.size} 场 · 自动同步",
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
@@ -251,17 +255,21 @@ fun RollcallScreen(app: AppState) {
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 Text(
-                                    text = if (!app.hasLoadedRollcalls && app.loadingRollcalls) {
-                                        "正在同步今日点名…"
-                                    } else {
-                                        "当前没有进行中的点名"
+                                    text = app.rollcallError ?: when {
+                                        app.hasLoadedRollcalls -> "当前没有进行中的点名"
+                                        app.loadingRollcalls || app.loadingCourses -> "正在同步今日点名…"
+                                        else -> "尚未同步今日点名"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = p.ink,
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "数字、二维码、自主或雷达点名发起后会自动显示",
+                                    text = if (app.rollcallError != null) {
+                                        "暂时无法确认有无进行中的点名"
+                                    } else {
+                                        "数字、二维码、自主或雷达点名发起后会自动显示"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = p.ink3,
                                 )

@@ -73,6 +73,8 @@ import top.nyqking.tronclasslite.data.RollcallItem
 fun CoursesScreen(app: AppState) {
     val p = LocalLiteColors.current
     var showSemMenu by remember { mutableStateOf(false) }
+    // LazyColumn 的数量、键与内容必须取同一份快照，避免切学期时旧闭包读到新列表。
+    val courses = app.courses
     val currentSem = app.semesters.firstOrNull { it.id == app.selectedSemesterId }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -122,16 +124,16 @@ fun CoursesScreen(app: AppState) {
         }
 
         when {
-            app.loadingCore && app.courses.isEmpty() -> {
+            app.loadingCourses && courses.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = p.primary)
                 }
             }
 
-            app.courses.isEmpty() -> {
+            courses.isEmpty() -> {
                 EmptyPlaceholder(
                     icon = LiteIcon.Book,
-                    title = "当前学期暂无课程",
+                    title = app.courseError ?: "当前学期暂无课程",
                     subtitle = "可以切换学期或点击刷新",
                     actionLabel = "刷新",
                     onAction = { app.refreshAll(userInitiated = true) },
@@ -145,10 +147,10 @@ fun CoursesScreen(app: AppState) {
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(app.courses.size, key = { idx -> app.courses[idx].id }) { idx ->
-                            val course = app.courses[idx]
+                        items(courses.size, key = { idx -> courses[idx].id }) { idx ->
+                            val course = courses[idx]
                             val tint = courseColorOf(course.id)
-                            LiteElasticCard(index = idx, totalCount = app.courses.size) {
+                            LiteElasticCard(index = idx, totalCount = courses.size) {
                                 GlassCard(onClick = { app.openCourse(course) }) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),

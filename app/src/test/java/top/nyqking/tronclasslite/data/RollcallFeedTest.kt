@@ -615,4 +615,48 @@ class RollcallFeedTest {
         }
         assertEquals(false, RollcallFeed(fetch2, { "d" }).load(courses, forceScan = false, previous = listOf(prev)).single().useBeacon)
     }
+
+    @Test
+    fun malformedPrimaryKeepsPreviousEvenWhenAuxiliaryIsEmpty() = runTest {
+        for (payload in listOf(json("{}"), json("""{"rollcalls":null}"""), rollcalls("{}"))) {
+            val feed = RollcallFeed({ if (it == primaryPath) payload else rollcalls() }, { "d" })
+            val events = mutableListOf<Throwable?>()
+            val previous = listOf(staleLive)
+            val result = feed.load(courses, false, previous, onPrimaryResult = { events += it })
+            assertTrue(events.single() is ApiException)
+            assertEquals(previous, result)
+        }
+    }
+
+    @Test
+    fun primaryTimeoutReportedEvenIfAuxiliarySucceedsThenClearedOnRecovery() = runTest {
+        val events = mutableListOf<Throwable?>()
+        var offline = true
+        val feed = RollcallFeed({ path ->
+            if (path == primaryPath && offline) throw java.net.SocketTimeoutException()
+            rollcalls()
+        }, { "d" })
+        val previous = listOf(staleLive)
+        assertEquals(previous, feed.load(courses, false, previous, onPrimaryResult = { events += it }))
+        offline = false
+        assertTrue(feed.load(courses, false, previous, onPrimaryResult = { events += it }).isEmpty())
+        assertEquals(2, events.size)
+        assertTrue(events.first() is java.net.SocketTimeoutException)
+        assertEquals(null, events.last())
+    }
+
+    @Test
+    fun invalidRecheckCannotConfirmThatPreviousItemIsGone() = runTest {
+        val previous = listOf(staleLive.copy(courseScanOnly = true))
+        val feed = RollcallFeed({ path ->
+            if (path.startsWith("/api/course/")) json("""{"error":"bad response"}""") else rollcalls()
+        }, { "d" })
+        assertEquals(previous, feed.load(courses, false, previous))
+    }
+
+    @Test
+    fun malformedSiblingDoesNotHideAValidPrimaryRow() = runTest {
+        val feed = RollcallFeed({ rollcalls("null", "{}", itemA) }, { "d" })
+        assertEquals(listOf(1L), feed.load(emptyList(), false).map { it.id })
+    }
 }

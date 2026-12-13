@@ -67,7 +67,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -81,15 +80,16 @@ import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.ForumCategoryItem
 import top.nyqking.tronclasslite.data.ForumTopicItem
+import top.nyqking.tronclasslite.data.HomeRefresh
+import top.nyqking.tronclasslite.data.HomeSnapshot
 import top.nyqking.tronclasslite.data.RollcallItem
 import top.nyqking.tronclasslite.data.RollcallProtocol
-import top.nyqking.tronclasslite.data.Semester
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
-import top.nyqking.tronclasslite.data.TodoItem
 import top.nyqking.tronclasslite.data.TronClassApi
 import top.nyqking.tronclasslite.data.UpdateCheckResult
 import top.nyqking.tronclasslite.data.UserInfo
+import top.nyqking.tronclasslite.data.refreshError
 import kotlin.math.abs
 
 sealed interface Route {
@@ -138,13 +138,32 @@ class AppState(val store: Store) {
     var backStack by mutableStateOf<List<Route>>(listOf(Route.Home))
     var navigatingBack by mutableStateOf(false)
 
-    var semesters by mutableStateOf<List<Semester>>(emptyList())
-    var selectedSemesterId by mutableStateOf<Long?>(null)
-    var courses by mutableStateOf<List<Course>>(emptyList())
-    var todos by mutableStateOf<List<TodoItem>>(emptyList())
-    var rollcalls by mutableStateOf<List<RollcallItem>>(emptyList())
+    private var home by mutableStateOf(HomeSnapshot())
+    val semesters get() = home.semesters
+    val selectedSemesterId get() = home.selectedSemesterId
+    val courses get() = home.courses
+    val todos get() = home.todos
+    val loadingCourses get() = home.loadingCourses
+    val loadingTodos get() = home.loadingTodos
+    val loadingCore get() = loadingCourses || loadingTodos
+    val courseError get() = home.courseError
+    val todoError get() = home.todoError
+    private val homeRefresh = HomeRefresh(
+        scope = scope,
+        semesters = api::semesters,
+        courses = api::courses,
+        todos = api::todos,
+        onState = { home = it },
+        onCoursesReady = { changed, manual ->
+            if (changed) resetRollcalls()
+            loadRollcalls(quiet = !manual, forceScan = manual)
+        },
+        onExpired = ::handleExpired,
+        onError = ::showNotice,
+    )
 
-    var loadingCore by mutableStateOf(false)
+    var rollcalls by mutableStateOf<List<RollcallItem>>(emptyList())
+    var rollcallError by mutableStateOf<String?>(null)
     var loadingRollcalls by mutableStateOf(false)
     var hasLoadedRollcalls by mutableStateOf(false)
     private var rollcallJob: Job? = null
@@ -178,6 +197,7 @@ class AppState(val store: Store) {
     }
 
     fun onAuthenticated(info: UserInfo) {
+        store.sessionEpoch.advance()
         user = info
         sessionExpired = false
         backStack = listOf(Route.Home)
@@ -187,18 +207,27 @@ class AppState(val store: Store) {
     }
 
     fun logout() {
+        clearAccount(expired = false)
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
+    }
+
+    private fun clearAccount(expired: Boolean) {
+        homeRefresh.clear()
+        resetRollcalls()
         store.clearSession()
         user = null
-        courses = emptyList()
-        todos = emptyList()
+        notice = null
+        backStack = listOf(Route.Home)
+        sessionExpired = expired
+    }
+
+    private fun resetRollcalls() {
         cancelRollcallRefresh()
         rollcallsLoadedOnce = false
         rollcalls = emptyList()
         hasLoadedRollcalls = false
-        backStack = listOf(Route.Home)
-        sessionExpired = false
+        rollcallError = null
     }
 
     fun updateTheme(mode: String) {
@@ -303,66 +332,11 @@ class AppState(val store: Store) {
      * 启动、登录等非主动场景保持静默刷新语义。
      */
     fun refreshAll(userInitiated: Boolean = false) {
-        if (user == null) return
-        scope.launch {
-            loadingCore = true
-            try {
-                val semDeferred = async { api.semesters() }
-                val todoDeferred = async { api.todos() }
-
-                val sems = semDeferred.await()
-                if (semesters != sems) semesters = sems
-                val activeSem = selectedSemesterId ?: sems.firstOrNull { it.isActive }?.id ?: sems.firstOrNull()?.id
-                selectedSemesterId = activeSem
-
-                val crs = api.courses(activeSem)
-                if (courses != crs) courses = crs
-                // 课程就绪后立即独立启动点名刷新，不等待无关的待办接口
-                if (userInitiated) {
-                    loadRollcalls(quiet = false, forceScan = true)
-                } else {
-                    loadRollcalls(quiet = true)
-                }
-                // 待办接口的非会话异常单独处理，不影响点名刷新；会话过期与取消照常上抛
-                try {
-                    val nextTodos = todoDeferred.await()
-                    if (todos != nextTodos) todos = nextTodos
-                } catch (e: SessionExpiredException) {
-                    throw e
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    showNotice(e.message ?: "刷新待办失败")
-                }
-            } catch (_: SessionExpiredException) {
-                handleExpired()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showNotice(e.message ?: "刷新失败")
-            } finally {
-                loadingCore = false
-            }
-        }
+        if (user != null) homeRefresh.refresh(userInitiated)
     }
 
     fun switchSemester(semId: Long) {
-        if (semId == selectedSemesterId) return
-        selectedSemesterId = semId
-        scope.launch {
-            loadingCore = true
-            try {
-                val crs = api.courses(semId)
-                if (courses != crs) courses = crs
-                loadRollcalls(quiet = true)
-            } catch (_: SessionExpiredException) {
-                handleExpired()
-            } catch (e: Exception) {
-                showNotice(e.message ?: "切换学期失败")
-            } finally {
-                loadingCore = false
-            }
-        }
+        if (user != null) homeRefresh.switchSemester(semId)
     }
 
     /**
@@ -380,7 +354,7 @@ class AppState(val store: Store) {
             running.cancel()
         }
         val gen = ++rollcallGeneration
-        val visible = !quiet || !hasLoadedRollcalls
+        val visible = !quiet || (!hasLoadedRollcalls && rollcallError == null)
         loadingRollcalls = visible
         // 本轮通知基线：只对本轮开始前不在进行中、且本轮尚未提示过的点名弹「新点名」
         val baseline = rollcalls
@@ -393,6 +367,9 @@ class AppState(val store: Store) {
                     courses = courses,
                     forceScan = forceScan,
                     previous = baseline,
+                    onPrimaryResult = { error ->
+                        if (gen == rollcallGeneration) rollcallError = error?.let { refreshError("点名", it) }
+                    },
                 ) { partial ->
                     if (gen == rollcallGeneration) {
                         applyRollcalls(partial, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
@@ -410,10 +387,13 @@ class AppState(val store: Store) {
                 throw e
             } catch (e: Exception) {
                 // 非会话类错误：保留上一次的列表，不用空结果覆盖
-                if (gen == rollcallGeneration && !quiet) showNotice(e.message ?: "刷新点名失败")
+                if (gen == rollcallGeneration) {
+                    val message = rollcallError ?: refreshError("点名", e)
+                    rollcallError = message
+                    if (!quiet) showNotice(message)
+                }
             } finally {
                 if (gen == rollcallGeneration) {
-                    hasLoadedRollcalls = true
                     loadingRollcalls = false
                     rollcallJob = null
                 }
@@ -450,15 +430,7 @@ class AppState(val store: Store) {
         if (user != null) loadRollcalls(quiet = true)
     }
 
-    fun handleExpired() {
-        cancelRollcallRefresh()
-        rollcallsLoadedOnce = false
-        store.clearSession()
-        user = null
-        sessionExpired = true
-        hasLoadedRollcalls = false
-        backStack = listOf(Route.Home)
-    }
+    fun handleExpired() = clearAccount(expired = true)
 
     fun dispose() = scope.cancel()
 }
@@ -515,8 +487,8 @@ fun TronClassLiteRoot(store: Store) {
 
     TronClassLiteTheme(themeMode = app.themeMode) {
         val p = LocalLiteColors.current
-        var showSettings by remember { mutableStateOf(false) }
-        var showUpdateSourceDialog by remember { mutableStateOf(false) }
+        var showSettings by remember(app.user) { mutableStateOf(false) }
+        var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
 
         BackHandler(enabled = app.backStack.size > 1) {
             app.pop()
