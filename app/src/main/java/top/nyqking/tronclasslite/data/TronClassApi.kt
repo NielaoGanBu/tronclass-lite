@@ -79,19 +79,19 @@ class TronClassApi(private val store: Store) {
         return conn
     }
 
-    private fun syncSetCookies(urlStr: String, conn: HttpURLConnection) {
+    private suspend fun syncSetCookies(ticket: Long, urlStr: String, conn: HttpURLConnection) {
+        store.sessionEpoch.requireCurrent(ticket)
         val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
         val headers = conn.headerFields.entries
             .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
             .flatMap { it.value }
+        if (headers.isEmpty()) return
         for (sc in headers) {
-            runCatching { cm.setCookie(urlStr, sc) }
+            store.sessionEpoch.write(ticket) { runCatching { cm.setCookie(urlStr, sc) } }
         }
-        if (headers.isNotEmpty()) {
-            runCatching { cm.flush() }
-            runCatching { cm.getCookie(store.baseUrl) }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
-                store.cookie = it
-            }
+        runCatching { cm.flush() }
+        runCatching { cm.getCookie(store.baseUrl) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { value ->
+            store.sessionEpoch.write(ticket) { store.cookie = value }
         }
     }
 
@@ -104,7 +104,7 @@ class TronClassApi(private val store: Store) {
         path: String,
         method: String = "GET",
         jsonBody: String? = null,
-    ): JsonElement = withContext(Dispatchers.IO) {
+    ): JsonElement = store.sessionEpoch.io { ticket ->
         val url = "${store.baseUrl}$path"
         val conn = open(url, method = method, jsonBody = jsonBody, followRedirects = false)
         try {
@@ -112,7 +112,7 @@ class TronClassApi(private val store: Store) {
                 conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
             }
             val status = conn.responseCode
-            syncSetCookies(url, conn)
+            syncSetCookies(ticket, url, conn)
             if (status == 401 || status in 300..399) {
                 throw SessionExpiredException()
             }
@@ -123,7 +123,7 @@ class TronClassApi(private val store: Store) {
                 throw ApiException(msg?.takeIf { it.length < 120 } ?: "请求失败（$status）")
             }
             val ct = conn.contentType.orEmpty().lowercase()
-            if (body.isBlank()) return@withContext JsonObject()
+            if (body.isBlank()) return@io JsonObject()
             if (!ct.contains("json") && body.trimStart().startsWith("<")) {
                 throw SessionExpiredException()
             }
@@ -134,13 +134,13 @@ class TronClassApi(private val store: Store) {
     }
 
     private suspend fun putExpectResult(path: String, jsonBody: String): Pair<Int, JsonObject?> =
-        withContext(Dispatchers.IO) {
+        store.sessionEpoch.io { ticket ->
             val url = "${store.baseUrl}$path"
             val conn = open(url, method = "PUT", jsonBody = jsonBody, followRedirects = false)
             try {
                 conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
                 val status = conn.responseCode
-                syncSetCookies(url, conn)
+                syncSetCookies(ticket, url, conn)
                 if (status == 401 || status in 300..399) {
                     throw SessionExpiredException()
                 }
@@ -154,12 +154,12 @@ class TronClassApi(private val store: Store) {
 
     // ---------- 会话与个人信息 ----------
 
-    suspend fun verifySession(): UserInfo = withContext(Dispatchers.IO) {
+    suspend fun verifySession(): UserInfo = store.sessionEpoch.io { ticket ->
         // 先探活 /api/my-semesters 验证是否已登录，再从 /user/index 读取 #userId
         val probe = open("${store.baseUrl}/api/my-semesters", followRedirects = false)
         try {
             val code = probe.responseCode
-            syncSetCookies("${store.baseUrl}/api/my-semesters", probe)
+            syncSetCookies(ticket, "${store.baseUrl}/api/my-semesters", probe)
             if (code == 401 || code in 300..399) throw SessionExpiredException()
             val body = readBody(probe)
             if (code !in 200..299 || body.trimStart().startsWith("<")) throw SessionExpiredException()
@@ -167,6 +167,7 @@ class TronClassApi(private val store: Store) {
             probe.disconnect()
         }
 
+        store.sessionEpoch.requireCurrent(ticket)
         var uid = store.userId
         var uname = store.userName
         val htmlConn = open("${store.baseUrl}/user/index", followRedirects = true)
@@ -185,17 +186,19 @@ class TronClassApi(private val store: Store) {
             htmlConn.disconnect()
         }
 
-        if (uid > 0L) store.userId = uid
-        if (uname.isNotBlank()) store.userName = uname
+        store.sessionEpoch.write(ticket) {
+            if (uid > 0L) store.userId = uid
+            if (uname.isNotBlank()) store.userName = uname
+        }
         UserInfo(id = uid, name = uname.ifBlank { "同学" })
     }
 
     // ---------- 学期与课程 ----------
 
     suspend fun semesters(): List<Semester> {
-        return apiJson("/api/my-semesters").requireRows("semesters").map { o ->
+        return apiJson("/api/my-semesters").homeRows("semesters").map { (id, o) ->
             Semester(
-                id = o.lng("id"),
+                id = id,
                 name = o.str("name") ?: "学期",
                 isActive = o.bool("is_active"),
             )
@@ -204,6 +207,7 @@ class TronClassApi(private val store: Store) {
 
     suspend fun courses(semesterId: Long?): List<Course> {
         val out = mutableListOf<Course>()
+        val seen = mutableSetOf<Long>()
         for (page in 1..10) {
             val cond = JsonObject().apply {
                 addProperty("keyword", "")
@@ -218,13 +222,13 @@ class TronClassApi(private val store: Store) {
                 add("conditions", cond)
             }
             val root = apiJson("/api/my-courses", method = "POST", jsonBody = payload.toString())
-            root.requireRows("courses").forEach { c ->
+            root.homeRows("courses", seen).forEach { (id, c) ->
                 val full = c.str("display_name") ?: c.str("name") ?: ""
                 val dept = c.obj("department")?.str("name") ?: ""
                 val instructors = c.arr("instructors").mapNotNull { it.asJsonObjectOrNull()?.str("name") }
                 out.add(
                     Course(
-                        id = c.lng("id"),
+                        id = id,
                         name = Fmt.shortCourseName(full),
                         fullName = full,
                         code = c.str("course_code") ?: "",
@@ -243,9 +247,9 @@ class TronClassApi(private val store: Store) {
     // ---------- 待办作业 ----------
 
     suspend fun todos(): List<TodoItem> {
-        return apiJson("/api/todos").requireRows("todo_list").map { t ->
+        return apiJson("/api/todos").homeRows("todo_list").map { (id, t) ->
             TodoItem(
-                id = t.lng("id"),
+                id = id,
                 title = t.str("title") ?: "待办事项",
                 type = t.str("type") ?: "homework",
                 courseId = t.lng("course_id"),
@@ -1067,22 +1071,23 @@ class TronClassApi(private val store: Store) {
             "${store.baseUrl}/api/uploads/${file.id}/blob"
         }
 
-    suspend fun fetchBitmap(urlOrDataUri: String): Bitmap? = withContext(Dispatchers.IO) {
-        bitmapCache.get(urlOrDataUri)?.let { return@withContext it }
+    suspend fun fetchBitmap(urlOrDataUri: String): Bitmap? = store.sessionEpoch.io { ticket ->
+        val cacheKey = "$ticket:$urlOrDataUri"
+        bitmapCache.get(cacheKey)?.let { return@io it }
 
         val bytes: ByteArray = if (urlOrDataUri.startsWith("data:image", ignoreCase = true)) {
             val comma = urlOrDataUri.indexOf(',')
-            if (comma < 0) return@withContext null
+            if (comma < 0) return@io null
             runCatching { Base64.decode(urlOrDataUri.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
-                ?: return@withContext null
+                ?: return@io null
         } else {
             val conn = open(urlOrDataUri, method = "GET", followRedirects = true, readTimeoutMs = 30_000)
             conn.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
             conn.setRequestProperty("Referer", "${store.baseUrl}/")
             try {
                 val code = conn.responseCode
-                syncSetCookies(urlOrDataUri, conn)
-                if (code !in 200..299) return@withContext null
+                syncSetCookies(ticket, urlOrDataUri, conn)
+                if (code !in 200..299) return@io null
                 conn.inputStream.use { it.readBytes() }
             } finally {
                 conn.disconnect()
@@ -1091,15 +1096,15 @@ class TronClassApi(private val store: Store) {
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@io null
 
         var sample = 1
         while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) {
             sample *= 2
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@withContext null
-        bitmapCache.put(urlOrDataUri, bmp)
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@io null
+        store.sessionEpoch.write(ticket) { bitmapCache.put(cacheKey, bmp) }
         bmp
     }
 

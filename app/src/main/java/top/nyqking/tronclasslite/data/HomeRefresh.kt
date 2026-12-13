@@ -15,7 +15,23 @@ internal fun JsonElement.requireRows(key: String): List<JsonObject> {
     fun invalid(): Nothing = throw ApiException("列表格式异常，请稍后重试")
     val rows = takeIf { it.isJsonObject }?.asJsonObject?.get(key)
         ?.takeIf { it.isJsonArray }?.asJsonArray ?: invalid()
-    return rows.map { if (it.isJsonObject) it.asJsonObject else invalid() }
+    val objects = rows.mapNotNull { if (it.isJsonObject) it.asJsonObject else null }
+    if (objects.isEmpty() && rows.size() != 0) invalid()
+    return objects
+}
+
+/** 只为首页三个使用 id 的数据集验证键。课程跨页共用 seen，保留每个有效 ID 的第一条。 */
+internal fun JsonElement.homeRows(
+    key: String,
+    seen: MutableSet<Long> = mutableSetOf(),
+): List<Pair<Long, JsonObject>> {
+    val rows = requireRows(key)
+    val valid = rows.mapNotNull { row ->
+        val id = row.get("id")?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull()
+        if (id != null && id > 0L) id to row else null
+    }
+    if (rows.isNotEmpty() && valid.isEmpty()) throw ApiException("缺少有效记录编号")
+    return valid.filter { (id, _) -> seen.add(id) }
 }
 
 internal fun refreshError(label: String, error: Throwable): String = when (error) {

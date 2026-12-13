@@ -197,6 +197,7 @@ class AppState(val store: Store) {
     }
 
     fun onAuthenticated(info: UserInfo) {
+        store.sessionEpoch.advance()
         user = info
         sessionExpired = false
         backStack = listOf(Route.Home)
@@ -206,9 +207,9 @@ class AppState(val store: Store) {
     }
 
     fun logout() {
+        clearAccount(expired = false)
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
-        clearAccount(expired = false)
     }
 
     private fun clearAccount(expired: Boolean) {

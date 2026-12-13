@@ -653,4 +653,10 @@ class RollcallFeedTest {
         }, { "d" })
         assertEquals(previous, feed.load(courses, false, previous))
     }
+
+    @Test
+    fun malformedSiblingDoesNotHideAValidPrimaryRow() = runTest {
+        val feed = RollcallFeed({ rollcalls("null", "{}", itemA) }, { "d" })
+        assertEquals(listOf(1L), feed.load(emptyList(), false).map { it.id })
+    }
 }

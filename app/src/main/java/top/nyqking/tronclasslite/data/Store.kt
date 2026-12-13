@@ -13,7 +13,12 @@ class Store(context: Context) {
     var baseUrl: String
         get() = normalizeUrl(prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL).orEmpty())
         set(value) {
-            prefs.edit().putString(KEY_BASE_URL, normalizeUrl(value)).apply()
+            val next = normalizeUrl(value)
+            if (next == baseUrl) return
+            sessionEpoch.advance {
+                prefs.edit().putString(KEY_BASE_URL, next)
+                    .remove(KEY_COOKIE).remove(KEY_USER_ID).remove(KEY_USER_NAME).apply()
+            }
         }
 
     var cookie: String
@@ -64,7 +69,7 @@ class Store(context: Context) {
             return fresh
         }
 
-    fun clearSession() {
+    fun clearSession() = sessionEpoch.advance {
         prefs.edit()
             .remove(KEY_COOKIE)
             .remove(KEY_USER_ID)
@@ -72,7 +77,11 @@ class Store(context: Context) {
             .apply()
     }
 
+    // Activity 重建后不同 Store 实例仍共享同一个偏好文件及 WebView，写入门禁也必须共用。
+    internal val sessionEpoch get() = sharedEpoch
+
     companion object {
+        private val sharedEpoch = SessionEpoch()
         const val DEFAULT_BASE_URL = "https://1906.usst.edu.cn"
         const val DEFAULT_UPDATE_URL = "https://ywcx.nyqking.top/lite/latest.json"
         private const val KEY_BASE_URL = "base_url"

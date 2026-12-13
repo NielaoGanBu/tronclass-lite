@@ -189,10 +189,12 @@ class RollcallFeed(
             Batch(source, null, e)
         }
 
-    private fun JsonElement.parseRows(parse: (JsonObject) -> RollcallItem): List<RollcallItem> =
-        requireRows("rollcalls").map { row ->
-            parse(row).takeIf { it.id > 0L } ?: throw ApiException("点名记录缺少有效编号")
-        }
+    private fun JsonElement.parseRows(parse: (JsonObject) -> RollcallItem): List<RollcallItem> {
+        val rows = requireRows("rollcalls")
+        val valid = rows.mapNotNull { row -> parse(row).takeIf { it.id > 0L } }
+        if (rows.isNotEmpty() && valid.isEmpty()) throw ApiException("点名记录缺少有效编号")
+        return valid
+    }
 
     companion object {
         private fun isLive(item: RollcallItem) =

@@ -181,4 +181,40 @@ class HomeRefreshTest {
         }
         assertTrue(JsonParser.parseString("""{"courses":[]}""").requireRows("courses").isEmpty())
     }
+
+    @Test
+    fun allInvalidIdsRejectTheSnapshotWhileMixedRowsKeepEveryUsableId() {
+        for (key in listOf("semesters", "courses", "todo_list")) {
+            val invalid = JsonParser.parseString("""{"$key":[{},{},{"id":0},{"id":-1},{"id":2.5}]}""")
+            assertThrows(ApiException::class.java) { invalid.homeRows(key) }
+            val mixed = JsonParser.parseString("""{"$key":[null,{"id":"1"},{},{"id":1},{"id":2}]}""")
+            assertEquals(listOf(1L, 2L), mixed.homeRows(key).map { it.first })
+            assertTrue(JsonParser.parseString("""{"$key":[]}""").homeRows(key).isEmpty())
+        }
+    }
+
+    @Test
+    fun paginationDoesNotDuplicateCourseKeys() {
+        val seen = mutableSetOf<Long>()
+        fun page(ids: String) = JsonParser.parseString("""{"courses":[$ids]}""").homeRows("courses", seen)
+        val first = page("""{"id":1},{"id":2}""")
+        val next = page("""{"id":"2"},{"id":3}""")
+        val repeated = page("""{"id":1}""")
+        assertEquals(listOf(1L, 2L, 3L), (first + next + repeated).map { it.first })
+    }
+
+    @Test
+    fun allInvalidTodoIdsCannotReplaceAnExistingList() = runTest {
+        val f = Fixture(this)
+        f.home.refresh(false)
+        runCurrent()
+        f.getTodos = {
+            JsonParser.parseString("""{"todo_list":[{},{}]}""").homeRows("todo_list")
+                .map { TodoItem(it.first) }
+        }
+        f.home.refresh(false)
+        runCurrent()
+        assertEquals(9L, f.current.todos.single().id)
+        assertNotNull(f.current.todoError)
+    }
 }
