@@ -193,9 +193,7 @@ class TronClassApi(private val store: Store) {
     // ---------- 学期与课程 ----------
 
     suspend fun semesters(): List<Semester> {
-        val root = apiJson("/api/my-semesters").asJsonObjectOrNull() ?: return emptyList()
-        return root.arr("semesters").mapNotNull { el ->
-            val o = el.asJsonObjectOrNull() ?: return@mapNotNull null
+        return apiJson("/api/my-semesters").requireRows("semesters").map { o ->
             Semester(
                 id = o.lng("id"),
                 name = o.str("name") ?: "学期",
@@ -219,10 +217,8 @@ class TronClassApi(private val store: Store) {
                 addProperty("fields", COURSE_FIELDS)
                 add("conditions", cond)
             }
-            val root = apiJson("/api/my-courses", method = "POST", jsonBody = payload.toString()).asJsonObjectOrNull()
-                ?: break
-            root.arr("courses").forEach { el ->
-                val c = el.asJsonObjectOrNull() ?: return@forEach
+            val root = apiJson("/api/my-courses", method = "POST", jsonBody = payload.toString())
+            root.requireRows("courses").forEach { c ->
                 val full = c.str("display_name") ?: c.str("name") ?: ""
                 val dept = c.obj("department")?.str("name") ?: ""
                 val instructors = c.arr("instructors").mapNotNull { it.asJsonObjectOrNull()?.str("name") }
@@ -238,7 +234,7 @@ class TronClassApi(private val store: Store) {
                     ),
                 )
             }
-            val pages = root.int("pages")
+            val pages = root.asJsonObject.int("pages")
             if (pages <= 0 || page >= pages) break
         }
         return out
@@ -247,9 +243,7 @@ class TronClassApi(private val store: Store) {
     // ---------- 待办作业 ----------
 
     suspend fun todos(): List<TodoItem> {
-        val root = apiJson("/api/todos").asJsonObjectOrNull() ?: return emptyList()
-        return root.arr("todo_list").mapNotNull { el ->
-            val t = el.asJsonObjectOrNull() ?: return@mapNotNull null
+        return apiJson("/api/todos").requireRows("todo_list").map { t ->
             TodoItem(
                 id = t.lng("id"),
                 title = t.str("title") ?: "待办事项",
@@ -759,10 +753,11 @@ class TronClassApi(private val store: Store) {
         courses: List<Course>,
         forceScan: Boolean = false,
         previous: List<RollcallItem> = emptyList(),
+        onPrimaryResult: (Throwable?) -> Unit = {},
         onUpdate: suspend (List<RollcallItem>) -> Unit = {},
     ): List<RollcallItem> =
         RollcallFeed(fetch = { path -> apiJson(path) }, today = { Fmt.shanghaiToday() })
-            .load(courses, forceScan, previous, onUpdate)
+            .load(courses, forceScan, previous, onPrimaryResult, onUpdate)
 
     suspend fun courseRollcalls(courseId: Long, courseName: String): List<RollcallItem> = coroutineScope {
         var uid = store.userId

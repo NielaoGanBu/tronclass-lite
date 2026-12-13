@@ -113,7 +113,7 @@ fun TasksScreen(app: AppState) {
         }
 
         when {
-            app.loadingCore && app.todos.isEmpty() -> {
+            app.loadingTodos && app.todos.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = p.primary)
                 }
@@ -122,8 +122,12 @@ fun TasksScreen(app: AppState) {
             filtered.isEmpty() -> {
                 EmptyPlaceholder(
                     icon = LiteIcon.Task,
-                    title = if (query.isBlank()) "暂无待交作业" else "没有匹配的待办",
-                    subtitle = if (query.isBlank()) "可以从「课程」进入查看全部历史作业和课件" else "换个关键词试试",
+                    title = app.todoError ?: if (query.isBlank()) "暂无待交作业" else "没有匹配的待办",
+                    subtitle = when {
+                        app.todoError != null -> "点击刷新，重新获取待办"
+                        query.isBlank() -> "可以从「课程」进入查看全部历史作业和课件"
+                        else -> "换个关键词试试"
+                    },
                     actionLabel = "刷新",
                     onAction = { app.refreshAll(userInitiated = true) },
                 )

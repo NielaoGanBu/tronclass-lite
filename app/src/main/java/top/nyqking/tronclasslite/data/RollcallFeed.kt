@@ -45,6 +45,7 @@ class RollcallFeed(
         courses: List<Course>,
         forceScan: Boolean,
         previous: List<RollcallItem> = emptyList(),
+        onPrimaryResult: (Throwable?) -> Unit = {},
         onUpdate: suspend (List<RollcallItem>) -> Unit = {},
     ): List<RollcallItem> = coroutineScope {
         val courseNameById = courses.associate { it.id to it.name }
@@ -53,13 +54,9 @@ class RollcallFeed(
         // 1) 主通道
         pending += async {
             runSource(Source.RADAR) {
-                fetch("/api/radar/rollcalls?api_version=1.1.0").asObjectOrNull()
-                    ?.arrayOf("rollcalls")
-                    ?.mapNotNull { el ->
-                        el.asObjectOrNull()?.let { RollcallProtocol.parseOngoingRadar(it, courseNameById) }
-                    }
-                    ?.filter { it.id > 0L }
-                    .orEmpty()
+                fetch("/api/radar/rollcalls?api_version=1.1.0").parseRows {
+                    RollcallProtocol.parseOngoingRadar(it, courseNameById)
+                }
             }
         }
 
@@ -71,15 +68,10 @@ class RollcallFeed(
                         courses.forEach { append("course_ids[]=${it.id}&") }
                         append("rollcall_date=${today()}")
                     }
-                    fetch("/api/timetable_rollcalls?$qs").asObjectOrNull()
-                        ?.arrayOf("rollcalls")
-                        ?.mapNotNull { el ->
-                            val r = el.asObjectOrNull() ?: return@mapNotNull null
-                            val cid = r.lng("course_id").takeIf { it > 0L } ?: r.lng("courseId")
-                            RollcallProtocol.parseRollcall(r, cid, courseNameById[cid] ?: "")
-                        }
-                        ?.filter { it.id > 0L }
-                        .orEmpty()
+                    fetch("/api/timetable_rollcalls?$qs").parseRows { r ->
+                        val cid = r.lng("course_id").takeIf { it > 0L } ?: r.lng("courseId")
+                        RollcallProtocol.parseRollcall(r, cid, courseNameById[cid] ?: "")
+                    }
                 }
             }
         }
@@ -122,6 +114,7 @@ class RollcallFeed(
                     radarDone = true
                     radar = batch.items
                     radarError = batch.error
+                    onPrimaryResult(batch.error)
                 }
                 Source.TIMETABLE -> timetable = batch.items
                 Source.COURSE_SCAN -> {
@@ -162,20 +155,13 @@ class RollcallFeed(
             async {
                 gate.withPermit {
                     try {
-                        fetch("/api/course/${c.id}/student-onprogress-rollcalls")
-                            .asObjectOrNull()
-                            ?.arrayOf("rollcalls")
-                            ?.mapNotNull { el ->
-                                el.asObjectOrNull()?.let {
-                                    RollcallProtocol.parseRollcall(
-                                        it, c.id, c.name,
-                                        defaultSessionStatus = "in_progress",
-                                        ongoing = true,
-                                    )
-                                }
-                            }
-                            ?.filter { it.id > 0L }
-                            .orEmpty() to null
+                        fetch("/api/course/${c.id}/student-onprogress-rollcalls").parseRows {
+                            RollcallProtocol.parseRollcall(
+                                it, c.id, c.name,
+                                defaultSessionStatus = "in_progress",
+                                ongoing = true,
+                            )
+                        } to null
                     } catch (e: SessionExpiredException) {
                         throw e
                     } catch (e: CancellationException) {
@@ -203,11 +189,10 @@ class RollcallFeed(
             Batch(source, null, e)
         }
 
-    private fun JsonElement?.asObjectOrNull(): JsonObject? =
-        if (this != null && isJsonObject) asJsonObject else null
-
-    private fun JsonObject.arrayOf(key: String) =
-        get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+    private fun JsonElement.parseRows(parse: (JsonObject) -> RollcallItem): List<RollcallItem> =
+        requireRows("rollcalls").map { row ->
+            parse(row).takeIf { it.id > 0L } ?: throw ApiException("点名记录缺少有效编号")
+        }
 
     companion object {
         private fun isLive(item: RollcallItem) =
