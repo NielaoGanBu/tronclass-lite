@@ -8,11 +8,12 @@
 
 | 安装包 | 说明 | 位置 |
 | --- | --- | --- |
-| **畅课 Lite v2.0.1**（推荐，17 MB） | 精简原生重构版，arm64-v8a，v2/v3 签名，可直接覆盖安装 v2.0.0 | [releases/TronClass-Lite-2.0.1.apk](releases/TronClass-Lite-2.0.1.apk) |
+| **畅课 Lite v2.0.2**（推荐） | 修复刷新、会话隔离与安装包校验，原证书签名、可覆盖 v2.0.1 | [GitHub Release v2.0.2](../../releases/tag/v2.0.2) |
+| **畅课 Lite v2.0.1**（历史版本） | 精简原生重构版，arm64-v8a，v2/v3 签名，可直接覆盖安装 v2.0.0 | [releases/TronClass-Lite-2.0.1.apk](releases/TronClass-Lite-2.0.1.apk) |
 | 畅课 Lite v2.0.0（历史版本） | 已归档至 GitHub Release | [GitHub Releases v2.0.0](../../releases/tag/v2.0.0) |
 | **原版未加密 TronClass 2.16.2**（34 MB） | Google Play 原版分包归档（未加壳），供参考与研究使用 | [original/TronClass-暢課-行動化數位學習互動平台_2.16.2_apkcube.apks](original/TronClass-暢課-行動化數位學習互動平台_2.16.2_apkcube.apks) |
 
-> 版本更新清单：[latest.json](latest.json)
+> GitHub 更新清单：[最新 Release 的 latest.json](../../releases/latest/download/latest.json)。仓库 [latest.json](latest.json) 为自托管渠道现有清单，未随 GitHub 发版自动切换。
 >
 > v2.0.1 SHA-256：`b9d77beedcd8135c1e39e8c5ab6560a3abe9e409038e7d99655613ad2a67844a`
 
