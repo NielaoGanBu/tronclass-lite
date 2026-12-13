@@ -30,7 +30,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install SDK
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Check published manifest and signed APK (no signing credentials)
         run: python3 scripts/verify_release.py latest.json releases
       - name: Test, lint and assemble debug
