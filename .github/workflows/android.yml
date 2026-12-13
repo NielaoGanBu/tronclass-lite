@@ -35,4 +35,11 @@ jobs:
       - name: Check published manifest and signed APK (no signing credentials)
         run: python3 scripts/verify_release.py latest.json releases
       - name: Test, lint and assemble debug
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon --continue :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: List all lint errors on failure
+        if: failure()
+        run: |
+          report=app/build/reports/lint-results-debug.txt
+          if test -f "$report"; then
+            grep -E ': (Error|Fatal):' "$report" || true
+          fi
