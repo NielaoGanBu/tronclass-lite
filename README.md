@@ -73,4 +73,5 @@ python3 scripts/verify_release.py latest.json releases
 
 2. 保存上一版清单副本，递增 `app/build.gradle.kts` 的版本号及版本名。通过上面的测试后运行 `./gradlew --no-daemon :app:assembleRelease`。缺少签名配置时不得用 debug 包、无签名包或新密钥替代。
 3. 将签名包命名为 `releases/TronClass-Lite-<versionName>.apk`，更新 `latest.json` 的版本、HTTPS 地址、文件 SHA-256、日期、说明及 `force`；执行 `python3 scripts/verify_release.py latest.json releases --previous /path/to/previous.json`。脚本以 `ANDROID_HOME` 定位 Build Tools，也可传 `--tools`。它会验证版本递增、包名、ABI、签名方案及与 v2.0.1 的证书连续性，不执行签名或上传。
-4. 在测试设备验证旧版覆盖安装及升级后启动。更新本页下载链接、摘要和日志。先发布已验签的 APK，回读线上文件复核 SHA-256，再切换同一份更新清单和 GitHub Release。若发布失败，保持或恢复旧清单，勿覆盖旧版 APK。
+4. 只发 GitHub 时，将 `downloadUrl` 指向该版本的 GitHub Release APK 附件固定链接，同时上传验过的 APK 与对应的 `latest.json`。更新本页下载链接、摘要和日志。发布后重新下载附件并复核 SHA-256，不动自托管站点；默认自托管源不会因此自动更新。自托管清单应在单独部署并验包后才切换。
+5. 设备测试：从旧版覆盖安装并检查启动；关闭未知来源安装权限后重试更新；拒绝或在请求过程中撤回定位权限，确认请求安全结束，不返回缓存位置。

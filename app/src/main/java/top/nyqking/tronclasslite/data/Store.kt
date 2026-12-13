@@ -94,12 +94,13 @@ class Store(context: Context) {
         }
 
         fun normalizeUrlKeepPath(raw: String): String {
-            var s = raw.trim()
+            val s = raw.trim()
             if (s.isBlank()) return DEFAULT_UPDATE_URL
-            if (!s.startsWith("http://") && !s.startsWith("https://")) {
-                s = "https://$s"
-            }
-            return s
+            // Preserve explicit schemes (even unsupported ones) for UpdatePolicy to reject.
+            // A bare host:port is not a URI scheme.
+            val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(s)
+            val hostPort = Regex("^[^:/?#]+:[0-9]+(?:[/#?]|$)").containsMatchIn(s)
+            return if (scheme && !hostPort) s else "https://$s"
         }
     }
 }

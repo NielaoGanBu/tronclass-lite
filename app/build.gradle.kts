@@ -70,8 +70,11 @@ android {
 
 // Debug, lint and unit tests need no signing secrets. Never silently assemble an unsigned release.
 if (!canSignRelease) {
+    val requireReleaseSigning = tasks.register("requireReleaseSigning") {
+        doLast { error("Release signing is not configured. See README.md / 正式发布.") }
+    }
     tasks.matching { it.name == "packageRelease" || it.name == "bundleRelease" }.configureEach {
-        doFirst { error("Release signing is not configured. See README.md / 正式发布.") }
+        dependsOn(requireReleaseSigning)
     }
 }
 

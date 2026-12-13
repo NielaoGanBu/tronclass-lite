@@ -28,12 +28,14 @@ def verify(manifest, directory, tools, previous):
     require(type(code) is int and code > 0, "invalid versionCode")
     if previous is not None:
         require(code > previous["versionCode"], "versionCode must increase")
-        require(version != previous["versionName"], "do not reuse the previous APK URL")
+        require(tuple(map(int, version.split("."))) > tuple(map(int, previous["versionName"].split("."))),
+                "versionName must increase for GitHub Releases clients")
     datetime.date.fromisoformat(manifest["publishedAt"])
     require(type(manifest["force"]) is bool, "force must be boolean")
     filename = f"TronClass-Lite-{version}.apk"
     url = urlsplit(manifest["downloadUrl"])
     require(url.scheme == "https" and url.hostname and url.username is None and
+            url.port != 0 and not any(c.isspace() for c in manifest["downloadUrl"]) and
             url.path.endswith("/" + filename), "expected an HTTPS URL for " + filename)
     apk = directory / filename
     require(0 < apk.stat().st_size <= 128 * 1024 * 1024, "unexpected APK size")

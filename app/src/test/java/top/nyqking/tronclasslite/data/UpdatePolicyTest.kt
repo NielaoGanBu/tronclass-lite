@@ -64,6 +64,16 @@ class UpdatePolicyTest {
         assertEquals("https://example.test/target", UpdatePolicy.https("../target", source).toString())
     }
 
+    @Test fun normalizeSourcePreservesExplicitSchemesAndHostPorts() {
+        val valid = Store.normalizeUrlKeepPath("HTTPS://example.test:8443/a")
+        assertEquals("example.test", UpdatePolicy.https(valid).host)
+        assertEquals("https://example.test:8443/a", Store.normalizeUrlKeepPath("example.test:8443/a"))
+        assertEquals(Store.DEFAULT_UPDATE_URL, Store.normalizeUrlKeepPath(" "))
+        for (input in listOf("HTTP://example.test", "ftp://example.test", "file:///tmp/a")) {
+            reject { UpdatePolicy.https(Store.normalizeUrlKeepPath(input)) }
+        }
+    }
+
     @Test fun invalidSourceFailsWithoutOpeningANetworkConnection() = runBlocking {
         for (input in listOf("http://example.test/", "https://", "https://bad host/")) {
             assertTrue(AppUpdater.check(input, 201, "2.0.1") is UpdateCheckResult.Failed)
