@@ -1,7 +1,5 @@
 package top.nyqking.tronclasslite.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,8 +42,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.BuildConfig
+import top.nyqking.tronclasslite.data.ApiException
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.AppUpdater
 import top.nyqking.tronclasslite.data.Store
@@ -62,10 +62,10 @@ fun UpdateModalSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var downloading by remember(info.versionName) { mutableStateOf(false) }
-    var progress by remember(info.versionName) { mutableFloatStateOf(0f) }
-    var downloadedApk by remember(info.versionName) { mutableStateOf<File?>(null) }
-    var errMsg by remember(info.versionName) { mutableStateOf<String?>(null) }
+    var downloading by remember(info) { mutableStateOf(false) }
+    var progress by remember(info) { mutableFloatStateOf(0f) }
+    var downloadedApk by remember(info) { mutableStateOf<File?>(null) }
+    var errMsg by remember(info) { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = { if (!downloading && !info.force) onDismiss() },
@@ -163,29 +163,27 @@ fun UpdateModalSheet(
                 enabled = !downloading,
                 onClick = {
                     errMsg = null
-                    val readyFile = downloadedApk
-                    if (readyFile != null && readyFile.exists()) {
-                        val started = AppUpdater.installApk(context, readyFile)
-                        if (!started) {
-                            app.showNotice("请先开启「允许安装未知应用」权限后重试")
-                        }
-                        return@Button
-                    }
                     downloading = true
                     progress = 0f
                     scope.launch {
-                        runCatching {
-                            AppUpdater.downloadApk(context, info) { progress = it }
-                        }.onSuccess { file ->
+                        try {
+                            val file = downloadedApk?.takeIf { it.exists() }
+                                ?: AppUpdater.downloadApk(context, info) { progress = it }
                             downloadedApk = file
-                            val started = AppUpdater.installApk(context, file)
-                            if (!started) {
-                                app.showNotice("请在系统设置中允许安装未知应用，返回后再点安装")
+                            if (!AppUpdater.installApk(context, file, info)) {
+                                errMsg = "请在系统设置中允许安装未知应用，返回后再点安装"
                             }
-                        }.onFailure {
-                            errMsg = it.message ?: "下载失败"
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: ApiException) {
+                            downloadedApk?.delete()
+                            downloadedApk = null
+                            errMsg = e.message ?: "升级失败，请重试"
+                        } catch (_: Exception) {
+                            errMsg = "无法安装，请检查安装权限和系统安装器"
+                        } finally {
+                            downloading = false
                         }
-                        downloading = false
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -209,20 +207,10 @@ fun UpdateModalSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
-                    enabled = !downloading && info.downloadUrl.isNotBlank(),
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
-                        }.onFailure {
-                            app.showNotice("无法打开浏览器下载")
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(0.75.dp, p.lineStrong),
-                    modifier = Modifier.weight(1f).height(44.dp),
-                ) {
-                    Text("浏览器下载", color = p.ink2)
+                if (info.force && errMsg != null) {
+                    TextButton(onClick = onDismiss, enabled = !downloading) {
+                        Text("返回检查更新源")
+                    }
                 }
                 if (!info.force) {
                     OutlinedButton(
@@ -260,7 +248,7 @@ fun UpdateSourceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "支持自托管 latest.json 或 GitHub Releases API（/releases/latest）。",
+                    text = "请使用 HTTPS。自托管 latest.json 需提供 SHA-256，GitHub Releases API 需提供 APK 的 digest。",
                     style = MaterialTheme.typography.bodySmall,
                     color = p.ink2,
                 )

@@ -73,6 +73,7 @@ import top.nyqking.tronclasslite.data.SessionExpiredException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+@androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanScreen(
