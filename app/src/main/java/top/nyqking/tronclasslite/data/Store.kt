@@ -1,43 +1,79 @@
 package top.nyqking.tronclasslite.data
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.webkit.CookieManager
+import java.security.KeyStore
 import java.util.UUID
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 /**
- * 本地轻量存储：学校域名、WebView 登录获取的会话 Cookie、当前用户信息与主题偏好。
+ * 本地轻量存储：学校域名、加密账号绑定与主题偏好。
  * 全程不保存学校密码，也不连接任何第三方中转服务器。
  */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("tronclass_lite_store", Context.MODE_PRIVATE)
 
-    var baseUrl: String
-        get() = normalizeUrl(prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL).orEmpty())
-        set(value) {
-            val next = normalizeUrl(value)
-            if (next == baseUrl) return
-            sessionEpoch.advance {
-                prefs.edit().putString(KEY_BASE_URL, next)
-                    .remove(KEY_COOKIE).remove(KEY_USER_ID).remove(KEY_USER_NAME).apply()
+    val baseUrl: String
+        get() = normalizeUrl(runCatching { prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL) }.getOrNull().orEmpty())
+
+    @Volatile
+    var userId: Long = 0
+        private set
+
+    private val binding = SchoolBinding { create ->
+        synchronized(keyLock) {
+            val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val existing = keys.getKey(ALIAS, null) as? SecretKey
+            if (existing != null) return@synchronized existing
+            check(create)
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(
+                    KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build(),
+                )
+            }.generateKey()
+        }
+    }
+
+    private fun SharedPreferences.Editor.forgetLegacy() = remove(KEY_COOKIE).remove(KEY_USER_ID).remove(KEY_USER_NAME)
+
+    /** 仅获得待校验的账号，不把本地数据当登录结果。升级时不得重新注入失去属性的裸 Cookie。 */
+    internal suspend fun expectedUser(): Long? = sessionEpoch.io { ticket ->
+        val old = prefs.all
+        val stored = if (KEY_BINDING in old) (old[KEY_BINDING] as? String).orEmpty() else null
+        val pending = binding.recover(
+            baseUrl, stored, old[KEY_USER_ID] as? Long, !(old[KEY_COOKIE] as? String).isNullOrBlank(),
+        )
+        if (pending?.ciphertext != stored || KEY_COOKIE in old || KEY_USER_ID in old || KEY_USER_NAME in old) {
+            sessionEpoch.write(ticket) {
+                prefs.edit().forgetLegacy().putString(KEY_BINDING, pending?.ciphertext).apply()
             }
         }
+        pending?.uid
+    }
 
-    var cookie: String
-        get() = prefs.getString(KEY_COOKIE, "").orEmpty()
-        set(value) {
-            prefs.edit().putString(KEY_COOKIE, value.trim()).apply()
-        }
+    // 慢操作在后台；切站、离开登录页或退出后不得提交迟到的验证结果。
+    internal suspend fun prepareBinding(id: Long): String? = sessionEpoch.io {
+        runCatching {
+            CookieManager.getInstance().flush()
+            binding.seal(baseUrl, id)
+        }.getOrNull()
+    }
 
-    var userId: Long
-        get() = prefs.getLong(KEY_USER_ID, 0L)
-        set(value) {
-            prefs.edit().putLong(KEY_USER_ID, value).apply()
+    internal fun activate(ticket: Long, id: Long, sealed: String? = null) = synchronized(sessionEpoch) {
+        sessionEpoch.requireCurrent(ticket)
+        sessionEpoch.advance {
+            if (sealed != null) prefs.edit().forgetLegacy().putString(KEY_BINDING, sealed).apply()
+            userId = id
         }
-
-    var userName: String
-        get() = prefs.getString(KEY_USER_NAME, "").orEmpty()
-        set(value) {
-            prefs.edit().putString(KEY_USER_NAME, value).apply()
-        }
+    }
 
     var themeMode: String
         get() = prefs.getString(KEY_THEME, "auto").orEmpty().ifBlank { "auto" }
@@ -69,12 +105,9 @@ class Store(context: Context) {
             return fresh
         }
 
-    fun clearSession() = sessionEpoch.advance {
-        prefs.edit()
-            .remove(KEY_COOKIE)
-            .remove(KEY_USER_ID)
-            .remove(KEY_USER_NAME)
-            .apply()
+    internal fun clearSession(site: String = baseUrl) = sessionEpoch.advance {
+        userId = 0
+        prefs.edit().forgetLegacy().remove(KEY_BINDING).putString(KEY_BASE_URL, site).apply()
     }
 
     // Activity 重建后不同 Store 实例仍共享同一个偏好文件及 WebView，写入门禁也必须共用。
@@ -82,9 +115,12 @@ class Store(context: Context) {
 
     companion object {
         private val sharedEpoch = SessionEpoch()
+        private val keyLock = Any()
         const val DEFAULT_BASE_URL = "https://1906.usst.edu.cn"
         const val DEFAULT_UPDATE_URL = "https://ywcx.nyqking.top/lite/latest.json"
         private const val KEY_BASE_URL = "base_url"
+        private const val KEY_BINDING = "school_binding_v1"
+        private const val ALIAS = "tronclass_lite.school.v1"
         private const val KEY_COOKIE = "cookie"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_USER_NAME = "user_name"

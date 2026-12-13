@@ -1,6 +1,5 @@
 package top.nyqking.tronclasslite.ui
 
-import android.webkit.CookieManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -132,6 +131,7 @@ class AppState(val store: Store) {
     var booting by mutableStateOf(true)
     var user by mutableStateOf<UserInfo?>(null)
     var sessionExpired by mutableStateOf(false)
+    var restoreFailed by mutableStateOf(false)
     var themeMode by mutableStateOf(store.themeMode)
 
     var tab by mutableStateOf(LiteTab.Rollcall)
@@ -181,36 +181,41 @@ class AppState(val store: Store) {
     val currentRoute: Route get() = backStack.lastOrNull() ?: Route.Home
 
     fun start() {
+        val ticket = store.sessionEpoch.capture()
         scope.launch {
             booting = true
-            val ok = if (store.cookie.isNotBlank()) {
-                runCatching { api.verifySession() }.getOrNull()
-            } else {
-                null
-            }
-            if (ok != null) {
-                user = ok
+            restoreFailed = false
+            try {
+                val expected = store.expectedUser() ?: return@launch
+                store.sessionEpoch.requireCurrent(ticket)
+                val verified = api.verifySession(expected)
+                store.activate(ticket, verified.id)
+                user = verified
                 refreshAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SessionExpiredException) {
+                if (ticket == store.sessionEpoch.capture()) handleExpired()
+            } catch (_: Exception) {
+                // 保留待校验的绑定。网络恢复前不显示任何私有数据，也不自动打开登录页。
+                if (ticket == store.sessionEpoch.capture()) restoreFailed = true
+            } finally {
+                booting = false
             }
-            booting = false
         }
     }
 
-    fun onAuthenticated(info: UserInfo) {
-        store.sessionEpoch.advance()
+    fun onAuthenticated(ticket: Long, info: UserInfo, sealed: String?) {
+        store.activate(ticket, info.id, sealed)
         user = info
         sessionExpired = false
         backStack = listOf(Route.Home)
         tab = LiteTab.Rollcall
-        showNotice("欢迎回来，${info.name}")
+        showNotice(if (sealed == null) "设备安全存储不可用，下次需重新登录" else "欢迎回来，${info.name}")
         refreshAll()
     }
 
-    fun logout() {
-        clearAccount(expired = false)
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
-    }
+    fun logout() = clearAccount(expired = false)
 
     private fun clearAccount(expired: Boolean) {
         homeRefresh.clear()
@@ -220,6 +225,7 @@ class AppState(val store: Store) {
         notice = null
         backStack = listOf(Route.Home)
         sessionExpired = expired
+        restoreFailed = false
     }
 
     private fun resetRollcalls() {
@@ -506,6 +512,18 @@ fun TronClassLiteRoot(store: Store) {
                             Text("畅课 Lite", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.ink)
                             Spacer(Modifier.height(6.dp))
                             Text("正在校验学校会话…", style = MaterialTheme.typography.bodySmall, color = p.ink3)
+                        }
+                    }
+                }
+
+                app.restoreFailed -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("暂时无法验证学校会话", style = MaterialTheme.typography.titleMedium, color = p.ink)
+                            Text("已保留登录信息，请检查网络后重试。", color = p.ink3)
+                            Spacer(Modifier.height(16.dp))
+                            OutlinedButton(onClick = app::start) { Text("重试") }
+                            OutlinedButton(onClick = app::logout) { Text("清除并重新登录") }
                         }
                     }
                 }

@@ -1,10 +1,9 @@
 package top.nyqking.tronclasslite.ui
 
 import android.annotation.SuppressLint
-import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -33,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,7 +50,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import top.nyqking.tronclasslite.data.SchoolSession
+import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
 import java.net.URL
 
@@ -66,33 +73,68 @@ fun LoginScreen(app: AppState) {
     val scope = rememberCoroutineScope()
 
     var baseUrl by remember { mutableStateOf(app.store.baseUrl) }
-    var showSiteDialog by remember { mutableStateOf(false) }
+    var showSiteDialog by remember { mutableStateOf(!SchoolSession.validSite(baseUrl)) }
     var showWebLogin by remember { mutableStateOf(app.sessionExpired) }
-    var webProgress by remember { mutableIntStateOf(0) }
+    var webProgress by remember(baseUrl) { mutableIntStateOf(0) }
     val ticket = remember(baseUrl) { app.store.sessionEpoch.capture() }
     var checking by remember(baseUrl) { mutableStateOf(false) }
     var statusText by remember(baseUrl) { mutableStateOf<String?>(null) }
     var webViewRef by remember(baseUrl) { mutableStateOf<WebView?>(null) }
-    fun current() = showWebLogin && ticket == app.store.sessionEpoch.capture()
+    var cleaned by remember(baseUrl) { mutableStateOf(false) }
+    var cleanupFailed by remember(baseUrl) { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
 
-    fun finishLoginCheck() {
+    // 只有无绑定、退出、失效或明确换校才会进入此页。等待异步删除结束后再创建登录 WebView。
+    LaunchedEffect(baseUrl, attempt) {
+        cleanupFailed = false
+        try {
+            val cm = CookieManager.getInstance()
+            WebStorage.getInstance().deleteAllData()
+            suspendCancellableCoroutine { done ->
+                cm.removeAllCookies { done.resume(Unit) }
+            }
+            withContext(Dispatchers.IO) { cm.flush() }
+            cleaned = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            cleanupFailed = true
+        }
+    }
+
+    if (!cleaned) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (cleanupFailed) {
+                Button(onClick = { attempt++ }) { Text("清除旧会话失败，点击重试") }
+            } else {
+                LinearProgressIndicator()
+            }
+        }
+        return
+    }
+
+    fun finishLoginCheck(view: WebView?) {
+        fun current() = showWebLogin && view != null && view === webViewRef &&
+            ticket == app.store.sessionEpoch.capture()
         if (checking || !current()) return
         checking = true
         statusText = "正在同步学校会话…"
         scope.launch {
-            if (!current()) {
+            try {
+                if (!current()) return@launch
+                val info = app.api.verifySession()
+                if (!current()) return@launch
+                val sealed = app.store.prepareBinding(info.id)
+                if (current()) app.onAuthenticated(ticket, info, sealed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SessionExpiredException) {
+                if (current()) statusText = "请先完成学校登录"
+            } catch (_: Exception) {
+                if (current()) statusText = "验证失败，请检查网络后点「我已登录」重试"
+            } finally {
                 checking = false
-                statusText = null
-                return@launch
             }
-            val cm = CookieManager.getInstance()
-            cm.flush()
-            val cookie = cm.getCookie(baseUrl).orEmpty()
-            if (cookie.isNotBlank()) app.store.cookie = cookie
-            val ok = runCatching { app.api.verifySession() }.getOrNull()
-            checking = false
-            statusText = null
-            if (ok != null && current()) app.onAuthenticated(ok)
         }
     }
 
@@ -201,7 +243,9 @@ fun LoginScreen(app: AppState) {
                         )
                     }
                     Button(
-                        onClick = { showWebLogin = true },
+                        onClick = {
+                            if (SchoolSession.validSite(baseUrl)) showWebLogin = true else showSiteDialog = true
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp),
@@ -238,7 +282,7 @@ fun LoginScreen(app: AppState) {
             GlassTopBar(
                 title = "学校统一身份认证",
                 subtitle = statusText ?: targetHost,
-                onBack = { showWebLogin = false },
+                onBack = { showWebLogin = false; statusText = null },
                 actions = {
                     GlassIconButton(
                         icon = LiteIcon.School,
@@ -278,35 +322,25 @@ fun LoginScreen(app: AppState) {
                                 }
                             }
                             webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                ): Boolean = false
-
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    super.onPageStarted(view, url, favicon)
-                                }
-
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     val u = url.orEmpty()
-                                    val host = runCatching { URL(u).host }.getOrDefault("")
-                                    val path = runCatching { URL(u).path }.getOrDefault("")
-                                    if (host == targetHost && !path.startsWith("/login") && !path.startsWith("/auth")) {
-                                        view?.evaluateJavascript(
-                                            "(function(){var e=document.getElementById('userId');return e?e.getAttribute('data-id'):'';})()",
-                                        ) { raw ->
-                                            if (!current() || view !== webViewRef) return@evaluateJavascript
-                                            val uid = raw?.trim('"', ' ')?.toLongOrNull()
-                                            if (uid != null && uid > 0L) app.store.userId = uid
-                                            finishLoginCheck()
-                                        }
+                                    if (!SchoolSession.sameOrigin(baseUrl, u)) return
+                                    val path = URL(u).path
+                                    if (!path.startsWith("/login") && !path.startsWith("/auth")) {
+                                        finishLoginCheck(view)
                                     }
                                 }
                             }
                             loadUrl("$baseUrl/login")
                             webViewRef = this
                         }
+                    },
+                    onReset = null,
+                    onRelease = { view ->
+                        if (webViewRef === view) webViewRef = null
+                        view.stopLoading()
+                        view.destroy()
                     },
                 )
             }
@@ -334,7 +368,7 @@ fun LoginScreen(app: AppState) {
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(p.primary)
-                            .springClickable(enabled = !checking) { finishLoginCheck() }
+                            .springClickable(enabled = !checking) { finishLoginCheck(webViewRef) }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
                         Text(
@@ -366,6 +400,8 @@ fun LoginScreen(app: AppState) {
                         value = input,
                         onValueChange = { input = it },
                         singleLine = true,
+                        isError = !SchoolSession.validSite(Store.normalizeUrl(input)),
+                        supportingText = { Text("请使用学校的 HTTPS 地址，不含账号、查询参数或锚点") },
                         placeholder = { Text(Store.DEFAULT_BASE_URL) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -373,10 +409,10 @@ fun LoginScreen(app: AppState) {
             },
             confirmButton = {
                 TextButton(
+                    enabled = SchoolSession.validSite(Store.normalizeUrl(input)),
                     onClick = {
                         val normalized = Store.normalizeUrl(input)
-                        // 切站时由 key(baseUrl) 重建 WebView，旧页面回调不能接管新站。
-                        app.store.baseUrl = normalized
+                        if (normalized != baseUrl) app.store.clearSession(normalized)
                         baseUrl = normalized
                         showSiteDialog = false
                     },

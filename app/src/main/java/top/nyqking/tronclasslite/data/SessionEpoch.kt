@@ -37,7 +37,12 @@ internal class SessionEpoch {
         val ticket = capture()
         return withContext(Dispatchers.IO) {
             requireCurrent(ticket)
-            block(ticket).also { requireCurrent(ticket) }
+            try {
+                block(ticket)
+            } finally {
+                // 旧请求的错误（包括 401）同样不能影响新账号。
+                requireCurrent(ticket)
+            }
         }
     }
 }
