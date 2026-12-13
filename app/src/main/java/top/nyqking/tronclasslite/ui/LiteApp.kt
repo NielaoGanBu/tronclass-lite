@@ -206,7 +206,13 @@ class AppState(val store: Store) {
         themeMode = mode
     }
 
+    private var updateGeneration = 0L
+
     fun updateSourceUrl(url: String) {
+        updateGeneration++
+        checkingUpdate = false
+        availableUpdate = null
+        showUpdateSheet = false
         store.updateUrl = url
         updateUrl = store.updateUrl
         lastUpdateStatus = null
@@ -215,9 +221,13 @@ class AppState(val store: Store) {
     fun checkUpdate(silent: Boolean = false) {
         if (checkingUpdate) return
         checkingUpdate = true
+        val generation = updateGeneration
+        val source = store.updateUrl
         scope.launch {
             try {
-                when (val res = AppUpdater.check(store.updateUrl, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)) {
+                val res = AppUpdater.check(source, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                if (generation != updateGeneration) return@launch
+                when (res) {
                     is UpdateCheckResult.Available -> {
                         availableUpdate = res.info
                         lastUpdateStatus = "发现新版本 v${res.info.versionName}"
@@ -234,6 +244,7 @@ class AppState(val store: Store) {
                         }
                     }
                     is UpdateCheckResult.Failed -> {
+                        availableUpdate = null
                         if (!silent) {
                             lastUpdateStatus = res.message
                             showNotice(res.message)
@@ -241,7 +252,7 @@ class AppState(val store: Store) {
                     }
                 }
             } finally {
-                checkingUpdate = false
+                if (generation == updateGeneration) checkingUpdate = false
             }
         }
     }

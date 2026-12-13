@@ -48,9 +48,11 @@
 - **应用内版本检查与升级**
   - 启动静默检测或设置页手动检查 `latest.json` / GitHub Releases，支持下载进度条、SHA-256 校验与一键调起系统安装器。
 
+应用内更新源及全部跳转均须使用 HTTPS。自托管清单应提供 APK 的 64 位十六进制 `sha256`；GitHub Releases API 使用对应 APK 附件的 `digest`，而非发布页面。缺少摘要或 APK 不明确时不会下载；安装前再次核对摘要、包名、当前签名和递增版本，不再提供绕过应用校验的浏览器下载按钮。Debug 包不能直接覆盖正式包。
+
 ## 本地构建
 
-JDK 17，Android SDK Platform 37.0、Build Tools 37.0.0。Debug 使用独立包名，不读正式签名文件；PR 只读验证，不会发布。
+JDK 17，Android SDK Platform 37.0、Build Tools 37.0.0。Debug 使用独立包名，无需正式签名配置；PR 只读验证，不会发布。
 
 ```bash
 sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
