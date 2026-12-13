@@ -1,6 +1,7 @@
 """Synthetic fixtures only; never hit GitHub, invoke Gradle or load credentials."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +21,9 @@ class GitHubReleaseTest(unittest.TestCase):
         mock = patch.object(release, "gh")
         self.gh = mock.start()
         self.addCleanup(mock.stop)
+        environment = patch.dict(os.environ, META, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def test_only_dispatched_main_at_exact_sha(self):
         self.gh.return_value = SHA + "\n"
@@ -47,14 +51,14 @@ class GitHubReleaseTest(unittest.TestCase):
                 release.semver(invalid)
 
     def test_previous_is_the_github_manifest_not_a_stale_checkout(self):
-        self.gh.side_effect = ["v2.0.2", "v2.0.1\nv2.0.2", "v2.0.2", json.dumps(OLD)]
+        self.gh.side_effect = ["v2.0.2", "v2.0.1\nv2.0.2", json.dumps([5, "v2.0.2"]), json.dumps(OLD)]
         self.assertEqual(OLD, release.previous_release("2.0.3", 203))
         for call in self.gh.call_args_list[1:3]:
             self.assertIn("--paginate", call.args)
 
     def test_duplicate_draft_tag_stale_latest_and_reused_code_stop(self):
         for tags, releases, data in (
-            ("v2.0.3", "", OLD), ("", "v2.0.3", OLD), ("v2.0.10", "", OLD),
+            ("v2.0.3", "", OLD), ("", json.dumps([7, "v2.0.3"]), OLD), ("v2.0.10", "", OLD),
             ("", "", OLD | {"versionName": "2.0.1"}), ("", "", OLD | {"versionCode": 203}),
             ("", "", OLD | {"versionCode": True}),
         ):
@@ -82,20 +86,78 @@ class GitHubReleaseTest(unittest.TestCase):
             for p in files[:2]:
                 self.assertIn(f"{release.sha256(p)}  {p.name}\n", sums)
             self.gh.assert_not_called()
-            result = {"draft": False, "prerelease": False, "assets": [
-                {"name": p.name, "digest": "sha256:" + release.sha256(p)} for p in files]}
-            self.gh.side_effect = ["", SHA, "", json.dumps(result)]
-            with patch("builtins.print"):
-                release.publish(SHA, "2.0.3", notes, files)
-            calls = self.gh.call_args_list
-            self.assertIn("POST", calls[0].args)
-            self.assertIn("sha=" + SHA, calls[0].args)
-            self.assertIn("--verify-tag", calls[2].args)
-            self.assertIn("--notes=" + notes, calls[2].args)
-            result["assets"][0]["digest"] = "sha256:changed"
-            self.gh.side_effect = ["", SHA, "", json.dumps(result)]
+
+    def publication_fixture(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        files = [Path(temp.name) / item for item in ("TronClass-Lite-2.0.3.apk", "latest.json", "SHA256SUMS")]
+        for item in files:
+            item.write_bytes(b"fixture")
+        draft = dict(id=17, tag_name="v2.0.3", target_commitish=SHA, draft=True, prerelease=False, assets=[])
+        full = draft | {"assets": [{"name": p.name, "state": "uploaded", "digest": "sha256:" + release.sha256(p)}
+                                   for p in files]}
+        published = json.dumps(full | {"draft": False})
+        tag = json.dumps({"object": {"type": "commit", "sha": SHA}})
+        tags = "v2.0.3\nv2.0.2"
+        ids = json.dumps([17, "v2.0.3"]) + "\n" + json.dumps([16, "v2.0.2"])
+        responses = ["", tag, json.dumps(draft), "", "", "", "v2.0.2", tags, ids, json.dumps(OLD),
+                     json.dumps(full), tag, SHA, "", published, tag, tags, ids, published]
+        return files, responses
+
+    def test_draft_verified_before_visibility_and_afterwards(self):
+        files, responses = self.publication_fixture()
+        self.gh.side_effect = responses
+        with patch("builtins.print"):
+            release.publish(SHA, "2.0.3", 203, "notes", files)
+        calls = self.gh.call_args_list
+        self.assertEqual(len(responses), len(calls))
+        self.assertIn("sha=" + SHA, calls[0].args)
+        self.assertIn("draft=true", calls[2].args)
+        for call, path in zip(calls[3:6], files):
+            self.assertIn(f"https://uploads.github.com/{release.API}/releases/17/assets?name={path.name}", call.args)
+        self.assertIn("PATCH", calls[13].args)
+        self.assertIn(release.API + "/releases/17", calls[13].args)
+        self.assertIn("draft=false", calls[13].args)
+
+    def test_prepublication_races_and_asset_errors_never_publish(self):
+        files, responses = self.publication_fixture()
+        full = json.loads(responses[10])
+        bad = full["assets"][0] | {"digest": "sha256:changed"}
+        cases = [
+            (7, "v2.0.3\nv2.0.4"), (7, "2.0.3"),
+            (8, responses[8] + "\n" + json.dumps([18, "v2.0.3"])),
+            (8, json.dumps([20, "v2.0.4"])), (9, json.dumps(OLD | {"versionCode": 203})),
+            (10, json.dumps(full | {"assets": [bad] + full["assets"][1:]})),
+            (10, json.dumps(full | {"assets": full["assets"][:2]})),
+            (10, json.dumps(full | {"target_commitish": "b" * 40})),
+            (10, json.dumps(full | {"draft": False})),
+            (11, responses[11].replace(SHA, "b" * 40)), (12, "b" * 40),
+        ]
+        for index, value in cases:
+            with self.subTest(index=index):
+                self.gh.reset_mock()
+                modified = responses.copy()
+                modified[index] = value
+                self.gh.side_effect = modified
+                with self.assertRaises(ValueError):
+                    release.publish(SHA, "2.0.3", 203, "notes", files)
+                self.assertFalse(any("PATCH" in c.args or "DELETE" in c.args for c in self.gh.call_args_list))
+
+    def test_postpublication_drift_reported_without_destructive_rollback(self):
+        files, responses = self.publication_fixture()
+        for index, value in [
+            (14, responses[14].replace("sha256:", "sha256:wrong")),
+            (15, responses[15].replace(SHA, "b" * 40)),
+            (16, "v2.0.4"), (18, responses[18].replace('"id": 17', '"id": 18')),
+        ]:
+            self.gh.reset_mock()
+            modified = responses.copy()
+            modified[index] = value
+            self.gh.side_effect = modified
             with self.assertRaises(ValueError):
-                release.publish(SHA, "2.0.3", notes, files)
+                release.publish(SHA, "2.0.3", 203, "notes", files)
+            self.assertEqual(1, sum("PATCH" in c.args for c in self.gh.call_args_list))
+            self.assertFalse(any("DELETE" in c.args for c in self.gh.call_args_list))
 
     def test_invalid_apk_or_cert_cannot_stage_an_update(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -111,9 +173,9 @@ class GitHubReleaseTest(unittest.TestCase):
     def test_tag_race_is_not_corrected_by_overwriting(self):
         self.gh.side_effect = subprocess.CalledProcessError(1, "mock tag exists")
         with self.assertRaises(subprocess.CalledProcessError):
-            release.publish(SHA, "2.0.3", "notes", [])
+            release.publish(SHA, "2.0.3", 203, "notes", [])
         self.assertEqual(1, self.gh.call_count)
-        self.gh.side_effect = ["", "b" * 40]
+        self.gh.side_effect = ["", json.dumps({"object": {"type": "commit", "sha": "b" * 40}})]
         with self.assertRaises(ValueError):
-            release.publish(SHA, "2.0.3", "notes", [])
+            release.publish(SHA, "2.0.3", 203, "notes", [])
         self.assertEqual(3, self.gh.call_count)

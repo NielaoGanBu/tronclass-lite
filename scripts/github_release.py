@@ -46,17 +46,27 @@ def check_ref(env, checked_out):
     return sha
 
 
-def previous_release(name, code):
-    # List all pages. Reject a stale 'latest' marker, a draft for this version or a reserved tag.
+def check_competitors(name, prior_name=None, own_id=None):
+    # Ignore only our exact reserved ref and the release id returned by our own POST.
+    tags = gh("api", f"{API}/tags?per_page=100", "--paginate", "--jq", ".[].name")
+    others = [tag for tag in tags.splitlines() if not (own_id and tag == "v" + name)]
+    lines = gh("api", f"{API}/releases?per_page=100", "--paginate", "--jq", ".[] | [.id, .tag_name] | @json")
+    for line in lines.splitlines():
+        release_id, tag = json.loads(line)
+        if own_id is None or release_id != own_id:
+            others.append(tag)
+    for tag in others:
+        version = tag.removeprefix("v")
+        if VERSION.fullmatch(version):
+            require(semver(name) > semver(version), "version already exists, is reserved or would roll back")
+            if prior_name:
+                require(semver(version) <= semver(prior_name), "newer reserved version; review prior releases")
+
+
+def previous_release(name, code, own_id=None):
     prior = gh("api", f"{API}/releases/latest", "--jq", ".tag_name").strip()
     require(prior.startswith("v") and semver(prior[1:]) >= (2, 0, 2), "missing a trusted prior release")
-    for kind, field in (("tags", "name"), ("releases", "tag_name")):
-        lines = gh("api", f"{API}/{kind}?per_page=100", "--paginate", "--jq", f".[].{field}")
-        for tag in lines.splitlines():
-            version = tag.removeprefix("v")
-            if VERSION.fullmatch(version):
-                require(semver(name) > semver(version), "version already exists, is reserved or would roll back")
-                require(semver(version) <= semver(prior[1:]), "newer reserved version; review prior releases")
+    check_competitors(name, prior[1:], own_id)
     data = json.loads(gh("release", "download", prior, "--repo", REPO, "--pattern", "latest.json", "--output", "-"))
     require(data["versionName"] == prior[1:] and semver(name) > semver(prior[1:]), "prior version mismatch")
     require(type(data["versionCode"]) is int and 202 <= data["versionCode"] < code, "versionCode must increase")
@@ -88,17 +98,48 @@ def prepare(apk, dest, name, code, notes, previous, tools):
     return copied, manifest, sums
 
 
-def publish(sha, name, notes, files):
+def check_tag(tag, sha):
+    target = json.loads(gh("api", f"{API}/git/ref/tags/{tag}"))["object"]
+    require(target["type"] == "commit" and target["sha"] == sha, "unexpected tag target")
+
+
+def check_release(data, release_id, tag, sha, draft, files):
+    require(data["id"] == release_id and data["tag_name"] == tag and data["target_commitish"] == sha,
+            "unexpected release identity or target")
+    require(data["draft"] is draft and data["prerelease"] is False, "unexpected publication state")
+    actual = {a["name"]: a["digest"] for a in data["assets"] if a["state"] == "uploaded"}
+    require(len(data["assets"]) == len(files) and actual == {p.name: "sha256:" + sha256(p) for p in files},
+            "release assets incomplete or digest mismatch")
+
+
+def publish(sha, name, code, notes, files):
     tag = "v" + name
-    # Create only: a concurrent creator wins and this run stops. Never overwrite or delete an existing tag.
+    # POST only. Leave reservations and drafts intact on errors for explicit manual review.
     gh("api", "--method", "POST", f"{API}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
-    require(gh("api", f"{API}/git/ref/tags/{tag}", "--jq", ".object.sha").strip() == sha, "unexpected tag target")
-    gh("release", "create", tag, *map(str, files), "--repo", REPO, "--verify-tag", "--target", sha,
-       "--title", f"畅课 Lite {tag}", f"--notes={notes}", "--latest")
-    release = json.loads(gh("api", f"{API}/releases/tags/{tag}"))
-    require(not release["draft"] and not release["prerelease"], "release not public")
-    actual = {a["name"]: a["digest"] for a in release["assets"]}
-    require(actual == {p.name: "sha256:" + sha256(p) for p in files}, "published asset digest mismatch")
+    check_tag(tag, sha)
+    draft = json.loads(gh("api", "--method", "POST", f"{API}/releases",
+                          "-f", f"tag_name={tag}", "-f", f"target_commitish={sha}",
+                          "-f", f"name=畅课 Lite {tag}", "-f", f"body={notes}",
+                          "-F", "draft=true", "-F", "prerelease=false"))
+    release_id = draft["id"]
+    require(type(release_id) is int and release_id > 0, "invalid draft id")
+    check_release(draft, release_id, tag, sha, True, [])
+    endpoint = f"{API}/releases/{release_id}"
+    for path in files:
+        # Use our returned id, not a mutable name or an upload URL from a response.
+        gh("api", "--method", "POST", f"https://uploads.github.com/{endpoint}/assets?name={path.name}",
+           "--header", "Content-Type: application/octet-stream", "--input", str(path))
+
+    # The API offers no atomic compare-and-publish. Minimize the gap and check again afterwards.
+    previous_release(name, code, release_id)
+    check_release(json.loads(gh("api", endpoint)), release_id, tag, sha, True, files)
+    check_tag(tag, sha)
+    check_ref(os.environ, sha)
+    gh("api", "--method", "PATCH", endpoint, "-F", "draft=false", "-f", "make_latest=true")
+    check_release(json.loads(gh("api", endpoint)), release_id, tag, sha, False, files)
+    check_tag(tag, sha)
+    check_competitors(name, own_id=release_id)
+    check_release(json.loads(gh("api", f"{API}/releases/latest")), release_id, tag, sha, False, files)
     print(f"Verified https://github.com/{REPO}/releases/tag/{tag}")
 
 
@@ -128,7 +169,7 @@ def main():
             return
         require(digest == env["SIGNED_SHA256"], "artifact changed after signing")
         check_ref(env, checkout)
-        publish(sha, name, notes, files)
+        publish(sha, name, code, notes, files)
 
 
 if __name__ == "__main__":
