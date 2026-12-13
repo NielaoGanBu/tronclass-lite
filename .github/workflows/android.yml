@@ -39,7 +39,6 @@ jobs:
       - name: List all lint errors on failure
         if: failure()
         run: |
-          report=app/build/reports/lint-results-debug.txt
-          if test -f "$report"; then
-            grep -E ': (Error|Fatal):' "$report" || true
+          if test -d app/build; then
+            find app/build -name lint-results-debug.txt -exec grep -E ': (Error|Fatal):' {} +
           fi

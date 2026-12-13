@@ -31,11 +31,11 @@ class Locator(private val context: Context) {
         if (enabled.isEmpty()) return null
 
         val fresh = withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { cont ->
+            suspendCancellableCoroutine<Result<Location>> { cont ->
                 val listener = object : LocationListener {
                     override fun onLocationChanged(location: Location) {
                         runCatching { lm.removeUpdates(this) }
-                        if (cont.isActive) cont.resume(location)
+                        if (cont.isActive) cont.resume(Result.success(location))
                     }
 
                     override fun onProviderEnabled(provider: String) = Unit
@@ -47,17 +47,29 @@ class Locator(private val context: Context) {
                 } else {
                     enabled.first()
                 }
-                runCatching {
+                try {
                     lm.requestLocationUpdates(provider, 1_000L, 0f, listener, Looper.getMainLooper())
+                } catch (e: SecurityException) {
+                    // A revoked permission must not turn into a timeout and a cached-location fallback.
+                    if (cont.isActive) cont.resume(Result.failure(e))
+                } catch (e: IllegalArgumentException) {
+                    if (cont.isActive) cont.resume(Result.failure(e))
                 }
                 cont.invokeOnCancellation { runCatching { lm.removeUpdates(listener) } }
             }
         }
-        if (fresh != null) return fresh
+        if (!hasPermission()) return null
+        if (fresh != null) return fresh.getOrNull()
 
         val recent = enabled.mapNotNull { provider ->
-            runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+            try {
+                lm.getLastKnownLocation(provider)
+            } catch (_: SecurityException) {
+                return null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
         }.maxByOrNull { it.time }
-        return recent?.takeIf { System.currentTimeMillis() - it.time < 10 * 60_000 }
+        return recent?.takeIf { hasPermission() && System.currentTimeMillis() - it.time < 10 * 60_000 }
     }
 }
