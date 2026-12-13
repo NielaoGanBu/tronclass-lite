@@ -50,11 +50,25 @@
 
 ## 本地构建
 
-- 环境要求：JDK 17、Android SDK（`compileSdk = 37`）
+JDK 17，Android SDK Platform 37.0、Build Tools 37.0.0。Debug 使用独立包名，不读正式签名文件；PR 只读验证，不会发布。
 
 ```bash
-export JAVA_HOME=$(/usr/libexec/java_home -v 17)
-./gradlew assembleDebug
+sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+python3 scripts/verify_release.py latest.json releases
 ```
 
-若需构建正式签名包（`assembleRelease`），可通过环境变量 `TRONCLASS_KEYSTORE`（或 Gradle 属性 `-Ptronclass.keystore=...`）指定签名证书路径，未设置时回退到仓库同级的 `../work/resign.keystore`；仓库不包含私钥文件。
+## 正式发布
+
+1. 在可信构建机配置**原 Lite 签名证书对应的私钥**。使用下表环境变量，或仅写入用户级 Gradle 属性（环境变量优先）。不要写入仓库、命令行、PR、日志或聊天。旧的隐式路径和内置签名值不再使用；移除源码常量不会改变历史记录或轮换凭据。
+
+   | 环境变量 | 用户级 Gradle 属性 |
+   | --- | --- |
+   | `TRONCLASS_KEYSTORE` | `tronclass.keystore` |
+   | `TRONCLASS_STORE_PASSWORD` | `tronclass.storePassword` |
+   | `TRONCLASS_KEY_ALIAS` | `tronclass.keyAlias` |
+   | `TRONCLASS_KEY_PASSWORD` | `tronclass.keyPassword` |
+
+2. 保存上一版清单副本，递增 `app/build.gradle.kts` 的版本号及版本名。通过上面的测试后运行 `./gradlew --no-daemon :app:assembleRelease`。缺少签名配置时不得用 debug 包、无签名包或新密钥替代。
+3. 将签名包命名为 `releases/TronClass-Lite-<versionName>.apk`，更新 `latest.json` 的版本、HTTPS 地址、文件 SHA-256、日期、说明及 `force`；执行 `python3 scripts/verify_release.py latest.json releases --previous /path/to/previous.json`。脚本以 `ANDROID_HOME` 定位 Build Tools，也可传 `--tools`。它会验证版本递增、包名、ABI、签名方案及与 v2.0.1 的证书连续性，不执行签名或上传。
+4. 在测试设备验证旧版覆盖安装及升级后启动。更新本页下载链接、摘要和日志。先发布已验签的 APK，回读线上文件复核 SHA-256，再切换同一份更新清单和 GitHub Release。若发布失败，保持或恢复旧清单，勿覆盖旧版 APK。
