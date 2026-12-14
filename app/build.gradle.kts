@@ -23,8 +23,8 @@ android {
         applicationId = "top.nyqking.tronclasslite"
         minSdk = 26
         targetSdk = 36
-        versionCode = 202
-        versionName = "2.0.2"
+        versionCode = 210
+        versionName = "2.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
