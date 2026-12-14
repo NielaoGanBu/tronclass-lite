@@ -37,8 +37,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,16 +60,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -488,6 +489,110 @@ private fun RadarArt(diameter: Dp) {
     }
 }
 
+// 默认展示四格，沿用原有非空、最多八位的输入约束，保留前导零。
+private const val MaxNumberDigits = 8
+
+internal enum class RollcallKey(val label: String) {
+    One("1"), Two("2"), Three("3"),
+    Four("4"), Five("5"), Six("6"),
+    Seven("7"), Eight("8"), Nine("9"),
+    Clear("清空"), Zero("0"), Backspace("退格");
+
+    fun canEdit(code: String): Boolean = when (this) {
+        Clear, Backspace -> code.isNotEmpty()
+        else -> code.length < MaxNumberDigits
+    }
+
+    fun edit(code: String): String = when {
+        !canEdit(code) -> code
+        this == Clear -> ""
+        this == Backspace -> code.dropLast(1)
+        else -> code + label
+    }
+}
+
+private val dialRows = RollcallKey.entries.chunked(3)
+
+@Composable
+private fun RollcallNumberPad(
+    code: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onKey: (RollcallKey) -> Unit,
+) {
+    val p = LocalLiteColors.current
+    val expanded = code.length > 4
+    val shape = RoundedCornerShape(LiteSize.well)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("输入老师公布的 4 位数字口令", style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+        Row(
+            modifier = Modifier.padding(bottom = 8.dp).widthIn(max = if (expanded) 400.dp else 254.dp).fillMaxWidth()
+                .semantics(mergeDescendants = true) { contentDescription = "数字口令，已输入 ${code.length} 位" },
+            horizontalArrangement = Arrangement.spacedBy(if (expanded) 5.dp else 10.dp),
+        ) {
+            repeat(code.length.coerceAtLeast(4)) { index ->
+                val filled = index < code.length
+                val current = enabled && index == code.length
+                Box(
+                    Modifier.weight(1f).heightIn(min = 56.dp)
+                        .background(if (filled) p.primarySoft else p.cardAlt, shape)
+                        .then(if (current) Modifier.border(2.dp, p.primary, shape) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (filled) {
+                        Text(
+                            code[index].toString(), color = p.primary, maxLines = 1,
+                            style = MaterialTheme.typography.displaySmall.copy(fontSize = if (expanded) 24.sp else 30.sp),
+                        )
+                    } else if (current) {
+                        Box(Modifier.size(2.dp, 24.dp).background(p.primary, CircleShape))
+                    }
+                }
+            }
+        }
+        dialRows.forEach { row ->
+            Row(
+                modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { key ->
+                    val active = enabled && key.canEdit(code)
+                    val editKey = key == RollcallKey.Clear || key == RollcallKey.Backspace
+                    val tint = when {
+                        !active -> p.ink3
+                        editKey -> p.primary
+                        else -> p.ink
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp)
+                            .clip(shape)
+                            .semantics {
+                                role = Role.Button
+                                if (key == RollcallKey.Backspace) contentDescription = key.label
+                            }
+                            .springClickable(enabled = active, scaleTarget = .96f, pressedColor = p.line) { onKey(key) }
+                            .background(if (editKey && active) p.primarySoft else p.cardAlt),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when (key) {
+                            RollcallKey.Backspace -> LiteIconView(LiteIcon.Backspace, tint, size = 24.dp)
+                            RollcallKey.Clear -> Text(key.label, style = MaterialTheme.typography.titleSmall, color = tint)
+                            else -> Text(
+                                key.label, color = tint,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = TabularNums),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RollcallActionSheet(
     app: AppState,
@@ -507,7 +612,7 @@ private fun RollcallActionSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var numberCode by remember { mutableStateOf("") }
+    var numberCode by remember(item.id) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
@@ -618,7 +723,11 @@ private fun RollcallActionSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .then(
+                if (item.kind == RollcallKind.NUMBER) Modifier
+                else Modifier.imePadding().verticalScroll(rememberScrollState()),
+            )
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -634,36 +743,15 @@ private fun RollcallActionSheet(
 
         when (item.kind) {
             RollcallKind.NUMBER -> {
-                Text("输入老师公布的 4 位数字口令", style = MaterialTheme.typography.bodyMedium, color = p.ink2)
-                BasicTextField(
-                    value = numberCode,
-                    onValueChange = { if (it.length <= 8) numberCode = it.filter(Char::isDigit) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.Transparent),
-                    cursorBrush = SolidColor(Color.Transparent),
-                    modifier = Modifier.fillMaxWidth(),
-                ) { input ->
-                    Box(contentAlignment = Alignment.Center) {
-                        input()
-                        Row(Modifier.widthIn(max = if (numberCode.length <= 4) 254.dp else 400.dp).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(if (numberCode.length <= 4) 10.dp else 5.dp)) {
-                            repeat(numberCode.length.coerceAtLeast(4)) { index ->
-                                val shape = RoundedCornerShape(14.dp)
-                                val current = index == numberCode.length
-                                Box(
-                                    Modifier.weight(1f).height(if (numberCode.length <= 4) 64.dp else 56.dp)
-                                        .background(if (index < numberCode.length) p.card else p.cardAlt, shape)
-                                        .border(if (current) 2.dp else 1.dp, if (current) p.primary else p.lineStrong, shape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(numberCode.getOrNull(index)?.toString().orEmpty(), color = p.ink,
-                                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 26.sp))
-                                }
-                            }
-                        }
-                    }
-                }
+                // 矮屏上仅滚动拨号盘，给状态提示与确认按钮留出空间。
+                RollcallNumberPad(
+                    code = numberCode,
+                    enabled = !busy && feedback?.first != true,
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    onKey = { key ->
+                        if (!busy && feedback?.first != true) numberCode = key.edit(numberCode)
+                    },
+                )
             }
 
             RollcallKind.SELF_REGISTRATION -> {
@@ -787,6 +875,7 @@ private fun RollcallActionSheet(
 
         Button(
             onClick = {
+                if (busy || feedback?.first == true) return@Button
                 if (item.kind == RollcallKind.RADAR) {
                     RollcallProtocol.radarSubmitBlockReason(useBeacon, app.store.userId)?.let { reason ->
                         feedback = false to reason

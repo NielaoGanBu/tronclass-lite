@@ -15,6 +15,37 @@ import org.junit.Test
 
 class RedesignTest {
     @Test
+    fun dialPadUsesPhoneOrderAndPreservesLeadingZeroes() {
+        assertEquals(
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "清空", "0", "退格"),
+            RollcallKey.entries.map { it.label },
+        )
+        val keys = listOf(RollcallKey.Zero, RollcallKey.Zero, RollcallKey.Three, RollcallKey.Seven)
+        assertEquals("0037", keys.fold("") { code, key -> key.edit(code) })
+    }
+
+    @Test
+    fun backspaceRemovesOneDigitAndClearResetsEvenAfterRepeatedTaps() {
+        assertEquals("012", RollcallKey.Backspace.edit("0123"))
+        assertEquals("", RollcallKey.Backspace.edit("0"))
+        assertEquals("", RollcallKey.Clear.edit("0123"))
+        for (key in listOf(RollcallKey.Backspace, RollcallKey.Clear)) {
+            assertFalse(key.canEdit(""))
+            assertEquals("", key.edit(""))
+        }
+    }
+
+    @Test
+    fun dialPadStopsAtEightDigitsAndAllowsCorrections() {
+        val full = RollcallKey.Eight.edit("0123456")
+        assertEquals("01234568", full)
+        assertFalse(RollcallKey.Nine.canEdit(full))
+        assertEquals(full, RollcallKey.Nine.edit(full))
+        assertEquals("01234569", RollcallKey.Nine.edit(RollcallKey.Backspace.edit(full)))
+        assertEquals("", RollcallKey.Clear.edit(full))
+    }
+
+    @Test
     fun deadlineBoundariesIncludeTheLastMillisecond() {
         val now = Instant.parse("2026-12-14T00:00:00Z").toEpochMilli()
         fun group(delta: Long) = deadlineGroup(Instant.ofEpochMilli(now + delta).toString(), now)
