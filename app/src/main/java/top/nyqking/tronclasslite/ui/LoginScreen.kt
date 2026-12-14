@@ -6,6 +6,9 @@ import android.webkit.WebChromeClient
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +23,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,13 +48,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.net.URL
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +69,6 @@ import kotlinx.coroutines.withContext
 import top.nyqking.tronclasslite.data.SchoolSession
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
-import java.net.URL
 
 /**
  * 直连学校统一身份认证登录：
@@ -139,25 +148,36 @@ fun LoginScreen(app: AppState) {
     }
 
     if (!showWebLogin) {
-        // 欢迎引导屏：液态玻璃深邃渐变 + 现代卡片操作区
+        ImmersiveBars()
+        val entrance = remember { Animatable(0f) }
+        LaunchedEffect(entrance) { entrance.animateTo(1f, tween(520)) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         if (p.dark) {
-                            listOf(Color(0xFF1A2640), Color(0xFF111829), Color(0xFF0A0D15))
+                            listOf(Color(0xFF0E1A33), Color(0xFF070C18))
                         } else {
-                            listOf(Color(0xFF283A5A), Color(0xFF1C2B46), Color(0xFF131D31))
+                            listOf(Color(0xFF1B3260), Color(0xFF13244A), Color(0xFF0B1630))
                         },
                     ),
                 )
+                .drawBehind {
+                    val light = Color(0xFF8FB3FF).copy(alpha = if (p.dark) .22f else .32f)
+                    drawRect(Brush.radialGradient(listOf(light, Color.Transparent),
+                        Offset(size.width * .82f, size.height * .12f), 260.dp.toPx()))
+                    repeat(5) {
+                        drawCircle(p.ivory.copy(alpha = .06f), size.width * (.5f + it * .15f),
+                            Offset(-size.width * .2f, size.height * 1.12f), style = Stroke(1.dp.toPx()))
+                    }
+                }
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 22.dp),
         ) {
             Column(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
@@ -185,7 +205,10 @@ fun LoginScreen(app: AppState) {
                 }
 
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp).graphicsLayer {
+                        alpha = entrance.value
+                        translationY = (1f - entrance.value) * 12.dp.toPx()
+                    },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -205,8 +228,8 @@ fun LoginScreen(app: AppState) {
                     Text(
                         text = "畅课 Lite",
                         color = Color.White,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.ExtraBold,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -218,12 +241,13 @@ fun LoginScreen(app: AppState) {
 
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = Color.White.copy(alpha = 0.12f),
+                        color = Color.White.copy(alpha = 0.10f),
+                        border = BorderStroke(.5.dp, Color.White.copy(alpha = .16f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             FeatureBullet(LiteIcon.Radar, "课堂签到", "数字、二维码、自主、GPS 与蓝牙雷达")
                             FeatureBullet(LiteIcon.Task, "作业与附件", "上传草稿、正式提交及文档图片高清预览")
@@ -251,8 +275,8 @@ fun LoginScreen(app: AppState) {
                             .height(54.dp),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFFDFBF7),
-                            contentColor = Color(0xFF1D2C48),
+                            containerColor = Color.White,
+                            contentColor = Color(0xFF1F3B6E),
                         ),
                     ) {
                         Text("登录学校一网畅学", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -346,7 +370,7 @@ fun LoginScreen(app: AppState) {
             }
 
             Surface(
-                color = p.card,
+                color = p.glass,
                 tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -387,7 +411,7 @@ fun LoginScreen(app: AppState) {
         var input by remember(baseUrl) { mutableStateOf(baseUrl) }
         AlertDialog(
             onDismissRequest = { showSiteDialog = false },
-            containerColor = p.card,
+            containerColor = p.raised,
             title = { Text("设置学校 TronClass 地址", color = p.ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -439,8 +463,8 @@ private fun FeatureBullet(icon: LiteIcon, title: String, desc: String) {
         }
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(desc, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+            Text(title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(desc, color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp, lineHeight = 18.sp)
         }
     }
 }

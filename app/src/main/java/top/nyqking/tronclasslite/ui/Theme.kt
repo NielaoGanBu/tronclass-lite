@@ -1,7 +1,9 @@
 package top.nyqking.tronclasslite.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -12,6 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 const val TabularNums = "tnum"
@@ -22,26 +25,33 @@ data class LitePalette(
     val canvas: Color,
     val card: Color,
     val cardAlt: Color,
+    val raised: Color,
+    val wellStrong: Color,
     val primary: Color,
+    val primaryPressed: Color,
     val primarySoft: Color,
     val onPrimary: Color,
     val accent: Color,
     val accentSoft: Color,
-    val spot: Color,
-    val spotEnd: Color,
-    val spotInk: Color,
-    val spotMute: Color,
     val ink: Color,
     val ink2: Color,
     val ink3: Color,
+    val inkDisabled: Color,
     val line: Color,
     val lineStrong: Color,
     val ok: Color,
     val okSoft: Color,
     val amber: Color,
+    val amberFill: Color,
     val amberSoft: Color,
     val signal: Color,
     val signalSoft: Color,
+    val signalGlow: Color,
+    val onSignal: Color,
+    val scrim: Color,
+    val ivory: Color,
+    val paperEdge: Color,
+    val glass: Color,
     val glassTop: Color,
     val glassBottom: Color,
     val glassBorder: Color,
@@ -53,98 +63,113 @@ data class LitePalette(
 
 private val LightPalette = LitePalette(
     dark = false,
-    canvas = Color(0xFFF3EFE7),
-    card = Color(0xFFFDFBF7),
-    cardAlt = Color(0xFFEEE9DF),
-    primary = Color(0xFF233452),
-    primarySoft = Color(0x16233452),
-    onPrimary = Color(0xFFFAF8F4),
-    accent = Color(0xFF2B5796),
-    accentSoft = Color(0x1B2B5796),
-    spot = Color(0xFF22324F),
-    spotEnd = Color(0xFF17233A),
-    spotInk = Color(0xFFF6F7FB),
-    spotMute = Color(0xB8DDE4F2),
-    ink = Color(0xFF1A2130),
-    ink2 = Color(0xFF4B5364),
-    ink3 = Color(0xFF6B7280),
-    line = Color(0xFFE4DDD0),
-    lineStrong = Color(0xFFD3C9B7),
-    ok = Color(0xFF276E47),
-    okSoft = Color(0x1D276E47),
-    amber = Color(0xFF966400),
-    amberSoft = Color(0x21C48912),
-    signal = Color(0xFFC44327),
-    signalSoft = Color(0x1EC44327),
-    glassTop = Color(0xE8FDFBF7),
-    glassBottom = Color(0xCCF3EFE7),
-    glassBorder = Color(0xD8FFFFFF),
-    glassHighlight = Color(0xF5FFFFFF),
-    dockLensTop = Color(0x22233452),
-    dockLensBottom = Color(0x11233452),
-    dockLensBorder = Color(0x2A233452),
+    canvas = Color(0xFFF2F4F7),
+    card = Color(0xFFFFFFFF),
+    cardAlt = Color(0xFFEAEDF2),
+    raised = Color(0xFFFFFFFF),
+    wellStrong = Color(0xFFDDE2EA),
+    primary = Color(0xFF1F3B6E),
+    primaryPressed = Color(0xFF172E57),
+    primarySoft = Color(0xFFE6ECF6),
+    onPrimary = Color(0xFFFFFFFF),
+    accent = Color(0xFF2259C2),
+    accentSoft = Color(0xFFE4ECFB),
+    ink = Color(0xFF111827),
+    ink2 = Color(0xFF4A5468),
+    ink3 = Color(0xFF5F6B80),
+    inkDisabled = Color(0xFF98A2B3),
+    line = Color(0x14111827),
+    lineStrong = Color(0x24111827),
+    ok = Color(0xFF146B40),
+    okSoft = Color(0xFFE0F2E8),
+    amber = Color(0xFF8F5300),
+    amberFill = Color(0xFFE39A1C),
+    amberSoft = Color(0xFFFCF0DA),
+    signal = Color(0xFFC8371C),
+    signalSoft = Color(0xFFFDEFEB),
+    signalGlow = Color(0x1AC8371C),
+    onSignal = Color(0xFFFFFFFF),
+    scrim = Color(0x52101828),
+    ivory = Color(0xFFFFF5D9),
+    paperEdge = Color(0x00000000),
+    glass = Color(0xCCFFFFFF),
+    glassTop = Color(0xDBFFFFFF),
+    glassBottom = Color(0xBDFFFFFF),
+    glassBorder = Color(0x14111827),
+    glassHighlight = Color(0xF2FFFFFF),
+    dockLensTop = Color(0x1F1F3B6E),
+    dockLensBottom = Color(0x0F1F3B6E),
+    dockLensBorder = Color(0x291F3B6E),
 )
 
 private val DarkPalette = LitePalette(
     dark = true,
-    canvas = Color(0xFF11141B),
-    card = Color(0xFF181D26),
-    cardAlt = Color(0xFF212734),
-    primary = Color(0xFF8AB0EA),
-    primarySoft = Color(0x248AB0EA),
-    onPrimary = Color(0xFF0E182B),
-    accent = Color(0xFF8AB0EA),
-    accentSoft = Color(0x248AB0EA),
-    spot = Color(0xFF1C2F54),
-    spotEnd = Color(0xFF13203B),
-    spotInk = Color(0xFFF0F3FA),
-    spotMute = Color(0xB8C5D2E8),
-    ink = Color(0xFFECEEF3),
-    ink2 = Color(0xFFB3B9C7),
-    ink3 = Color(0xFF8890A0),
-    line = Color(0xFF28303E),
-    lineStrong = Color(0xFF364052),
-    ok = Color(0xFF66C28F),
-    okSoft = Color(0x2466C28F),
-    amber = Color(0xFFE3B34C),
-    amberSoft = Color(0x24E3B34C),
-    signal = Color(0xFFF08769),
-    signalSoft = Color(0x26F08769),
-    glassTop = Color(0xD41F2634),
-    glassBottom = Color(0xBC141822),
-    glassBorder = Color(0x2AFFFFFF),
-    glassHighlight = Color(0x3DFFFFFF),
-    dockLensTop = Color(0x368AB0EA),
-    dockLensBottom = Color(0x1C8AB0EA),
-    dockLensBorder = Color(0x368AB0EA),
+    canvas = Color(0xFF0B0F16),
+    card = Color(0xFF151A23),
+    cardAlt = Color(0xFF1F2530),
+    raised = Color(0xFF1A202B),
+    wellStrong = Color(0xFF2A3140),
+    primary = Color(0xFF8FB3FF),
+    primaryPressed = Color(0xFF7AA2F5),
+    primarySoft = Color(0xFF1C2A45),
+    onPrimary = Color(0xFF0A1630),
+    accent = Color(0xFF7AA9FF),
+    accentSoft = Color(0xFF182640),
+    ink = Color(0xFFECEFF5),
+    ink2 = Color(0xFFB2BACA),
+    ink3 = Color(0xFF8F98AB),
+    inkDisabled = Color(0xFF5B6475),
+    line = Color(0x14FFFFFF),
+    lineStrong = Color(0x24FFFFFF),
+    ok = Color(0xFF52C98E),
+    okSoft = Color(0xFF143025),
+    amber = Color(0xFFF4B74A),
+    amberFill = Color(0xFFF4B74A),
+    amberSoft = Color(0xFF33270F),
+    signal = Color(0xFFFF7B5E),
+    signalSoft = Color(0xFF3A1D17),
+    signalGlow = Color(0x24FF7B5E),
+    onSignal = Color(0xFF1A0A06),
+    scrim = Color(0x85000000),
+    ivory = Color(0xFFFFF5D9),
+    paperEdge = Color(0x0FFFFFFF),
+    glass = Color(0xCC161B24),
+    glassTop = Color(0xDB1E2430),
+    glassBottom = Color(0xC212161E),
+    glassBorder = Color(0x1AFFFFFF),
+    glassHighlight = Color(0x24FFFFFF),
+    dockLensTop = Color(0x388FB3FF),
+    dockLensBottom = Color(0x198FB3FF),
+    dockLensBorder = Color(0x428FB3FF),
 )
 
 val LocalLiteColors = staticCompositionLocalOf { LightPalette }
 
+internal object LiteSize {
+    val page = 16.dp
+    val gap = 8.dp
+    val section = 24.dp
+    val card = 16.dp
+    val hero = 20.dp
+    val well = 12.dp
+    val button = 14.dp
+    val sheet = 28.dp
+    val bar = 56.dp
+    val dock = 64.dp
+}
+
 private val LiteTypography = Typography(
-    headlineSmall = TextStyle(fontSize = 23.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp),
-    titleLarge = TextStyle(fontSize = 18.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 25.sp),
-    titleMedium = TextStyle(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.5.sp),
-    titleSmall = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp),
-    bodyMedium = TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.Normal, lineHeight = 22.sp),
-    bodySmall = TextStyle(
-        fontSize = 12.5.sp,
-        fontWeight = FontWeight.Normal,
-        lineHeight = 18.sp,
-        fontFeatureSettings = TabularNums,
-    ),
-    labelMedium = TextStyle(
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        lineHeight = 16.sp,
-        fontFeatureSettings = TabularNums,
-    ),
-    labelSmall = TextStyle(
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-        lineHeight = 14.sp,
-        fontFeatureSettings = TabularNums,
-    ),
+    displayMedium = TextStyle(fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TabularNums, letterSpacing = (-0.5).sp),
+    displaySmall = TextStyle(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TabularNums, letterSpacing = (-0.5).sp),
+    headlineSmall = TextStyle(fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
+    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
+    titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+    titleSmall = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
+    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 24.sp, fontWeight = FontWeight.Normal),
+    bodyMedium = TextStyle(fontSize = 13.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
+    bodySmall = TextStyle(fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TabularNums),
+    labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = TabularNums),
+    labelSmall = TextStyle(fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TabularNums),
 )
 
 // 克制书脊/矿石色系：避开红与橙红，避免与朱红「紧急/逾期/缺勤」状态混淆
@@ -174,36 +199,30 @@ fun TronClassLiteTheme(
         else -> isSystemInDarkTheme()
     }
     val palette = if (dark) DarkPalette else LightPalette
-    val scheme = if (dark) {
-        darkColorScheme(
-            primary = palette.primary,
-            background = palette.canvas,
-            surface = palette.card,
-            surfaceVariant = palette.cardAlt,
-            onPrimary = palette.onPrimary,
-            onBackground = palette.ink,
-            onSurface = palette.ink,
-            onSurfaceVariant = palette.ink2,
-            outline = palette.line,
-        )
-    } else {
-        lightColorScheme(
-            primary = palette.primary,
-            background = palette.canvas,
-            surface = palette.card,
-            surfaceVariant = palette.cardAlt,
-            onPrimary = palette.onPrimary,
-            onBackground = palette.ink,
-            onSurface = palette.ink,
-            onSurfaceVariant = palette.ink2,
-            outline = palette.line,
-        )
-    }
+    val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = palette.primary, onPrimary = palette.onPrimary,
+        primaryContainer = palette.primarySoft, onPrimaryContainer = palette.primary,
+        secondary = palette.primary, onSecondary = palette.onPrimary,
+        secondaryContainer = palette.primarySoft, onSecondaryContainer = palette.primary,
+        background = palette.canvas, onBackground = palette.ink,
+        surface = palette.card, onSurface = palette.ink,
+        surfaceContainer = palette.raised, surfaceContainerHigh = palette.raised,
+        surfaceContainerHighest = palette.cardAlt, surfaceTint = Color.Transparent,
+        surfaceVariant = palette.cardAlt, onSurfaceVariant = palette.ink2,
+        outline = palette.lineStrong, outlineVariant = palette.line,
+        error = palette.amber, errorContainer = palette.amberSoft, scrim = palette.scrim,
+    )
 
     CompositionLocalProvider(LocalLiteColors provides palette) {
         MaterialTheme(
             colorScheme = scheme,
             typography = LiteTypography,
+            shapes = Shapes(
+                small = RoundedCornerShape(10.dp),
+                medium = RoundedCornerShape(LiteSize.well),
+                large = RoundedCornerShape(LiteSize.card),
+                extraLarge = RoundedCornerShape(24.dp),
+            ),
             content = content,
         )
     }

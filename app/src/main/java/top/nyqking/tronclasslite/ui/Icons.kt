@@ -45,15 +45,16 @@ enum class LiteIcon {
     Plus,
     Heart,
     Search,
+    List, Grid, Pin, Bluetooth, Clock, Backspace,
 }
 
 @Composable
 fun LiteIconView(
     icon: LiteIcon,
     tint: Color,
+    modifier: Modifier = Modifier,
     size: Dp = 20.dp,
     strokeWidthDp: Float = 1.75f,
-    modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier.size(size)) {
         val u = this.size.width / 20f
@@ -73,6 +74,54 @@ private fun DrawScope.drawLiteIcon(
     stroke: Stroke,
 ) {
     when (icon) {
+        LiteIcon.List -> repeat(3) {
+            val y = (5.6f + 4.4f * it) * u
+            drawCircle(tint, .9f * u, Offset(4.2f * u, y))
+            drawLine(tint, Offset(7.2f * u, y), Offset(16 * u, y), stroke.width, StrokeCap.Round)
+        }
+        LiteIcon.Grid -> repeat(4) {
+            drawRoundRect(
+                tint, Offset((3.6f + it % 2 * 7.4f) * u, (3.6f + it / 2 * 7.4f) * u),
+                Size(5.4f * u, 5.4f * u), CornerRadius(1.4f * u), style = stroke,
+            )
+        }
+        LiteIcon.Pin -> {
+            drawPath(Path().apply {
+                moveTo(10 * u, 17.2f * u)
+                cubicTo(10 * u, 17.2f * u, 15 * u, 12.4f * u, 15 * u, 8.4f * u)
+                cubicTo(15 * u, 1.7f * u, 5 * u, 1.7f * u, 5 * u, 8.4f * u)
+                cubicTo(5 * u, 12.4f * u, 10 * u, 17.2f * u, 10 * u, 17.2f * u)
+            }, tint, style = stroke)
+            drawCircle(tint, 1.9f * u, Offset(10 * u, 8.4f * u), style = stroke)
+        }
+        LiteIcon.Bluetooth -> drawPath(Path().apply {
+            moveTo(6 * u, 6.6f * u)
+            lineTo(13.6f * u, 13.2f * u)
+            lineTo(10 * u, 16.4f * u)
+            lineTo(10 * u, 3.6f * u)
+            lineTo(13.6f * u, 6.8f * u)
+            lineTo(6 * u, 13.4f * u)
+        }, tint, style = stroke)
+        LiteIcon.Clock -> {
+            drawCircle(tint, 6.8f * u, center, style = stroke)
+            drawPath(Path().apply {
+                moveTo(10 * u, 6.4f * u)
+                lineTo(10 * u, 10 * u)
+                lineTo(12.6f * u, 11.6f * u)
+            }, tint, style = stroke)
+        }
+        LiteIcon.Backspace -> drawPath(Path().apply {
+            moveTo(2.8f * u, 10 * u)
+            lineTo(7.4f * u, 4.8f * u)
+            lineTo(17.2f * u, 4.8f * u)
+            lineTo(17.2f * u, 15.2f * u)
+            lineTo(7.4f * u, 15.2f * u)
+            close()
+            moveTo(10 * u, 8 * u)
+            lineTo(13.6f * u, 12 * u)
+            moveTo(13.6f * u, 8 * u)
+            lineTo(10 * u, 12 * u)
+        }, tint, style = stroke)
         LiteIcon.Radar -> {
             drawCircle(tint, radius = 7.2f * u, center = Offset(10f * u, 10f * u), style = stroke)
             drawCircle(tint, radius = 3.8f * u, center = Offset(10f * u, 10f * u), style = stroke)

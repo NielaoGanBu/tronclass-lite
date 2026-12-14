@@ -11,6 +11,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -50,11 +52,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,13 +78,13 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.QrRollcallParser
 import top.nyqking.tronclasslite.data.QrRollcallPayload
 import top.nyqking.tronclasslite.data.SessionExpiredException
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +94,7 @@ fun ScanScreen(
     target: ScanTarget,
     onClose: () -> Unit,
 ) {
+    ImmersiveBars()
     val p = LocalLiteColors.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -216,31 +230,49 @@ fun ScanScreen(
             label = "scan_sweep",
         )
 
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val frameSize = size.minDimension * 0.66f
-            val left = (size.width - frameSize) / 2f
-            val top = (size.height - frameSize) / 2.2f
-            val corner = 28.dp.toPx()
-            val strokePx = 3.5.dp.toPx()
-            val accent = Color(0xFF608BFF)
-
-            drawLine(accent, Offset(left, top + corner), Offset(left, top), strokePx, StrokeCap.Round)
-            drawLine(accent, Offset(left, top), Offset(left + corner, top), strokePx, StrokeCap.Round)
-            drawLine(accent, Offset(left + frameSize - corner, top), Offset(left + frameSize, top), strokePx, StrokeCap.Round)
-            drawLine(accent, Offset(left + frameSize, top), Offset(left + frameSize, top + corner), strokePx, StrokeCap.Round)
-            drawLine(accent, Offset(left, top + frameSize - corner), Offset(left, top + frameSize), strokePx, StrokeCap.Round)
-            drawLine(accent, Offset(left, top + frameSize), Offset(left + corner, top + frameSize), strokePx, StrokeCap.Round)
-            drawLine(accent, Offset(left + frameSize - corner, top + frameSize), Offset(left + frameSize, top + frameSize), strokePx, StrokeCap.Round)
-            drawLine(accent, Offset(left + frameSize, top + frameSize), Offset(left + frameSize, top + frameSize - corner), strokePx, StrokeCap.Round)
-
-            val y = top + frameSize * sweep
-            drawLine(
-                brush = Brush.horizontalGradient(listOf(Color.Transparent, accent, Color.Transparent)),
-                start = Offset(left + 12f, y),
-                end = Offset(left + frameSize - 12f, y),
-                strokeWidth = 2.5.dp.toPx(),
-            )
+        val acquired = pendingQr != null
+        val scale by animateFloatAsState(if (acquired) .88f else 1f, tween(240), label = "qr_lock")
+        if (granted) Canvas(Modifier.fillMaxSize()) {
+            val edge = size.minDimension * .66f * scale
+            val x = (size.width - edge) / 2
+            val y = (size.height - edge) / 2.2f
+            val frame = Rect(x, y, x + edge, y + edge)
+            val radius = 18.dp.toPx()
+            val mask = Path().apply { addRoundRect(RoundRect(frame, CornerRadius(radius))) }
+            clipPath(mask, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = .5f)) }
+            val blue = Color(0xFF8FB3FF)
+            val corner = Path().apply {
+                moveTo(x, y + 30.dp.toPx())
+                lineTo(x, y + radius)
+                quadraticTo(x, y, x + radius, y)
+                lineTo(x + 30.dp.toPx(), y)
+            }
+            repeat(4) {
+                rotate(it * 90f, frame.center) {
+                    drawPath(corner, blue.copy(alpha = .18f), style = Stroke(9.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(corner, if (acquired) Color(0xFF52C98E) else Color.White,
+                        style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+                }
+            }
+            if (!acquired && sweep > 0f) clipPath(mask) {
+                val bottom = y + edge * sweep
+                val height = 64.dp.toPx()
+                val inset = 12.dp.toPx()
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, blue.copy(alpha = .28f)), bottom - height, bottom),
+                    Offset(x + inset, bottom - height), Size(edge - inset * 2, height))
+                drawLine(blue, Offset(x + inset, bottom), Offset(x + edge - inset, bottom), 2.dp.toPx())
+            }
+        } else {
+            Box(Modifier.align(Alignment.Center).size(64.dp).background(Color(0x99111827), CircleShape),
+                contentAlignment = Alignment.Center) {
+                LiteIconView(LiteIcon.Scan, Color.White.copy(alpha = .5f), size = 28.dp)
+            }
         }
+        if (granted && errorMsg == null) Text(
+            "对准教室大屏上的签到二维码", modifier = Modifier.align(Alignment.BottomCenter)
+                .navigationBarsPadding().padding(bottom = 64.dp),
+            color = Color.White.copy(alpha = .84f), style = MaterialTheme.typography.bodyMedium,
+        )
 
         Row(
             modifier = Modifier
@@ -252,9 +284,10 @@ fun ScanScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color(0x99111827))
+                    .semantics { contentDescription = "关闭扫码" }
                     .springClickable(onClick = { safeClose() }),
                 contentAlignment = Alignment.Center,
             ) {
@@ -263,16 +296,17 @@ fun ScanScreen(
             Text("扫一扫点名二维码", color = Color.White, style = MaterialTheme.typography.titleMedium)
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(if (torch) p.primary else Color.Black.copy(alpha = 0.45f))
+                    .background(if (torch) Color.White else Color(0x99111827))
+                    .semantics { contentDescription = if (torch) "关闭手电筒" else "打开手电筒" }
                     .springClickable {
                         torch = !torch
                         runCatching { controller.enableTorch(torch) }
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                LiteIconView(LiteIcon.Torch, tint = Color.White, size = 18.dp)
+                LiteIconView(LiteIcon.Torch, tint = if (torch) Color(0xFF111827) else Color.White, size = 20.dp)
             }
         }
 
@@ -287,7 +321,7 @@ fun ScanScreen(
             ) {
                 Text(
                     text = msg,
-                    color = Color(0xFFFCA5A5),
+                    color = Color(0xFFFFD68F),
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -305,8 +339,9 @@ fun ScanScreen(
                 handled.set(false)
             },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = p.card,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = p.raised,
+            scrimColor = p.scrim,
+            shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
         ) {
             Column(
                 modifier = Modifier
@@ -316,7 +351,11 @@ fun ScanScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("确认扫码签到", style = MaterialTheme.typography.titleLarge, color = p.ink)
-                Text("课程：$courseName", style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CourseGlyph(qr.courseId, courseName, 36.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("课程：$courseName", style = MaterialTheme.typography.bodyLarge, color = p.ink2)
+                }
                 Button(
                     onClick = {
                         busy = true
