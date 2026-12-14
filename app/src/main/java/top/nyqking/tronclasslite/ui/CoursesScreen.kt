@@ -1,5 +1,6 @@
 package top.nyqking.tronclasslite.ui
 
+import android.content.Context
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,10 +56,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.data.ActivityItem
@@ -73,53 +79,69 @@ import top.nyqking.tronclasslite.data.RollcallItem
 fun CoursesScreen(app: AppState) {
     val p = LocalLiteColors.current
     var showSemMenu by remember { mutableStateOf(false) }
-    // LazyColumn 的数量、键与内容必须取同一份快照，避免切学期时旧闭包读到新列表。
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("course_view", Context.MODE_PRIVATE) }
+    var grid by remember(prefs) { mutableStateOf(prefs.getBoolean("grid", false)) }
+    // 数量、键与内容取同一份快照，避免切换学期时读到新列表。
     val courses = app.courses
     val currentSem = app.semesters.firstOrNull { it.id == app.selectedSemesterId }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (app.semesters.isNotEmpty()) {
-            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = p.card,
-                    border = BorderStroke(0.75.dp, p.line),
-                    modifier = Modifier.springClickable { showSemMenu = true },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(Modifier.weight(1f)) {
+                if (app.semesters.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = p.card,
+                        border = BorderStroke(0.75.dp, p.line),
+                        modifier = Modifier.springClickable { showSemMenu = true },
                     ) {
-                        Text(
-                            text = currentSem?.name ?: "全部学期",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = p.ink,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        LiteIconView(LiteIcon.ChevronDown, tint = p.ink3, size = 13.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                text = currentSem?.name ?: "全部学期",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = p.ink,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            LiteIconView(LiteIcon.ChevronDown, tint = p.ink2, size = 13.dp)
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showSemMenu,
+                        onDismissRequest = { showSemMenu = false },
+                    ) {
+                        app.semesters.forEach { sem ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        sem.name,
+                                        fontWeight = if (sem.id == app.selectedSemesterId) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (sem.id == app.selectedSemesterId) p.primary else p.ink,
+                                    )
+                                },
+                                onClick = {
+                                    showSemMenu = false
+                                    app.switchSemester(sem.id)
+                                },
+                            )
+                        }
                     }
                 }
-                DropdownMenu(
-                    expanded = showSemMenu,
-                    onDismissRequest = { showSemMenu = false },
-                ) {
-                    app.semesters.forEach { sem ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    sem.name,
-                                    fontWeight = if (sem.id == app.selectedSemesterId) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (sem.id == app.selectedSemesterId) p.primary else p.ink,
-                                )
-                            },
-                            onClick = {
-                                showSemMenu = false
-                                app.switchSemester(sem.id)
-                            },
-                        )
-                    }
-                }
+            }
+            CourseViewSwitch(grid) { next ->
+                grid = next
+                prefs.edit { putBoolean("grid", next) }
             }
         }
 
@@ -142,15 +164,21 @@ fun CoursesScreen(app: AppState) {
 
             else -> {
                 LiteElasticOverscrollBox(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
+                    // 320dp 可放下两本 139dp 的封面。大字体下增加最小宽度，窄屏自然退到一列。
+                    val minCoverWidth = maxOf(136.dp, with(LocalDensity.current) { 112.sp.toDp() })
+                    LazyVerticalGrid(
+                        columns = if (grid) GridCells.Adaptive(minCoverWidth) else GridCells.Fixed(1),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(courses.size, key = { idx -> courses[idx].id }) { idx ->
                             val course = courses[idx]
-                            val tint = courseColorOf(course.id)
-                            LiteElasticCard(index = idx, totalCount = courses.size) {
+                            if (grid) {
+                                CourseCover(course) { app.openCourse(course) }
+                            } else LiteElasticCard(index = idx, totalCount = courses.size) {
+                                val tint = courseColorOf(course.id)
                                 GlassCard(onClick = { app.openCourse(course) }) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),
@@ -378,8 +406,6 @@ fun CourseDetailScreen(
                                             text = course.fullName.ifBlank { course.name },
                                             style = MaterialTheme.typography.titleMedium,
                                             color = p.ink,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
                                         )
                                         val sub = listOfNotNull(
                                             course.instructors.joinToString("、").takeIf { it.isNotBlank() }?.let { "主讲：$it" },

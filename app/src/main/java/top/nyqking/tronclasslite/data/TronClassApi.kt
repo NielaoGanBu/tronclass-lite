@@ -15,10 +15,8 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -51,48 +49,69 @@ class TronClassApi(private val store: Store) {
         }
     }
 
-    private fun currentCookie(url: String): String {
-        val cmCookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty()
-        return cmCookie.ifBlank { store.cookie }
-    }
-
+    /** 每一跳重新按目标 URL 取 Cookie。禁止平台自动把手动 Cookie 头带到附件或图片 CDN。 */
     private fun open(
+        ticket: Long,
         urlStr: String,
         method: String = "GET",
         jsonBody: String? = null,
         followRedirects: Boolean = false,
         readTimeoutMs: Int = 25_000,
+        imageAccept: String? = null,
+        requireCookie: Boolean = false,
     ): HttpURLConnection {
-        val conn = URL(urlStr).openConnection() as HttpURLConnection
-        conn.requestMethod = method
-        conn.connectTimeout = 15_000
-        conn.readTimeout = readTimeoutMs
-        conn.instanceFollowRedirects = followRedirects
-        conn.setRequestProperty("User-Agent", UA)
-        conn.setRequestProperty("Accept", "application/json, text/plain, */*")
-        val cookie = currentCookie(urlStr)
-        if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
-        if (jsonBody != null) {
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        val site = store.baseUrl
+        var url = URL(urlStr)
+        var firstParty = true
+        repeat(6) {
+            store.sessionEpoch.requireCurrent(ticket)
+            val target = url.toExternalForm()
+            firstParty = firstParty && SchoolSession.sameOrigin(site, target)
+            val cookie = if (firstParty) CookieManager.getInstance().getCookie(target).orEmpty() else ""
+            if (requireCookie && cookie.isBlank()) throw SessionExpiredException()
+            store.sessionEpoch.requireCurrent(ticket)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = method
+            conn.connectTimeout = 15_000
+            conn.readTimeout = readTimeoutMs
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", UA)
+            conn.setRequestProperty("Accept", imageAccept ?: "application/json, text/plain, */*")
+            if (imageAccept != null && firstParty) conn.setRequestProperty("Referer", "$site/")
+            if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
+            if (jsonBody != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            if (!followRedirects || method != "GET") return conn
+            try {
+                if (conn.responseCode !in listOf(301, 302, 303, 307, 308)) return conn
+                val location = conn.getHeaderField("Location") ?: return conn
+                val next = URL(url, location)
+                if (next.protocol != "https" || next.userInfo != null) throw ApiException("不安全的跳转地址")
+                url = next
+            } catch (e: Exception) {
+                conn.disconnect()
+                throw e
+            }
+            conn.disconnect()
         }
-        return conn
+        throw ApiException("跳转次数过多")
     }
 
-    private suspend fun syncSetCookies(ticket: Long, urlStr: String, conn: HttpURLConnection) {
+    private suspend fun syncSetCookies(ticket: Long, conn: HttpURLConnection) {
         store.sessionEpoch.requireCurrent(ticket)
-        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
+        val target = conn.url.toExternalForm()
+        if (!SchoolSession.sameOrigin(store.baseUrl, target) || conn.responseCode !in 200..299) return
         val headers = conn.headerFields.entries
             .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
             .flatMap { it.value }
         if (headers.isEmpty()) return
+        val cm = CookieManager.getInstance()
         for (sc in headers) {
-            store.sessionEpoch.write(ticket) { runCatching { cm.setCookie(urlStr, sc) } }
+            store.sessionEpoch.write(ticket) { cm.setCookie(target, sc) }
         }
-        runCatching { cm.flush() }
-        runCatching { cm.getCookie(store.baseUrl) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { value ->
-            store.sessionEpoch.write(ticket) { store.cookie = value }
-        }
+        cm.flush()
     }
 
     private fun readBody(conn: HttpURLConnection): String {
@@ -106,14 +125,14 @@ class TronClassApi(private val store: Store) {
         jsonBody: String? = null,
     ): JsonElement = store.sessionEpoch.io { ticket ->
         val url = "${store.baseUrl}$path"
-        val conn = open(url, method = method, jsonBody = jsonBody, followRedirects = false)
+        val conn = open(ticket, url, method = method, jsonBody = jsonBody, followRedirects = false)
         try {
             if (jsonBody != null) {
                 conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
             }
             val status = conn.responseCode
-            syncSetCookies(ticket, url, conn)
-            if (status == 401 || status in 300..399) {
+            syncSetCookies(ticket, conn)
+            if (SchoolSession.expired(status, conn.getHeaderField("Location"))) {
                 throw SessionExpiredException()
             }
             val body = readBody(conn)
@@ -125,7 +144,8 @@ class TronClassApi(private val store: Store) {
             val ct = conn.contentType.orEmpty().lowercase()
             if (body.isBlank()) return@io JsonObject()
             if (!ct.contains("json") && body.trimStart().startsWith("<")) {
-                throw SessionExpiredException()
+                SchoolSession.checkLoginPage(body)
+                throw ApiException("学校接口暂时未返回有效数据")
             }
             JsonParser.parseString(body)
         } finally {
@@ -136,12 +156,12 @@ class TronClassApi(private val store: Store) {
     private suspend fun putExpectResult(path: String, jsonBody: String): Pair<Int, JsonObject?> =
         store.sessionEpoch.io { ticket ->
             val url = "${store.baseUrl}$path"
-            val conn = open(url, method = "PUT", jsonBody = jsonBody, followRedirects = false)
+            val conn = open(ticket, url, method = "PUT", jsonBody = jsonBody, followRedirects = false)
             try {
                 conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
                 val status = conn.responseCode
-                syncSetCookies(ticket, url, conn)
-                if (status == 401 || status in 300..399) {
+                syncSetCookies(ticket, conn)
+                if (SchoolSession.expired(status, conn.getHeaderField("Location"))) {
                     throw SessionExpiredException()
                 }
                 val body = readBody(conn)
@@ -154,44 +174,29 @@ class TronClassApi(private val store: Store) {
 
     // ---------- 会话与个人信息 ----------
 
-    suspend fun verifySession(): UserInfo = store.sessionEpoch.io { ticket ->
-        // 先探活 /api/my-semesters 验证是否已登录，再从 /user/index 读取 #userId
-        val probe = open("${store.baseUrl}/api/my-semesters", followRedirects = false)
-        try {
-            val code = probe.responseCode
-            syncSetCookies(ticket, "${store.baseUrl}/api/my-semesters", probe)
-            if (code == 401 || code in 300..399) throw SessionExpiredException()
-            val body = readBody(probe)
-            if (code !in 200..299 || body.trimStart().startsWith("<")) throw SessionExpiredException()
-        } finally {
-            probe.disconnect()
-        }
+    internal suspend fun verifySession(expected: Long? = store.userId.takeIf { it > 0 }): UserInfo =
+        store.sessionEpoch.io { ticket ->
+            val site = store.baseUrl
+            suspend fun <T> read(path: String, parse: (String) -> T): T {
+                val conn = open(ticket, "$site$path", requireCookie = true)
+                try {
+                    val code = conn.responseCode
+                    if (SchoolSession.expired(code, conn.getHeaderField("Location"))) throw SessionExpiredException()
+                    if (code !in 200..299) throw ApiException("暂时无法核实学校账号")
+                    val body = readBody(conn)
+                    SchoolSession.checkLoginPage(body)
+                    val verified = parse(body)
+                    syncSetCookies(ticket, conn)
+                    return verified
+                } finally {
+                    conn.disconnect()
+                }
+            }
 
-        store.sessionEpoch.requireCurrent(ticket)
-        var uid = store.userId
-        var uname = store.userName
-        val htmlConn = open("${store.baseUrl}/user/index", followRedirects = true)
-        try {
-            val html = readBody(htmlConn)
-            val idMatch = Regex("""id=["']userId["'][^>]*data-id=["'](\d+)["']""").find(html)
-                ?: Regex("""data-id=["'](\d+)["'][^>]*id=["']userId["']""").find(html)
-                ?: Regex("""userId["']?\s*[:=]\s*["']?(\d{4,})""").find(html)
-            idMatch?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { uid = it }
-
-            val nameMatch = Regex("""id=["']userName["'][^>]*value=["']([^"']+)["']""").find(html)
-                ?: Regex("""data-name=["']([^"']+)["']""").find(html)
-                ?: Regex("""class=["'][^"']*user-name[^"']*["'][^>]*>([^<]+)<""").find(html)
-            nameMatch?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }?.let { uname = it }
-        } finally {
-            htmlConn.disconnect()
+            // 空白页、维护页和网关错误不能进入应用，也不能销毁仍有效的账号绑定。
+            read("/api/my-semesters") { JsonParser.parseString(it).requireRows("semesters") }
+            read("/user/index") { SchoolSession.profile(it, expected) }
         }
-
-        store.sessionEpoch.write(ticket) {
-            if (uid > 0L) store.userId = uid
-            if (uname.isNotBlank()) store.userName = uname
-        }
-        UserInfo(id = uid, name = uname.ifBlank { "同学" })
-    }
 
     // ---------- 学期与课程 ----------
 
@@ -901,7 +906,7 @@ class TronClassApi(private val store: Store) {
         size: Long,
         openStream: () -> InputStream,
         onProgress: (Float) -> Unit,
-    ): UploadFile = withContext(Dispatchers.IO) {
+    ): UploadFile = store.sessionEpoch.io { ticket ->
         val regBody = JsonObject().apply {
             addProperty("name", fileName)
             addProperty("size", size.coerceAtLeast(1L))
@@ -925,7 +930,7 @@ class TronClassApi(private val store: Store) {
         val mime = contentType.ifBlank { "application/octet-stream" }
 
         if (storageType == "S3") {
-            val conn = open(fullUploadUrl, method = "PUT", readTimeoutMs = 120_000)
+            val conn = open(ticket, fullUploadUrl, method = "PUT", readTimeoutMs = 120_000)
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", mime)
             if (size > 0L) conn.setFixedLengthStreamingMode(size) else conn.setChunkedStreamingMode(65536)
@@ -949,7 +954,7 @@ class TronClassApi(private val store: Store) {
                 "Content-Type: $mime\r\n\r\n").toByteArray(Charsets.UTF_8)
             val tail = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
 
-            val conn = open(fullUploadUrl, method = "PUT", readTimeoutMs = 120_000)
+            val conn = open(ticket, fullUploadUrl, method = "PUT", readTimeoutMs = 120_000)
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             if (size > 0L) {
@@ -1081,12 +1086,13 @@ class TronClassApi(private val store: Store) {
             runCatching { Base64.decode(urlOrDataUri.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
                 ?: return@io null
         } else {
-            val conn = open(urlOrDataUri, method = "GET", followRedirects = true, readTimeoutMs = 30_000)
-            conn.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-            conn.setRequestProperty("Referer", "${store.baseUrl}/")
+            val conn = open(
+                ticket, urlOrDataUri, followRedirects = true, readTimeoutMs = 30_000,
+                imageAccept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            )
             try {
                 val code = conn.responseCode
-                syncSetCookies(ticket, urlOrDataUri, conn)
+                syncSetCookies(ticket, conn)
                 if (code !in 200..299) return@io null
                 conn.inputStream.use { it.readBytes() }
             } finally {
@@ -1112,7 +1118,7 @@ class TronClassApi(private val store: Store) {
         context: Context,
         urlOrDataUri: String,
         suggestedName: String,
-    ): Uri = withContext(Dispatchers.IO) {
+    ): Uri = store.sessionEpoch.io { ticket ->
         val rawBytes: ByteArray
         val mime: String
         if (urlOrDataUri.startsWith("data:image", ignoreCase = true)) {
@@ -1122,9 +1128,10 @@ class TronClassApi(private val store: Store) {
             mime = header.substringBefore(';').ifBlank { "image/png" }
             rawBytes = Base64.decode(urlOrDataUri.substring(comma + 1), Base64.DEFAULT)
         } else {
-            val conn = open(urlOrDataUri, method = "GET", followRedirects = true, readTimeoutMs = 60_000)
-            conn.setRequestProperty("Accept", "image/*,*/*;q=0.8")
-            conn.setRequestProperty("Referer", "${store.baseUrl}/")
+            val conn = open(
+                ticket, urlOrDataUri, followRedirects = true, readTimeoutMs = 60_000,
+                imageAccept = "image/*,*/*;q=0.8",
+            )
             try {
                 val code = conn.responseCode
                 if (code !in 200..299) throw ApiException("下载图片失败（$code）")
@@ -1179,11 +1186,13 @@ class TronClassApi(private val store: Store) {
         destFile: File,
         followRedirects: Boolean = true,
         onProgress: (Float) -> Unit = {},
-    ): File = withContext(Dispatchers.IO) {
-        val conn = open(urlStr, method = "GET", followRedirects = followRedirects, readTimeoutMs = 120_000)
+    ): File = store.sessionEpoch.io { ticket ->
+        val conn = open(ticket, urlStr, method = "GET", followRedirects = followRedirects, readTimeoutMs = 120_000)
         try {
             val code = conn.responseCode
-            if (code == 401 || (!followRedirects && code in 300..399)) throw SessionExpiredException()
+            if (SchoolSession.sameOrigin(store.baseUrl, conn.url.toString()) &&
+                SchoolSession.expired(code, conn.getHeaderField("Location"))
+            ) throw SessionExpiredException()
             if (code !in 200..299) throw ApiException("下载失败（$code）")
             val total = conn.contentLengthLong
             destFile.parentFile?.mkdirs()
@@ -1202,12 +1211,14 @@ class TronClassApi(private val store: Store) {
         context: Context,
         file: UploadFile,
         onProgress: (Float) -> Unit = {},
-    ): Uri = withContext(Dispatchers.IO) {
+    ): Uri = store.sessionEpoch.io { ticket ->
         val url = attachmentBlobUrl(file)
-        val conn = open(url, method = "GET", followRedirects = true, readTimeoutMs = 120_000)
+        val conn = open(ticket, url, method = "GET", followRedirects = true, readTimeoutMs = 120_000)
         try {
             val code = conn.responseCode
-            if (code == 401) throw SessionExpiredException()
+            if (code == 401 && SchoolSession.sameOrigin(store.baseUrl, conn.url.toString())) {
+                throw SessionExpiredException()
+            }
             if (code !in 200..299) throw ApiException("下载失败（$code）")
             val total = conn.contentLengthLong.takeIf { it > 0L } ?: file.size
             val mime = conn.contentType?.substringBefore(';')?.trim()?.ifBlank { "application/octet-stream" }

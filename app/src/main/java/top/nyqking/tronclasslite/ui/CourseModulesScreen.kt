@@ -590,18 +590,6 @@ fun WebPortalScreen(
     var progress by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    LaunchedEffect(app.store.cookie, url) {
-        val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(true)
-        val rawCookie = app.store.cookie
-        if (rawCookie.isNotBlank()) {
-            rawCookie.split(";").map { it.trim() }.filter { it.contains("=") }.forEach { pair ->
-                cm.setCookie(app.store.baseUrl, "$pair; Path=/")
-            }
-            cm.flush()
-        }
-    }
-
     BackHandler {
         val wv = webViewRef
         if (wv != null && wv.canGoBack()) {
