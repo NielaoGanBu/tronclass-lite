@@ -53,6 +53,8 @@
 
 ## 本地构建
 
+开发前可查阅[开发规范与详细接口调用指南](docs/DEVELOPMENT_AND_API_GUIDE.md)，了解项目结构、会话管理、接口参数与验证流程。
+
 JDK 17，Android SDK Platform 37.0、Build Tools 37.0.0。Debug 使用独立包名，无需正式签名配置；PR 只读验证，不会发布。
 
 ```bash
