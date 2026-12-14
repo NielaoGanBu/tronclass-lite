@@ -79,7 +79,7 @@
 
 以下建议沿用当前代码中已有的实现与测试约束。部分详情页的错误处理与首页不同，改动时需逐一核对调用方。
 
-- **命名与模型**。类型、Composable 用大驼峰，方法和属性用小驼峰。沿用 `data class`、`sealed interface` 和显式可空类型。协议字段保留原大小写，在解析函数中映射，例如 `use_beacon → useBeacon`。区分字段缺失、显式 `null`、`false` 和空数组。课程用 ID 导航，`Course.coverTitle()` 只用于封面排字。
+- **命名与模型**。类型、Composable 用大驼峰，方法和属性用小驼峰。沿用 `data class`、`sealed interface` 和显式可空类型。协议字段保留原大小写，在解析函数中映射，例如 `use_beacon → useBeacon`。区分字段缺失、显式 `null`、`false` 和空数组。课程列表和方块视图都通过 `app.openCourse(course)` 传入完整的 `Course` 对象。`Route.CoursePage` 持有该对象，`TronClassLiteRoot` 将 `route.course` 传给 `CourseDetailScreen`。详情页以 `course.id` 为 `LaunchedEffect` 的键，调用 `loadCourseHub(course.id, course.name)` 加载数据。`Course.coverTitle()` 只用于封面排字。
 - **UI 与生命周期**。`AppState.backStack` 存 `Route`，`HorizontalPager` 与 `LiquidGlassDock` 联动签到、作业、课程。扫码路由覆盖原页面。页面局部状态用 `remember`，数据加载用带业务键的 `LaunchedEffect`，点击用 `rememberCoroutineScope`。用 `DisposableEffect` 或 `AndroidView.onRelease` 释放监听、扫描器、相机和 WebView。列表数量、键和内容取同一快照。沿用 `LocalLiteColors.current`、`GlassCard`、`EmptyPlaceholder`，验证深浅色、大字和窄屏。
 - **线程与取消**。`AppState` 使用 `SupervisorJob() + Dispatchers.Main.immediate`，`dispose()` 取消作用域。学校阻塞 I/O 走 `SessionEpoch.io`，更新走 `withContext(Dispatchers.IO)`。同一操作的并发任务用 `coroutineScope/async`。新增代码应先传播 `CancellationException`，再处理会话和普通错误。`runCatching` 会捕获取消及会话异常，使用前须决定能否丢失这些信号。
 - **首页刷新**。`HomeRefresh` 分开管理课程、待办的 Job 和代次。切换学期只重取课程，成功后一起提交学期标签和课程。失败保留旧数据。学期改变时重置点名，点名单独检查 `rollcallGeneration`。旧请求的结果、报错与 `finally` 均须校验代次，避免清掉新请求的加载状态。更新源切换另有 `updateGeneration`。
@@ -171,7 +171,9 @@ adb logcat
 
 `SchoolSession.expired` 仅将 **401** 或 **3xx 且 Location 的 URI 路径存在完整 `login` 或 `auth` 段**（忽略大小写）判为过期。查询串中的 `/login` 不算。`checkLoginPage` 要求正文去前置空白后以 `<` 开头，同时匹配带 `/login`、`/auth` 或 `loginForm` 的 form 开始标签及 password 输入框。普通 403、429、5xx、维护页或无关重定向本身不清账号。手动刷新、轮询、用户点击重试和下文的候选路径回退是不同机制。写操作失败后应先核实服务端状态，避免重复提交。
 
-一般解析使用 `str` 读取 primitive 字符串值，`lng/int` 对缺失、空或非 primitive 默认 0，`lngOrNull` 只保留正值，`bool` 默认 false，`arr` 缺失或类型不符返回空数组。格式错误的数字仍可能抛转换异常。`HomeRefresh.kt` 的 `requireRows` 更严格，根对象必须有指定数组，非空数组至少有一项是对象。`homeRows` 进一步要求非空对象集合中有可转为正 Long 的 `id`，跳过无效项，同 ID 取首条。显式 `[]` 可以清空列表。
+`TronClassApi.kt` 中，`str` 读取 primitive 的字符串值。`lng` 和 `int` 在字段缺失、值为 JSON `null` 或非 primitive 时返回 0。空字符串 `""` 仍会分别调用 `asLong` 和 `asInt`，可能抛出转换异常。`RollcallProtocol.kt` 中的 `lng` 则用 `runCatching` 捕获转换异常，失败时返回 `0L`。
+
+`TronClassApi.kt` 中的 `lngOrNull` 只保留正值，`bool` 默认 false，`arr` 缺失或类型不符返回空数组。`HomeRefresh.kt` 的 `requireRows` 更严格，根对象必须有指定数组，非空数组至少有一项是对象。`homeRows` 进一步要求非空对象集合中有可转为正 Long 的 `id`，跳过无效项，同 ID 取首条。显式 `[]` 可以清空列表。
 
 <a id="auth"></a>
 
@@ -250,8 +252,8 @@ A3 首次不限定学期的请求体如下。`page` 为从 1 开始的 Int，`pa
 
 | 对象 | 关键字段如何映射 |
 | --- | --- |
-| C1 普通测验 | `id,title,description / data.description,start_time,end_time / deadline,is_closed,is_started`（默认 true）。`duration` 非正时取 `limit_time`，`subjects_count` 非正时取 `subject_count`。另读 `submit_times,user_submit_count,total_score`。成绩表无分数时回退本项非空白 `score`。已交由成绩表标记、正 `user_submit_count` 或本项 `submitted` 决定。 |
-| C4 随堂测试 | `id,title,description,start_time / created_at,end_time`。`is_closed` 为真或 `status` 为 `finish/ended` 视作关闭，`not_start` 视作未开始。`subjects` 数组长度为题数，直接取本项 `score,submitted`。 |
+| C1 普通测验 | `id,title,description / data.description,start_time,end_time / deadline,is_closed,is_started`（默认 true）。`duration` 非正时取 `limit_time`，`subjects_count` 非正时取 `subject_count`。另读 `submit_times,user_submit_count`。成绩表无分数时回退到本项 `score`。本项 `score` 和 `total_score` 均用 `takeIf { it.isNotBlank() }` 过滤，空串或纯空白映射为 `null`。成绩表标记已交、`user_submit_count > 0` 或本项 `submitted=true` 任一成立即判为已交。 |
+| C4 随堂测试 | `id,title,description,start_time / created_at,end_time`。`is_closed` 为真或 `status` 为 `finish/ended` 视作关闭，`not_start` 视作未开始。`subjects` 数组长度为题数。本项 `score` 用 `takeIf { it.isNotBlank() }` 过滤，空串或纯空白映射为 `null`。已交状态只取本项 `submitted`，与分数无关。 |
 | C5/C6 `QuestionnaireItem` | `id,title,description / data.description,start_time,end_time / deadline,is_closed,is_started`（默认 true）。`submitted` 或正 `user_submit_count` 表示已交，`anonymous,is_anonymous,data.anonymous` 任一为真表示匿名。 |
 | C7 `InteractionItem` | `id,type,status,title,created_at / start_time,end_time / ended_at`。空白标题用 `Fmt.interactionTypeLabel(type)`。`status` 转小写后为 `start/in_progress/ongoing` 的优先，再按创建时间、ID 降序。 |
 
