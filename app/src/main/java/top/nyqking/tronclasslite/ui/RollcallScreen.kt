@@ -5,26 +5,41 @@ import android.location.Location
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,7 +47,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -41,21 +55,30 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.BeaconScanner
@@ -69,7 +92,7 @@ import top.nyqking.tronclasslite.data.SessionExpiredException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RollcallScreen(app: AppState) {
+fun RollcallScreen(app: AppState, state: LazyListState) {
     val p = LocalLiteColors.current
     val scope = rememberCoroutineScope()
 
@@ -84,7 +107,7 @@ fun RollcallScreen(app: AppState) {
     var manualBluetooth by remember { mutableStateOf(false) }
     var detailJob by remember { mutableStateOf<Job?>(null) }
     // 详情请求令牌：重试会取消旧请求，旧请求的结果与 finally 都不得改写新请求的状态
-    var detailToken by remember { mutableStateOf(0L) }
+    var detailToken by remember { mutableLongStateOf(0L) }
 
     fun loadRadarDetail(item: RollcallItem) {
         detailJob?.cancel()
@@ -144,77 +167,13 @@ fun RollcallScreen(app: AppState) {
     LiteElasticOverscrollBox(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            state = state,
+            contentPadding = homePadding(),
+            verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
         ) {
-            // 顶部快捷扫码重点卡（SpotCard）
             item(key = "scan_banner") {
                 LiteElasticCard(index = 0, totalCount = totalCards) {
-                    SpotCard(onClick = { app.openScan(ScanTarget.Smart) }) {
-                        Column(modifier = Modifier.padding(18.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(if (live.isNotEmpty()) p.signal else Color(0xFF66C28F)),
-                                    )
-                                    Text(
-                                        text = when {
-                                            app.rollcallError != null -> "同步异常，列表可能不是最新"
-                                            live.isNotEmpty() -> "进行中 ${live.size} 场"
-                                            else -> "每 4 秒自动监测"
-                                        },
-                                        color = p.spotMute,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
-                                Text(
-                                    text = "点击扫码 →",
-                                    color = p.spotMute,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    LiteIconView(LiteIcon.Scan, tint = p.spotInk, size = 22.dp)
-                                }
-                                Spacer(Modifier.width(13.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "扫一扫点名二维码",
-                                        color = p.spotInk,
-                                        fontSize = 16.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        text = "对准教室大屏二维码，确认后直连学校提交",
-                                        color = p.spotMute,
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    ScanBanner(live.size, app.rollcallError != null) { app.openScan(ScanTarget.Smart) }
                 }
             }
 
@@ -223,36 +182,27 @@ fun RollcallScreen(app: AppState) {
                     SectionLabel(
                         title = "正在进行",
                         trailing = if (app.rollcallError != null) "上次同步结果" else "${live.size} 场 · 自动同步",
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = 12.dp),
                     )
                 }
-                items(live.size, key = { idx -> "live_${live[idx].id}" }) { idx ->
+                items(live.size, key = { idx -> live[idx].id }) { idx ->
                     val item = live[idx]
-                    LiteElasticCard(index = 1 + idx, totalCount = totalCards) {
-                        RollcallCard(item = item, isLive = true, onAction = { openRollcallSheet(item) })
+                    LiteElasticCard(1 + idx, totalCards, Modifier.animateItem(placementSpec = spring(.78f, 360f))) {
+                        RollcallCard(item = item, isLive = true, glow = idx < 2, onAction = { openRollcallSheet(item) })
                     }
                 }
             } else {
                 // 固定单一空态卡片：刷新时原地更新按钮文案，绝不卸载/重建卡片导致闪烁
                 item(key = "live_empty_card") {
                     LiteElasticCard(index = 1, totalCount = totalCards) {
-                        GlassCard {
+                        GlassCard(radius = LiteSize.hero, modifier = Modifier.animateItem()) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                                    .padding(horizontal = 20.dp, vertical = 28.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(46.dp),
-                                    shape = CircleShape,
-                                    color = p.cardAlt,
-                                    border = BorderStroke(0.75.dp, p.line),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        LiteIconView(LiteIcon.Radar, tint = p.primary, size = 21.dp)
-                                    }
-                                }
+                                RadarArt(64.dp)
                                 Spacer(Modifier.height(12.dp))
                                 Text(
                                     text = app.rollcallError ?: when {
@@ -279,7 +229,7 @@ fun RollcallScreen(app: AppState) {
                                     color = p.primarySoft,
                                     border = BorderStroke(0.75.dp, p.primary.copy(alpha = 0.22f)),
                                     modifier = Modifier
-                                        .widthIn(min = 108.dp)
+                                        .widthIn(min = 112.dp).heightIn(min = 40.dp)
                                         .springClickable(enabled = !app.loadingRollcalls) {
                                             app.loadRollcalls(quiet = false)
                                         },
@@ -317,12 +267,12 @@ fun RollcallScreen(app: AppState) {
                     SectionLabel(
                         title = "今日点名记录",
                         trailing = "${history.size} 场",
-                        modifier = Modifier.padding(top = 6.dp),
+                        modifier = Modifier.padding(top = 16.dp),
                     )
                 }
-                items(history.size, key = { idx -> "hist_${history[idx].id}" }) { idx ->
+                items(history.size, key = { idx -> history[idx].id }) { idx ->
                     val item = history[idx]
-                    LiteElasticCard(index = baseIdx + idx, totalCount = totalCards) {
+                    LiteElasticCard(baseIdx + idx, totalCards, Modifier.animateItem(placementSpec = spring(.78f, 360f))) {
                         RollcallCard(item = item, isLive = false, onAction = { openRollcallSheet(item) })
                     }
                 }
@@ -352,8 +302,9 @@ fun RollcallScreen(app: AppState) {
                 activeSheetTarget = null
             },
             sheetState = sheetState,
-            containerColor = p.card,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = p.raised,
+            scrimColor = p.scrim,
+            shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
         ) {
             RollcallActionSheet(
                 app = app,
@@ -377,6 +328,7 @@ fun RollcallScreen(app: AppState) {
 private fun RollcallCard(
     item: RollcallItem,
     isLive: Boolean,
+    glow: Boolean = false,
     onAction: () -> Unit,
 ) {
     val p = LocalLiteColors.current
@@ -385,93 +337,154 @@ private fun RollcallCard(
         Fmt.AttendanceBucket.ON_CALL -> p.ok
         Fmt.AttendanceBucket.LATE -> p.amber
         Fmt.AttendanceBucket.LEAVE -> p.accent
-        Fmt.AttendanceBucket.ABSENT -> p.signal
-        Fmt.AttendanceBucket.IN_PROGRESS -> p.primary
+        Fmt.AttendanceBucket.ABSENT -> p.amber
+        Fmt.AttendanceBucket.IN_PROGRESS -> p.signal
         Fmt.AttendanceBucket.OTHER -> p.ink3
     }
     val statusBg = when (bucket) {
         Fmt.AttendanceBucket.ON_CALL -> p.okSoft
         Fmt.AttendanceBucket.LATE -> p.amberSoft
         Fmt.AttendanceBucket.LEAVE -> p.accentSoft
-        Fmt.AttendanceBucket.ABSENT -> p.signalSoft
-        Fmt.AttendanceBucket.IN_PROGRESS -> p.primarySoft
+        Fmt.AttendanceBucket.ABSENT -> p.amberSoft
+        Fmt.AttendanceBucket.IN_PROGRESS -> p.signalSoft
         Fmt.AttendanceBucket.OTHER -> p.cardAlt
     }
 
-    GlassCard(onClick = if (isLive && item.kind != RollcallKind.MANUAL) onAction else null) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(courseColorOf(item.courseId)),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = item.courseName.ifBlank { "课程 #${item.courseId}" },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = p.ink,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
+    val canAct = isLive && item.kind != RollcallKind.MANUAL
+    val name = item.courseName.ifBlank { "课程 #${item.courseId}" }
+    val kind = Fmt.rollcallKindLabel(item.kind)
+    val icon = when (item.kind) {
+        RollcallKind.QR -> LiteIcon.Scan
+        RollcallKind.NUMBER -> LiteIcon.Grid
+        RollcallKind.SELF_REGISTRATION -> LiteIcon.Check
+        else -> LiteIcon.Radar
+    }
+    GlassCard(
+        modifier = Modifier.animateContentSize(tween(260)), radius = if (isLive) LiteSize.hero else LiteSize.card,
+        onClick = if (canAct) onAction else null, glow = glow,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(if (isLive) 18.dp else 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CourseGlyph(item.courseId, name, if (isLive) 28.dp else 36.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = if (isLive) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall)
+                    if (!isLive) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(listOf(kind, Fmt.shortDateTime(item.startAt)).filter { it.isNotEmpty() }.joinToString(" · "),
+                            color = p.ink3, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
-                GlassBadge(
-                    text = Fmt.rollcallStatusLabel(item.status, item.statusDetail),
-                    fg = statusColor,
-                    bg = statusBg,
-                )
+                GlassBadge(if (isLive) "进行中" else Fmt.rollcallStatusLabel(item.status, item.statusDetail),
+                    statusColor, statusBg, live = isLive)
             }
-
-            Spacer(Modifier.height(8.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                GlassBadge(
-                    text = Fmt.rollcallKindLabel(item.kind),
-                    fg = p.ink2,
-                    bg = p.cardAlt,
-                )
-                if (item.startAt != null) {
-                    Text(
-                        text = Fmt.shortDateTime(item.startAt),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = p.ink3,
-                    )
+            if (isLive) {
+                val now = minuteClock()
+                val start = Fmt.parseInstant(item.startAt)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LiteIconView(icon, p.ink2, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    val detail = if (start == null) kind else {
+                        val minutes = ((now - start.toEpochMilli()) / 60_000).coerceAtLeast(0)
+                        "$kind · ${Fmt.shortDateTime(item.startAt)} 开始 · 已进行 $minutes 分钟"
+                    }
+                    Text(detail, style = MaterialTheme.typography.bodyMedium, color = p.ink2)
                 }
             }
-
-            if (isLive && item.kind != RollcallKind.MANUAL) {
-                Spacer(Modifier.height(14.dp))
-                val cta = when (item.kind) {
+            if (canAct) {
+                Spacer(Modifier.height(16.dp))
+                ActionLabel(icon, when (item.kind) {
                     RollcallKind.NUMBER -> "输入数字口令签到"
                     RollcallKind.QR -> "打开相机扫码签到"
                     RollcallKind.SELF_REGISTRATION -> "一键自主签到"
                     RollcallKind.RADAR -> "获取定位雷达签到"
                     else -> "去签到"
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(p.primary)
-                        .springClickable(onClick = onAction)
-                        .padding(vertical = 11.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(cta, color = p.onPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
+                })
             }
         }
+    }
+}
+
+@Composable
+private fun ActionLabel(icon: LiteIcon, text: String) {
+    val p = LocalLiteColors.current
+    Row(
+        Modifier.fillMaxWidth().background(p.primary, RoundedCornerShape(LiteSize.button)).heightIn(min = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LiteIconView(icon, p.onPrimary, size = 18.dp)
+        Text(text, color = p.onPrimary, style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+@Composable
+private fun ScanBanner(count: Int, error: Boolean, onClick: () -> Unit) {
+    val p = LocalLiteColors.current
+    SpotCard(Modifier.animateContentSize(tween(260)), radius = if (count > 0) 16.dp else 20.dp, onClick = onClick) {
+        @Composable
+        fun Status() {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (count > 0 && !error) SignalDot()
+                else Box(Modifier.size(6.dp).background(if (error) p.amberFill else p.ok, CircleShape))
+                Text(when {
+                    error -> "同步异常，列表可能不是最新"
+                    count > 0 -> "进行中 $count 场"
+                    else -> "每 4 秒自动监测"
+                }, color = p.ink2, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (count > 0) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).background(p.primarySoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    LiteIconView(LiteIcon.Scan, p.primary, size = 18.dp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("扫一扫点名二维码", style = MaterialTheme.typography.titleSmall, color = p.ink)
+                    Status()
+                }
+                LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 16.dp)
+            }
+        } else {
+            Column(Modifier.padding(20.dp)) {
+                Status()
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("扫一扫点名二维码", style = MaterialTheme.typography.titleLarge, color = p.ink)
+                        Spacer(Modifier.height(4.dp))
+                        Text("对准教室大屏二维码，确认后直连学校提交", style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    RadarArt(88.dp)
+                }
+                Spacer(Modifier.height(16.dp))
+                ActionLabel(LiteIcon.Scan, "打开扫码")
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadarArt(diameter: Dp) {
+    val color = LocalLiteColors.current.primary
+    val angle by rememberInfiniteTransition(label = "radar").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "sweep",
+    )
+    Canvas(Modifier.size(diameter)) {
+        val radius = size.width / 2f
+        repeat(3) {
+            drawCircle(color.copy(alpha = .12f + it * .07f), radius * (1f - it * .32f), style = Stroke(1.dp.toPx()))
+        }
+        rotate(angle) {
+            drawArc(Brush.sweepGradient(0f to color.copy(alpha = .2f), .167f to Color.Transparent,
+                1f to Color.Transparent), 0f, 60f, true)
+        }
+        drawCircle(color, 3.dp.toPx())
     }
 }
 
@@ -605,28 +618,52 @@ private fun RollcallActionSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
+            .navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = item.courseName.ifBlank { Fmt.rollcallKindLabel(item.kind) },
-            style = MaterialTheme.typography.titleLarge,
-            color = p.ink,
-        )
-        Text(Fmt.rollcallKindLabel(item.kind), style = MaterialTheme.typography.bodySmall, color = p.ink3)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CourseGlyph(item.courseId, item.courseName)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(item.courseName.ifBlank { Fmt.rollcallKindLabel(item.kind) },
+                    style = MaterialTheme.typography.titleLarge, color = p.ink)
+                Text(Fmt.rollcallKindLabel(item.kind), style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+            }
+        }
 
         when (item.kind) {
             RollcallKind.NUMBER -> {
-                OutlinedTextField(
+                Text("输入老师公布的 4 位数字口令", style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+                BasicTextField(
                     value = numberCode,
                     onValueChange = { if (it.length <= 8) numberCode = it.filter(Char::isDigit) },
-                    label = { Text("输入老师公布的 4 位数字口令") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.Transparent),
+                    cursorBrush = SolidColor(Color.Transparent),
                     modifier = Modifier.fillMaxWidth(),
-                )
+                ) { input ->
+                    Box(contentAlignment = Alignment.Center) {
+                        input()
+                        Row(Modifier.widthIn(max = if (numberCode.length <= 4) 254.dp else 400.dp).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(if (numberCode.length <= 4) 10.dp else 5.dp)) {
+                            repeat(numberCode.length.coerceAtLeast(4)) { index ->
+                                val shape = RoundedCornerShape(14.dp)
+                                val current = index == numberCode.length
+                                Box(
+                                    Modifier.weight(1f).height(if (numberCode.length <= 4) 64.dp else 56.dp)
+                                        .background(if (index < numberCode.length) p.card else p.cardAlt, shape)
+                                        .border(if (current) 2.dp else 1.dp, if (current) p.primary else p.lineStrong, shape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(numberCode.getOrNull(index)?.toString().orEmpty(), color = p.ink,
+                                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 26.sp))
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             RollcallKind.SELF_REGISTRATION -> {
@@ -637,12 +674,12 @@ private fun RollcallActionSheet(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = p.cardAlt,
-                    border = BorderStroke(0.75.dp, p.line),
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        LiteIconView(LiteIcon.Pin, if (location != null) p.ok else p.primary, size = 18.dp)
                         Text(
                             text = when {
                                 locating -> "正在获取手机 GPS 位置…"
@@ -652,6 +689,7 @@ private fun RollcallActionSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (location != null) p.ok else p.ink2,
                         )
+                        LiteIconView(LiteIcon.Bluetooth, if (beaconHit != null) p.ok else p.primary, size = 18.dp)
                         when {
                             detailLoading && !useBeacon -> Text(
                                 text = "正在确认本场是否需要教室蓝牙…",
@@ -724,10 +762,10 @@ private fun RollcallActionSheet(
         }
 
         feedback?.let { (ok, msg) ->
-            Surface(shape = RoundedCornerShape(12.dp), color = if (ok) p.okSoft else p.signalSoft) {
+            Surface(shape = RoundedCornerShape(12.dp), color = if (ok) p.okSoft else p.amberSoft) {
                 Text(
                     text = msg,
-                    color = if (ok) p.ok else p.signal,
+                    color = if (ok) p.ok else p.amber,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                 )
@@ -788,19 +826,36 @@ private fun RollcallActionSheet(
                     if (outcome.ok) {
                         app.showNotice(outcome.message)
                         app.loadRollcalls(quiet = true)
+                        delay(360)
                         onDismiss()
                     }
                 }
             },
-            enabled = readyToSubmit,
+            enabled = readyToSubmit && feedback?.first != true,
             modifier = Modifier.fillMaxWidth().height(50.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
+                disabledContainerColor = if (feedback?.first == true) p.ok else p.wellStrong,
                 containerColor = p.primary,
                 contentColor = p.onPrimary,
             ),
         ) {
-            Text(
+            if (feedback?.first == true) {
+                val draw = remember { Animatable(0f) }
+                LaunchedEffect(draw) { draw.animateTo(1f, tween(240, easing = LinearEasing)) }
+                Canvas(Modifier.size(24.dp)) {
+                    val start = Offset(size.width * .12f, size.height * .51f)
+                    val bend = Offset(size.width * .4f, size.height * .78f)
+                    val end = Offset(size.width * .9f, size.height * .24f)
+                    val progress = draw.value
+                    drawLine(p.card, start, start + (bend - start) * (progress * 3).coerceAtMost(1f),
+                        2.5.dp.toPx(), StrokeCap.Round)
+                    if (progress > 1f / 3f) {
+                        drawLine(p.card, bend, bend + (end - bend) * ((progress * 3 - 1) / 2),
+                            2.5.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+            } else Text(
                 text = when {
                     busy -> "正在提交签到…"
                     item.kind == RollcallKind.RADAR && useBeacon && beaconHit == null -> "等待教室蓝牙广播…"

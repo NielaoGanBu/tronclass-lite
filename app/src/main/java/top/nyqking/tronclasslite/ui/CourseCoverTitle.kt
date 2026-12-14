@@ -23,3 +23,10 @@ internal fun Course.coverTitle(): String {
     )
     return title.replace(suffix, "").trimEnd().ifBlank { title }
 }
+
+// 仅对排版文本插入零宽连接符；查找、无障碍名称、路由均保留原始课名。
+private val shortCoverGroup = Regex("""[A-Za-z]?[（(][^()（）]{1,4}[）)]""")
+
+internal fun String.keepCoverGroups(): String = replace(shortCoverGroup) {
+    it.value.toList().joinToString("\u2060")
+}

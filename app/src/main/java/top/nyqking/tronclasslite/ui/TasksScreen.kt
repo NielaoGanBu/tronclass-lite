@@ -1,179 +1,192 @@
 package top.nyqking.tronclasslite.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.TodoItem
 
 @Composable
-fun TasksScreen(app: AppState) {
+internal fun minuteClock(): Long {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            value = System.currentTimeMillis()
+        }
+    }
+    return now
+}
+
+@Composable
+internal fun PaperSearch(query: String, hint: String, onChange: (String) -> Unit) {
     val p = LocalLiteColors.current
+    val shape = RoundedCornerShape(LiteSize.well)
+    var focused by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = query, onValueChange = onChange, singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.ink),
+        cursorBrush = SolidColor(p.primary),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = hint }
+            .background(p.card, shape)
+            .then(if (focused) Modifier.border(2.dp, p.primary, shape) else Modifier),
+    ) { field ->
+        Row(Modifier.heightIn(min = 44.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            LiteIconView(LiteIcon.Search, p.ink3, size = 18.dp)
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge,
+                    color = p.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                field()
+            }
+            if (query.isNotEmpty()) {
+                Box(Modifier.size(44.dp).semantics { contentDescription = "清除搜索" }
+                    .springClickable { onChange("") }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(24.dp).background(p.cardAlt, CircleShape), contentAlignment = Alignment.Center) {
+                        LiteIconView(LiteIcon.Close, p.ink2, size = 12.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun highlighted(text: String, query: String): androidx.compose.ui.text.AnnotatedString {
+    val p = LocalLiteColors.current
+    return buildAnnotatedString {
+        append(text)
+        val term = query.trim()
+        if (term.isNotEmpty()) {
+            var start = text.indexOf(term, ignoreCase = true)
+            while (start >= 0) {
+                addStyle(SpanStyle(color = p.primary, background = p.primarySoft), start, start + term.length)
+                start = text.indexOf(term, start + term.length, ignoreCase = true)
+            }
+        }
+    }
+}
+
+internal enum class DeadlineGroup(val title: String) {
+    Overdue("已逾期"), Urgent("24 小时内"), Week("7 天内"), Later("更晚"), None("无截止"), Search("搜索结果"),
+}
+
+internal const val WeekMillis = 7 * 24 * 3600_000L
+
+internal fun deadlineGroup(endTime: String?, now: Long): DeadlineGroup {
+    val delta = (Fmt.parseInstant(endTime)?.toEpochMilli() ?: return DeadlineGroup.None) - now
+    return when {
+        delta < 0 -> DeadlineGroup.Overdue
+        delta <= 24 * 3600_000L -> DeadlineGroup.Urgent
+        delta <= WeekMillis -> DeadlineGroup.Week
+        else -> DeadlineGroup.Later
+    }
+}
+
+@Composable
+fun TasksScreen(app: AppState, state: LazyListState) {
     var query by remember { mutableStateOf("") }
-
-    val filtered = remember(app.todos, query) {
-        val q = query.trim().lowercase()
-        val list = if (q.isBlank()) {
-            app.todos
-        } else {
-            app.todos.filter {
-                it.title.lowercase().contains(q) || it.courseName.lowercase().contains(q)
-            }
-        }
-        list.sortedWith(compareBy<TodoItem> { it.endTime ?: "9999" }.thenBy { it.id })
+    val now = minuteClock()
+    val todos = app.todos
+    val filtered = remember(todos, query) {
+        val q = query.trim()
+        todos.filter { it.title.contains(q, true) || it.courseName.contains(q, true) }
+            .sortedWith(compareBy<TodoItem> { it.endTime ?: "9999" }.thenBy { it.id })
     }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (app.todos.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = p.card,
-                border = BorderStroke(0.75.dp, p.line),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LiteIconView(LiteIcon.Search, tint = p.ink3, size = 17.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "搜索待交作业或课程名称",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = p.ink3,
-                            )
-                        }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = p.ink,
-                                fontSize = 14.5.sp,
-                            ),
-                            cursorBrush = SolidColor(p.accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (query.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(p.cardAlt)
-                                .springClickable(onClick = { query = "" }),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LiteIconView(LiteIcon.Close, tint = p.ink2, size = 13.dp)
-                        }
+    val focus = filtered.firstOrNull()?.takeIf { query.isBlank() }
+    val groups = remember(filtered, focus, now) {
+        if (focus == null) mapOf(DeadlineGroup.Search to filtered)
+        else filtered.drop(1).groupBy { deadlineGroup(it.endTime, now) }.toSortedMap()
+    }
+    LiteElasticOverscrollBox(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = state, modifier = Modifier.fillMaxSize(), contentPadding = homePadding(),
+            verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
+        ) {
+            if (todos.isNotEmpty()) item("search") {
+                PaperSearch(query, "搜索待交作业或课程名称") { query = it }
+            }
+            when {
+                app.loadingTodos && todos.isEmpty() -> item { LoadingPaper() }
+                filtered.isEmpty() -> item {
+                    Box(Modifier.fillParentMaxHeight(.75f)) {
+                        EmptyPlaceholder(
+                            LiteIcon.Task, app.todoError ?: if (query.isBlank()) "暂无待交作业" else "没有匹配的待办",
+                            when {
+                                app.todoError != null -> "点击刷新，重新获取待办"
+                                query.isBlank() -> "可以从「课程」进入查看全部历史作业和课件"
+                                else -> "换个关键词试试"
+                            },
+                            if (query.isBlank()) "刷新" else "清除搜索",
+                        ) { if (query.isBlank()) app.refreshAll(userInitiated = true) else query = "" }
                     }
                 }
-            }
-        }
-
-        when {
-            app.loadingTodos && app.todos.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = p.primary)
-                }
-            }
-
-            filtered.isEmpty() -> {
-                EmptyPlaceholder(
-                    icon = LiteIcon.Task,
-                    title = app.todoError ?: if (query.isBlank()) "暂无待交作业" else "没有匹配的待办",
-                    subtitle = when {
-                        app.todoError != null -> "点击刷新，重新获取待办"
-                        query.isBlank() -> "可以从「课程」进入查看全部历史作业和课件"
-                        else -> "换个关键词试试"
-                    },
-                    actionLabel = "刷新",
-                    onAction = { app.refreshAll(userInitiated = true) },
-                )
-            }
-
-            else -> {
-                val focusTodo = if (query.isBlank()) filtered.firstOrNull() else null
-                val restList = if (focusTodo != null) filtered.drop(1) else filtered
-                val totalCards = filtered.size
-
-                LiteElasticOverscrollBox(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (focusTodo != null) {
-                            item(key = "spot_next") {
-                                LiteElasticCard(index = 0, totalCount = totalCards) {
-                                    NextDeadlineSpotCard(
-                                        todo = focusTodo,
-                                        onClick = { app.openActivity(focusTodo.id, focusTodo.courseId, focusTodo.courseName) },
-                                    )
-                                }
+                else -> {
+                    if (focus != null) item("focus") {
+                        LiteElasticCard(0, filtered.size) {
+                            NextDeadlineSpotCard(focus, now) { app.openActivity(focus.id, focus.courseId, focus.courseName) }
+                        }
+                    }
+                    var offset = if (focus == null) 0 else 1
+                    groups.forEach { (group, list) ->
+                        item(group.name) {
+                            SectionLabel(group.title, Modifier.padding(top = 16.dp), trailing = "${list.size} 项",
+                                urgent = group == DeadlineGroup.Overdue || group == DeadlineGroup.Urgent)
+                        }
+                        val base = offset
+                        items(list.size, key = { list[it].id }) { i ->
+                            val todo = list[i]
+                            LiteElasticCard(base + i, filtered.size) {
+                                TodoCard(todo, query, now) { app.openActivity(todo.id, todo.courseId, todo.courseName) }
                             }
                         }
-
-                        if (restList.isNotEmpty()) {
-                            item(key = "rest_header") {
-                                SectionLabel(
-                                    title = if (focusTodo != null) "后续日程" else "搜索结果",
-                                    trailing = "${restList.size} 项",
-                                    modifier = Modifier.padding(top = if (focusTodo != null) 4.dp else 0.dp),
-                                )
-                            }
-                            val baseIndex = if (focusTodo != null) 1 else 0
-                            items(restList.size, key = { idx -> restList[idx].id }) { idx ->
-                                val todo = restList[idx]
-                                LiteElasticCard(index = baseIndex + idx, totalCount = totalCards) {
-                                    TodoCard(
-                                        todo = todo,
-                                        onClick = { app.openActivity(todo.id, todo.courseId, todo.courseName) },
-                                    )
-                                }
-                            }
-                        }
+                        offset += list.size
                     }
                 }
             }
@@ -182,155 +195,107 @@ fun TasksScreen(app: AppState) {
 }
 
 @Composable
-private fun NextDeadlineSpotCard(todo: TodoItem, onClick: () -> Unit) {
+internal fun DeadlineBadge(rem: Fmt.Remaining) {
     val p = LocalLiteColors.current
-    val rem = remember(todo.endTime) { Fmt.remaining(todo.endTime) }
-
-    SpotCard(onClick = onClick) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "下一个截止",
-                    color = p.spotMute,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (rem != null) {
-                    GlassBadge(
-                        text = rem.text,
-                        fg = if (rem.overdue || rem.urgent) Color.White else p.spotInk,
-                        bg = if (rem.overdue) p.signal else if (rem.urgent) p.signal.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.14f),
-                    )
-                } else {
-                    GlassBadge(
-                        text = Fmt.activityTypeLabel(todo.type),
-                        fg = p.spotInk,
-                        bg = Color.White.copy(alpha = 0.14f),
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = todo.title,
-                color = p.spotInk,
-                fontSize = 17.5.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 23.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(courseColorOf(todo.courseId)),
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        text = todo.courseName.ifBlank { "课程作业" },
-                        color = p.spotMute,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (!todo.endTime.isNullOrBlank()) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = Fmt.fullDateTime(todo.endTime),
-                        color = p.spotMute,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-        }
+    when {
+        rem.overdue -> GlassBadge(rem.text, p.onSignal, p.signal)
+        rem.urgent -> GlassBadge(rem.text, p.signal, p.signalSoft)
+        else -> GlassBadge(rem.text, p.ink2, p.cardAlt)
     }
 }
 
 @Composable
-private fun TodoCard(todo: TodoItem, onClick: () -> Unit) {
+private fun NextDeadlineSpotCard(todo: TodoItem, now: Long, onClick: () -> Unit) {
     val p = LocalLiteColors.current
-    val rem = remember(todo.endTime) { Fmt.remaining(todo.endTime) }
-
-    GlassCard(onClick = onClick) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(courseColorOf(todo.courseId)),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = todo.courseName.ifBlank { "课程作业" },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = p.ink2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
+    val rem = remember(todo.endTime, now) { Fmt.remaining(todo.endTime) }
+    val urgent = rem != null && (rem.urgent || rem.overdue)
+    SpotCard(onClick = onClick, glow = urgent) {
+        Column(Modifier.padding(20.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("下一个截止", color = p.ink2, style = MaterialTheme.typography.labelMedium)
+                if (rem != null) DeadlineBadge(rem)
+                else GlassBadge(Fmt.activityTypeLabel(todo.type), p.ink2, p.cardAlt)
+            }
+            if (rem != null) {
+                Spacer(Modifier.height(12.dp))
+                val large = MaterialTheme.typography.displayMedium.toSpanStyle()
+                val small = MaterialTheme.typography.titleSmall.toSpanStyle()
+                AnimatedContent(rem.text, transitionSpec = {
+                    (slideInVertically(tween(280)) { it * 3 / 5 } + fadeIn(tween(280))).togetherWith(fadeOut(tween(100)))
+                }, label = "countdown") { time ->
+                    Text(buildAnnotatedString {
+                        val value = time.removePrefix("剩余 ")
+                            .replace(Regex("(?<=[0-9])(?=[^0-9])"), "\u2009")
+                            .replace(Regex("(?<=[天时])(?=[0-9])"), "\u2002")
+                        append(value)
+                        Regex("[0-9]+|[^0-9]+").findAll(value).forEach { match ->
+                            val digit = match.value.first().isDigit()
+                            val color = if (urgent) p.signal else if (digit) p.ink else p.ink2
+                            addStyle((if (digit) large else small).copy(color = color), match.range.first, match.range.last + 1)
+                        }
+                    }, style = MaterialTheme.typography.displayMedium)
                 }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(todo.title, style = MaterialTheme.typography.titleMedium, color = p.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(courseColorOf(todo.courseId), CircleShape))
                 Spacer(Modifier.width(8.dp))
+                Text(todo.courseName.ifBlank { "课程作业" }, Modifier.weight(1f), color = p.ink2,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (rem != null) {
-                    GlassBadge(
-                        text = rem.text,
-                        fg = when {
-                            rem.overdue -> Color.White
-                            rem.urgent -> p.signal
-                            else -> p.ink2
-                        },
-                        bg = when {
-                            rem.overdue -> p.signal
-                            rem.urgent -> p.signalSoft
-                            else -> p.cardAlt
-                        },
-                    )
-                } else {
-                    GlassBadge(Fmt.activityTypeLabel(todo.type), p.ink2, p.cardAlt)
+                    LiteIconView(LiteIcon.Clock, p.ink3, size = 14.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(Fmt.shortDateTime(todo.endTime), color = p.ink2, style = MaterialTheme.typography.bodySmall)
                 }
             }
+            if (rem != null) {
+                val target = if (rem.overdue) 1f else
+                    (((Fmt.parseInstant(todo.endTime)?.toEpochMilli() ?: now) - now) / WeekMillis.toFloat()).coerceIn(.02f, 1f)
+                val fill = remember(todo.id) { Animatable(0f) }
+                LaunchedEffect(fill, target) { fill.animateTo(target, tween(500)) }
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(p.cardAlt).drawBehind {
+                    val width = size.width * fill.value
+                    val color = if (urgent) p.signal else p.primary
+                    drawRect(if (rem.overdue) color.copy(alpha = .4f) else color, size = size.copy(width = width))
+                    if (rem.overdue) {
+                        var x = 0f
+                        while (x < width) {
+                            drawLine(color, Offset(x, size.height), Offset(x + size.height, 0f), 2.dp.toPx())
+                            x += 6.dp.toPx()
+                        }
+                    }
+                })
+            }
+        }
+    }
+}
 
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = todo.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = p.ink,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
+@Composable
+private fun TodoCard(todo: TodoItem, query: String, now: Long, onClick: () -> Unit) {
+    val p = LocalLiteColors.current
+    val rem = remember(todo.endTime, now) { Fmt.remaining(todo.endTime) }
+    GlassCard(onClick = onClick) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(courseColorOf(todo.courseId), CircleShape))
+                Spacer(Modifier.width(8.dp))
+                Text(highlighted(todo.courseName.ifBlank { "课程作业" }, query), Modifier.weight(1f),
+                    color = p.ink2, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (rem != null) DeadlineBadge(rem)
+                else GlassBadge(Fmt.activityTypeLabel(todo.type), p.ink2, p.cardAlt)
+            }
+            Text(highlighted(todo.title, query), color = p.ink, style = MaterialTheme.typography.titleSmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!todo.endTime.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "截止：${Fmt.fullDateTime(todo.endTime)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (rem?.overdue == true) p.signal else p.ink3,
-                )
+                val tint = if (rem?.overdue == true) p.signal else p.ink3
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LiteIconView(LiteIcon.Clock, tint, size = 14.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("截止 ${Fmt.fullDateTime(todo.endTime)}", color = tint, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

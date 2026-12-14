@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,7 +85,7 @@ fun BulletinCard(bulletin: BulletinItem, onClick: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = excerpt,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = p.ink2,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -94,12 +93,14 @@ fun BulletinCard(bulletin: BulletinItem, onClick: () -> Unit) {
             }
             if (bulletin.uploads.isNotEmpty() || hasImg) {
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (bulletin.uploads.isNotEmpty()) {
-                        GlassBadge("含 ${bulletin.uploads.size} 个附件", p.primary, p.primarySoft)
+                        LiteIconView(LiteIcon.Clip, p.ink3, size = 14.dp)
+                        Text("${bulletin.uploads.size} 个附件", style = MaterialTheme.typography.bodySmall, color = p.ink3)
                     }
                     if (hasImg) {
-                        GlassBadge("含图片", p.ok, p.okSoft)
+                        LiteIconView(LiteIcon.Preview, p.ink3, size = 14.dp)
+                        Text("含图片", style = MaterialTheme.typography.bodySmall, color = p.ink3)
                     }
                 }
             }
@@ -147,23 +148,22 @@ fun BulletinDetailScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item("headline") {
+                    Column(Modifier.padding(horizontal = 4.dp)) {
+                        Text(current.title, style = MaterialTheme.typography.headlineSmall, color = p.ink)
+                        val meta = listOfNotNull(
+                            current.author.takeIf { it.isNotBlank() }?.let { "发布人：$it" },
+                            Fmt.fullDateTime(current.publishedAt).takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        if (meta.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(meta, style = MaterialTheme.typography.bodySmall, color = p.ink3)
+                        }
+                    }
+                }
                 item(key = "body") {
                     GlassCard {
-                        Column(modifier = Modifier.padding(18.dp)) {
-                            Text(current.title, style = MaterialTheme.typography.titleLarge, color = p.ink)
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (current.author.isNotBlank()) {
-                                    Text("发布人：${current.author}", style = MaterialTheme.typography.bodySmall, color = p.ink3)
-                                }
-                                val time = Fmt.fullDateTime(current.publishedAt)
-                                if (time.isNotBlank()) {
-                                    Text(time, style = MaterialTheme.typography.bodySmall, color = p.ink3)
-                                }
-                            }
-                            Spacer(Modifier.height(14.dp))
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
-                            Spacer(Modifier.height(14.dp))
+                        Column(Modifier.fillMaxWidth().padding(18.dp)) {
                             RichContentView(
                                 app = app,
                                 html = current.content,
@@ -175,13 +175,13 @@ fun BulletinDetailScreen(
                 }
 
                 if (current.uploads.isNotEmpty()) {
+                    item("attachments_title") { SectionLabel("公告附件", trailing = current.uploads.size.toString()) }
                     item(key = "attachments") {
                         GlassCard {
                             Column(
                                 modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text("公告附件 (${current.uploads.size})", style = MaterialTheme.typography.titleSmall, color = p.ink)
                                 current.uploads.forEach { file ->
                                     AttachmentRow(
                                         app = app,

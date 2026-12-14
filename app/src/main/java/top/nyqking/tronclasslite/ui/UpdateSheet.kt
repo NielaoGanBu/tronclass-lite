@@ -1,9 +1,7 @@
 package top.nyqking.tronclasslite.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.BuildConfig
@@ -49,7 +47,6 @@ import top.nyqking.tronclasslite.data.ApiException
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.AppUpdater
 import top.nyqking.tronclasslite.data.Store
-import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,13 +67,15 @@ fun UpdateModalSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!downloading && !info.force) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = p.card,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = p.raised,
+        scrimColor = p.scrim,
+        shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -86,21 +85,13 @@ fun UpdateModalSheet(
             ) {
                 GlassBadge(
                     text = if (info.force) "重要更新" else "发现新版本",
-                    fg = if (info.force) p.signal else p.primary,
-                    bg = if (info.force) p.signalSoft else p.primarySoft,
+                    fg = if (info.force) p.amber else p.primary,
+                    bg = if (info.force) p.amberSoft else p.primarySoft,
                 )
-                GlassBadge(
+                Text(
                     text = "v${BuildConfig.VERSION_NAME} → v${info.versionName.ifBlank { "?" }}",
-                    fg = p.ok,
-                    bg = p.okSoft,
+                    style = MaterialTheme.typography.labelMedium, color = p.ink2,
                 )
-                if (info.publishedAt.isNotBlank()) {
-                    Text(
-                        text = info.publishedAt,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = p.ink3,
-                    )
-                }
             }
 
             Text(
@@ -109,17 +100,19 @@ fun UpdateModalSheet(
                 color = p.ink,
             )
 
+            if (info.publishedAt.isNotBlank()) {
+                Text(info.publishedAt, style = MaterialTheme.typography.bodySmall, color = p.ink3)
+            }
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(LiteSize.well),
                 color = p.cardAlt,
-                border = BorderStroke(0.75.dp, p.line),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 72.dp, max = 220.dp),
             ) {
                 Text(
                     text = info.changelog.ifBlank { "包含体验优化与问题修复，建议更新体验。" },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyLarge,
                     color = p.ink2,
                     modifier = Modifier
                         .verticalScroll(rememberScrollState())
@@ -149,10 +142,10 @@ fun UpdateModalSheet(
             }
 
             errMsg?.let { msg ->
-                Surface(shape = RoundedCornerShape(12.dp), color = p.signalSoft) {
+                Surface(shape = RoundedCornerShape(12.dp), color = p.amberSoft) {
                     Text(
                         text = msg,
-                        color = p.signal,
+                        color = p.amber,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                     )
@@ -243,7 +236,7 @@ fun UpdateSourceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.card,
+        containerColor = p.raised,
         title = { Text("更新源清单地址", color = p.ink) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

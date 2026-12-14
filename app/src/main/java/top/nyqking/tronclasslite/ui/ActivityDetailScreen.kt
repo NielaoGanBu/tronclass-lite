@@ -23,11 +23,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -114,14 +114,12 @@ fun ActivityDetailScreen(
             subtitle = courseName,
             onBack = onBack,
             actions = {
-                GlassIconButton(icon = LiteIcon.Refresh, onClick = { load() })
+                GlassIconButton(icon = LiteIcon.Refresh, spinning = loading, onClick = { load() })
             },
         )
 
         if (loading && activity == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = p.primary)
-            }
+            LoadingPaper()
         } else if (errorMsg != null && activity == null) {
             EmptyPlaceholder(
                 icon = LiteIcon.Task,
@@ -132,10 +130,19 @@ fun ActivityDetailScreen(
             )
         } else {
             val act = activity!!
-            val rem = if (act.deadline != null) Fmt.remaining(act.deadline) else null
+            val rem = remember(act.deadline, minuteClock()) { Fmt.remaining(act.deadline) }
             val drafts = homework?.submissions?.filter { it.isDraft }.orEmpty()
             val formal = homework?.submissions?.filter { !it.isDraft }.orEmpty()
 
+            val hw = homework
+            val blockReason = when {
+                act.submitByGroup -> "小组作业暂不支持在精简端提交，请在学校网页端完成"
+                act.mode != "normal" -> "非普通附件作业（如选择题），请在学校网页端完成"
+                act.isClosed -> "作业已截止关闭"
+                hw != null && !hw.canSubmitInApp -> "已达到提交次数限制或不允许重交"
+                else -> null
+            }
+            val canSubmit = act.type == "homework" && !act.isLocked && blockReason == null
             LiteElasticOverscrollBox(
                 modifier = Modifier
                     .weight(1f)
@@ -146,129 +153,54 @@ fun ActivityDetailScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 34.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                item(key = "head") {
-                    GlassCard {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                    item(key = "head") {
+                        Column(Modifier.padding(horizontal = 4.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 GlassBadge(Fmt.activityTypeLabel(act.type), p.primary, p.primarySoft)
-                                if (act.isClosed) {
-                                    GlassBadge("已关闭", p.ink3, p.cardAlt)
-                                } else if (rem != null) {
-                                    GlassBadge(
-                                        rem.text,
-                                        if (rem.overdue) Color.White else if (rem.urgent) p.signal else p.ink2,
-                                        if (rem.overdue) p.signal else if (rem.urgent) p.signalSoft else p.cardAlt,
-                                    )
+                                if (act.isClosed) GlassBadge("已关闭", p.ink2, p.cardAlt)
+                                else if (rem != null) DeadlineBadge(rem)
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(act.title, style = MaterialTheme.typography.headlineSmall, color = p.ink)
+                            if (!act.deadline.isNullOrBlank()) {
+                                val color = if (rem?.overdue == true && !act.isClosed) p.signal else p.ink2
+                                Spacer(Modifier.height(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    LiteIconView(LiteIcon.Clock, color, size = 16.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("截止时间：${Fmt.fullDateTime(act.deadline)}", style = MaterialTheme.typography.bodySmall, color = color)
                                 }
                             }
-                            Spacer(Modifier.height(10.dp))
-                            Text(act.title, style = MaterialTheme.typography.titleLarge, color = p.ink)
-                            if (!act.deadline.isNullOrBlank()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "截止时间：${Fmt.fullDateTime(act.deadline)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = p.ink3,
+                        }
+                    }
+                    item(key = "description") {
+                        GlassCard {
+                            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                                RichContentView(
+                                    app = app,
+                                    html = act.description,
+                                    emptyHint = if (act.uploads.isNotEmpty()) "无文字说明，请查看下方附件。" else "暂无文字说明和附件。",
+                                    onImageClick = { url, bmp -> inlineImageTarget = url to bmp },
                                 )
                             }
-                            Spacer(Modifier.height(12.dp))
-                            Box(Modifier.fillMaxWidth().height(0.6.dp).background(p.line))
-                            Spacer(Modifier.height(12.dp))
-                            RichContentView(
-                                app = app,
-                                html = act.description,
-                                emptyHint = if (act.uploads.isNotEmpty()) "无文字说明，请查看下方附件。" else "暂无文字说明和附件。",
-                                onImageClick = { url, bmp -> inlineImageTarget = url to bmp },
-                            )
                         }
                     }
-                }
 
-                if (act.uploads.isNotEmpty()) {
-                    item(key = "attachments") {
-                        GlassCard {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text("附件 (${act.uploads.size})", style = MaterialTheme.typography.titleSmall, color = p.ink)
-                                act.uploads.forEach { file ->
-                                    AttachmentRow(
-                                        app = app,
-                                        file = file,
-                                        referId = act.id,
-                                        referType = "learning_activity",
-                                        onPreview = { previewTarget = file },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (act.type == "homework" && !act.isLocked) {
-                    item(key = "hw_action") {
-                        val hw = homework
-                        GlassCard {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                    if (act.uploads.isNotEmpty()) {
+                        item("files_header") { SectionLabel("附件", trailing = act.uploads.size.toString()) }
+                        item(key = "attachments") {
+                            GlassCard {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text("作业提交", style = MaterialTheme.typography.titleSmall, color = p.ink)
-                                    val countText = if (act.nonSubmitTimes) {
-                                        "已提交 ${act.userSubmitCount} 次"
-                                    } else {
-                                        "已提交 ${act.userSubmitCount}/${act.submitTimes} 次"
-                                    }
-                                    Text(countText, style = MaterialTheme.typography.labelMedium, color = p.ink3)
-                                }
-
-                                val blockReason = when {
-                                    act.submitByGroup -> "小组作业暂不支持在精简端提交，请在学校网页端完成"
-                                    act.mode != "normal" -> "非普通附件作业（如选择题），请在学校网页端完成"
-                                    act.isClosed -> "作业已截止关闭"
-                                    hw != null && !hw.canSubmitInApp -> "已达到提交次数限制或不允许重交"
-                                    else -> null
-                                }
-
-                                if (blockReason != null) {
-                                    Text(blockReason, style = MaterialTheme.typography.bodySmall, color = p.amber)
-                                } else if (drafts.isEmpty() && act.userSubmitCount > 0) {
-                                    // 已提交且无草稿时，“重新提交”用次级按钮保持层级克制
-                                    OutlinedButton(
-                                        onClick = { showSubmitSheet = true },
-                                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, p.lineStrong),
-                                    ) {
-                                        LiteIconView(LiteIcon.Upload, tint = p.ink, size = 17.dp)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = "重新提交作业",
-                                            color = p.ink,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                } else {
-                                    Button(
-                                        onClick = { showSubmitSheet = true },
-                                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = p.primary,
-                                            contentColor = p.onPrimary,
-                                        ),
-                                    ) {
-                                        LiteIconView(LiteIcon.Upload, tint = p.onPrimary, size = 17.dp)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = if (drafts.isNotEmpty()) "继续编辑草稿 / 提交" else "上传附件并提交作业",
-                                            fontWeight = FontWeight.SemiBold,
+                                    act.uploads.forEach { file ->
+                                        AttachmentRow(
+                                            app = app,
+                                            file = file,
+                                            referId = act.id,
+                                            referType = "learning_activity",
+                                            onPreview = { previewTarget = file },
                                         )
                                     }
                                 }
@@ -276,36 +208,97 @@ fun ActivityDetailScreen(
                         }
                     }
 
-                    if (drafts.isNotEmpty()) {
-                        items(drafts, key = { "draft_${it.id}" }) { draft ->
-                            SubmissionCard(
-                                app = app,
-                                sub = draft,
-                                activity = act,
-                                isDraft = true,
-                                onPreview = { previewTarget = it },
-                                onRetract = {},
-                            )
-                        }
-                    }
+                    if (act.type == "homework" && !act.isLocked) {
+                        item(key = "hw_action") {
+                            GlassCard {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("作业提交", style = MaterialTheme.typography.titleSmall, color = p.ink)
+                                        val countText = if (act.nonSubmitTimes) {
+                                            "已提交 ${act.userSubmitCount} 次"
+                                        } else {
+                                            "已提交 ${act.userSubmitCount}/${act.submitTimes} 次"
+                                        }
+                                        Text(countText, style = MaterialTheme.typography.labelMedium, color = p.ink3)
+                                    }
 
-                    if (formal.isNotEmpty()) {
-                        item(key = "formal_title") {
-                            Text("提交记录 (${formal.size})", style = MaterialTheme.typography.titleSmall, color = p.ink2)
+                                    if (blockReason != null) {
+                                        Row(Modifier.fillMaxWidth().background(p.amberSoft, RoundedCornerShape(12.dp)).padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            LiteIconView(LiteIcon.Bell, p.amber, size = 16.dp)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(blockReason, style = MaterialTheme.typography.bodyMedium, color = p.amber)
+                                        }
+                                    } else if (drafts.isNotEmpty()) {
+                                        Text("有 ${drafts.size} 份草稿未提交", color = p.amber, style = MaterialTheme.typography.bodyMedium)
+                                    } else {
+                                        formal.firstOrNull()?.submittedAt?.let {
+                                            Text("最近一次提交：${Fmt.fullDateTime(it)}", color = p.ink2, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        items(formal, key = { "sub_${it.id}" }) { sub ->
-                            SubmissionCard(
-                                app = app,
-                                sub = sub,
-                                activity = act,
-                                isDraft = false,
-                                onPreview = { previewTarget = it },
-                                onRetract = { retractTarget = sub },
-                            )
+
+                        if (drafts.isNotEmpty()) {
+                            items(drafts, key = { "draft_${it.id}" }) { draft ->
+                                SubmissionCard(
+                                    app = app,
+                                    sub = draft,
+                                    activity = act,
+                                    isDraft = true,
+                                    onPreview = { previewTarget = it },
+                                    onRetract = {},
+                                )
+                            }
+                        }
+
+                        if (formal.isNotEmpty()) {
+                            item(key = "formal_title") {
+                                Text("提交记录 (${formal.size})", style = MaterialTheme.typography.titleSmall, color = p.ink2)
+                            }
+                            items(formal, key = { "sub_${it.id}" }) { sub ->
+                                SubmissionCard(
+                                    app = app,
+                                    sub = sub,
+                                    activity = act,
+                                    isDraft = false,
+                                    onPreview = { previewTarget = it },
+                                    onRetract = { retractTarget = sub },
+                                )
+                            }
                         }
                     }
                 }
             }
+            if (canSubmit) {
+                val again = drafts.isEmpty() && act.userSubmitCount > 0
+                Box(Modifier.fillMaxWidth().background(p.glass).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Button(
+                        onClick = { showSubmitSheet = true },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(LiteSize.button),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (again) p.cardAlt else p.primary,
+                            contentColor = if (again) p.ink else p.onPrimary,
+                        ),
+                    ) {
+                        LiteIconView(LiteIcon.Upload, if (again) p.ink else p.onPrimary, size = 18.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(when {
+                            again -> "重新提交作业"
+                            drafts.isNotEmpty() -> "继续编辑草稿 / 提交"
+                            else -> "上传附件并提交作业"
+                        }, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }
@@ -334,8 +327,9 @@ fun ActivityDetailScreen(
         ModalBottomSheet(
             onDismissRequest = { showSubmitSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = p.card,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = p.raised,
+            scrimColor = p.scrim,
+            shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
         ) {
             HomeworkSubmitSheet(
                 app = app,
@@ -355,7 +349,7 @@ fun ActivityDetailScreen(
     retractTarget?.let { sub ->
         AlertDialog(
             onDismissRequest = { if (!retractBusy) retractTarget = null },
-            containerColor = p.card,
+            containerColor = p.raised,
             title = { Text("撤回本次提交？", color = p.ink) },
             text = { Text("撤回后本次提交会退回草稿，附件与说明保留，需重新提交才算完成作业。", color = p.ink2) },
             confirmButton = {
@@ -374,7 +368,7 @@ fun ActivityDetailScreen(
                             retractBusy = false
                         }
                     },
-                ) { Text(if (retractBusy) "撤回中…" else "确认撤回", color = p.signal, fontWeight = FontWeight.Bold) }
+                ) { Text(if (retractBusy) "撤回中…" else "确认撤回", color = p.amber, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(enabled = !retractBusy, onClick = { retractTarget = null }) {
@@ -414,7 +408,7 @@ private fun SubmissionCard(
                     bg = if (isDraft) p.amberSoft else p.okSoft,
                 )
                 sub.score?.let { sc ->
-                    GlassBadge("成绩 $sc", p.primary, p.primarySoft)
+                    Text("成绩 $sc", style = MaterialTheme.typography.labelMedium, color = p.ok)
                 }
             }
 
@@ -424,14 +418,13 @@ private fun SubmissionCard(
 
             val commentText = Fmt.stripHtml(sub.comment)
             if (commentText.isNotBlank()) {
-                Text(commentText, style = MaterialTheme.typography.bodyMedium, color = p.ink2)
+                Text(commentText, style = MaterialTheme.typography.bodyLarge, color = p.ink2)
             }
 
             if (!sub.instructorComment.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = p.cardAlt,
-                    border = BorderStroke(0.75.dp, p.line),
                 ) {
                     Text(
                         text = "老师评语：${Fmt.stripHtml(sub.instructorComment)}",
@@ -458,7 +451,7 @@ private fun SubmissionCard(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("撤回这次提交", color = p.signal)
+                    Text("撤回这次提交", color = p.amber)
                 }
             }
         }
@@ -543,6 +536,7 @@ private fun HomeworkSubmitSheet(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -617,7 +611,7 @@ private fun HomeworkSubmitSheet(
         }
 
         errMsg?.let { msg ->
-            Text(msg, style = MaterialTheme.typography.bodySmall, color = p.signal)
+            Text(msg, style = MaterialTheme.typography.bodySmall, color = p.amber)
         }
 
         Row(
@@ -652,7 +646,7 @@ private fun HomeworkSubmitSheet(
     if (confirmSubmit) {
         AlertDialog(
             onDismissRequest = { confirmSubmit = false },
-            containerColor = p.card,
+            containerColor = p.raised,
             title = { Text("确认正式提交作业？", color = p.ink) },
             text = {
                 Text(

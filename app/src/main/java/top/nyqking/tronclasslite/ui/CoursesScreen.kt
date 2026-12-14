@@ -1,36 +1,47 @@
 package top.nyqking.tronclasslite.ui
 
 import android.content.Context
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +50,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +66,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -75,162 +93,184 @@ import top.nyqking.tronclasslite.data.InteractionItem
 import top.nyqking.tronclasslite.data.QuestionnaireItem
 import top.nyqking.tronclasslite.data.RollcallItem
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CoursesScreen(app: AppState) {
+fun CoursesScreen(app: AppState, state: LazyGridState) {
     val p = LocalLiteColors.current
     var showSemMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("course_view", Context.MODE_PRIVATE) }
     var grid by remember(prefs) { mutableStateOf(prefs.getBoolean("grid", false)) }
-    // 数量、键与内容取同一份快照，避免切换学期时读到新列表。
-    val courses = app.courses
-    val currentSem = app.semesters.firstOrNull { it.id == app.selectedSemesterId }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(Modifier.weight(1f)) {
-                if (app.semesters.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = p.card,
-                        border = BorderStroke(0.75.dp, p.line),
-                        modifier = Modifier.springClickable { showSemMenu = true },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                modifier = Modifier.weight(1f, fill = false),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                text = currentSem?.name ?: "全部学期",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = p.ink,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            LiteIconView(LiteIcon.ChevronDown, tint = p.ink2, size = 13.dp)
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = showSemMenu,
-                        onDismissRequest = { showSemMenu = false },
-                    ) {
-                        app.semesters.forEach { sem ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        sem.name,
-                                        fontWeight = if (sem.id == app.selectedSemesterId) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (sem.id == app.selectedSemesterId) p.primary else p.ink,
-                                    )
-                                },
-                                onClick = {
-                                    showSemMenu = false
-                                    app.switchSemester(sem.id)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            CourseViewSwitch(grid) { next ->
-                grid = next
-                prefs.edit { putBoolean("grid", next) }
-            }
+    var query by remember { mutableStateOf("") }
+    val all = app.courses
+    val courses = remember(all, query) {
+        val term = query.trim()
+        all.filter { course ->
+            course.name.contains(term, true) || course.fullName.contains(term, true) ||
+                course.code.contains(term, true) || course.instructors.any { it.contains(term, true) }
         }
-
-        when {
-            app.loadingCourses && courses.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = p.primary)
-                }
-            }
-
-            courses.isEmpty() -> {
-                EmptyPlaceholder(
-                    icon = LiteIcon.Book,
-                    title = app.courseError ?: "当前学期暂无课程",
-                    subtitle = "可以切换学期或点击刷新",
-                    actionLabel = "刷新",
-                    onAction = { app.refreshAll(userInitiated = true) },
+    }
+    val currentSem = app.semesters.firstOrNull { it.id == app.selectedSemesterId }
+    val motion = remember { CourseLayoutMotion(grid) }
+    LaunchedEffect(grid) { motion.select(grid) }
+    val tiles = motion.grid
+    val pull = rememberPullToRefreshState()
+    val padding = homePadding()
+    val refreshing = app.loadingCourses && all.isNotEmpty()
+    val minCover = maxOf(136.dp, with(LocalDensity.current) { 112.sp.toDp() })
+    val spacing = if (tiles) 12.dp else 8.dp
+    LiteElasticOverscrollBox(Modifier.fillMaxSize()) {
+        PullToRefreshBox(
+            isRefreshing = refreshing, state = pull,
+            onRefresh = { app.refreshAll(userInitiated = true) },
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pull, isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding()),
+                    containerColor = p.raised, color = p.primary,
                 )
-            }
-
-            else -> {
-                LiteElasticOverscrollBox(modifier = Modifier.fillMaxSize()) {
-                    // 320dp 可放下两本 139dp 的封面。大字体下增加最小宽度，窄屏自然退到一列。
-                    val minCoverWidth = maxOf(136.dp, with(LocalDensity.current) { 112.sp.toDp() })
-                    LazyVerticalGrid(
-                        columns = if (grid) GridCells.Adaptive(minCoverWidth) else GridCells.Fixed(1),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(courses.size, key = { idx -> courses[idx].id }) { idx ->
-                            val course = courses[idx]
-                            if (grid) {
-                                CourseCover(course) { app.openCourse(course) }
-                            } else LiteElasticCard(index = idx, totalCount = courses.size) {
-                                val tint = courseColorOf(course.id)
-                                GlassCard(onClick = { app.openCourse(course) }) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+            },
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val columns = if (!tiles) 1 else ((maxWidth - LiteSize.page * 2 + spacing) / (minCover + spacing))
+                    .toInt().coerceAtLeast(1)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns), state = state, modifier = Modifier.fillMaxSize(),
+                    contentPadding = padding, horizontalArrangement = Arrangement.spacedBy(spacing),
+                    verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
+                ) {
+                    item("controls", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                if (app.semesters.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = p.card,
+                                        modifier = Modifier.widthIn(max = 220.dp).springClickable { showSemMenu = true },
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .clip(CircleShape)
-                                                .background(tint.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center,
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(tint),
-                                            )
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = course.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = p.ink,
-                                                maxLines = 2,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
+                                                text = currentSem?.name ?: "全部学期",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = p.ink,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
-                                            val meta = buildList {
-                                                if (course.instructors.isNotEmpty()) add(course.instructors.joinToString("、"))
-                                                if (course.code.isNotBlank()) add(course.code)
-                                            }.joinToString(" · ")
-                                            if (meta.isNotBlank()) {
-                                                Spacer(Modifier.height(4.dp))
-                                                Text(
-                                                    text = meta,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = p.ink3,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
+                                            Spacer(Modifier.width(6.dp))
+                                            val angle by animateFloatAsState(if (showSemMenu) 180f else 0f, tween(200), label = "term")
+                                            LiteIconView(LiteIcon.ChevronDown, p.ink2, size = 14.dp, modifier = Modifier.graphicsLayer { rotationZ = angle })
                                         }
-                                        Spacer(Modifier.width(8.dp))
-                                        LiteIconView(LiteIcon.ChevronRight, tint = p.ink3, size = 16.dp)
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSemMenu,
+                                        containerColor = p.raised,
+                                        shape = RoundedCornerShape(16.dp),
+                                        onDismissRequest = { showSemMenu = false },
+                                    ) {
+                                        app.semesters.forEach { sem ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        sem.name,
+                                                        fontWeight = if (sem.id == app.selectedSemesterId) FontWeight.Bold else FontWeight.Normal,
+                                                        color = if (sem.id == app.selectedSemesterId) p.primary else p.ink,
+                                                    )
+                                                },
+                                                trailingIcon = {
+                                                    if (sem.id == app.selectedSemesterId) LiteIconView(LiteIcon.Check, p.primary, size = 16.dp)
+                                                },
+                                                onClick = {
+                                                    showSemMenu = false
+                                                    app.switchSemester(sem.id)
+                                                },
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                            CourseViewSwitch(grid) { next ->
+                                grid = next
+                                prefs.edit { putBoolean("grid", next) }
+                            }
+                        }
+
+                    }
+                    if (all.isNotEmpty() || query.isNotEmpty()) item("search", span = { GridItemSpan(maxLineSpan) }) {
+                        PaperSearch(query, "搜索课程、教师或课程代码") { query = it }
+                    }
+                    when {
+                        app.loadingCourses && all.isEmpty() -> items(if (tiles) 4 else 6) {
+                            if (tiles) SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(1f), 20.dp)
+                            else GlassCard {
+                                Row(Modifier.fillMaxWidth().padding(16.dp)) {
+                                    SkeletonBlock(Modifier.size(40.dp), 11.dp)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        SkeletonBlock(Modifier.fillMaxWidth(.6f).height(14.dp))
+                                        Spacer(Modifier.height(8.dp))
+                                        SkeletonBlock(Modifier.fillMaxWidth(.36f).height(10.dp))
+                                    }
+                                }
+                            }
+                        }
+                        courses.isEmpty() -> item("empty", span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.fillMaxWidth().heightIn(min = 280.dp), contentAlignment = Alignment.Center) {
+                                val searching = query.isNotBlank() && all.isNotEmpty()
+                                EmptyPlaceholder(
+                                    LiteIcon.Book,
+                                    if (searching) "没有匹配的课程" else app.courseError ?: "当前学期暂无课程",
+                                    if (searching) "换个关键词试试" else "可以切换学期或点击刷新",
+                                    if (searching) "清除搜索" else "刷新",
+                                ) { if (searching) query = "" else app.refreshAll(userInitiated = true) }
+                            }
+                        }
+                        else -> items(courses.size, key = { courses[it].id }) { idx ->
+                            val course = courses[idx]
+                            val row = idx / columns
+                            val card = Modifier.padding(top = if (tiles && row > 0) 4.dp else 0.dp)
+                            LiteElasticCard(row, (courses.size + columns - 1) / columns, card.courseCard(motion, row)) {
+                                if (tiles) CourseCover(course) { app.openCourse(course) }
+                                else CourseRow(course, query) { app.openCourse(course) }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CourseRow(course: Course, query: String, onClick: () -> Unit) {
+    val p = LocalLiteColors.current
+    GlassCard(onClick = onClick) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.courseBounds(course.id)) {
+                CourseGlyph(course.id, remember(course) { course.coverTitle() })
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(highlighted(course.name, query), color = p.ink, style = MaterialTheme.typography.titleMedium,
+                    fontSize = 15.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val meta = listOf(course.instructors.joinToString("、"), course.code).filter { it.isNotBlank() }.joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(highlighted(meta, query), style = MaterialTheme.typography.bodySmall,
+                        color = p.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 16.dp)
         }
     }
 }
@@ -253,7 +293,6 @@ fun CourseDetailScreen(
 ) {
     val p = LocalLiteColors.current
     val scope = rememberCoroutineScope()
-    val accent = courseColorOf(course.id)
 
     var section by remember { mutableStateOf(CourseSection.Chapters) }
     var chapterFilter by remember { mutableIntStateOf(0) } // 0 全部, 1 作业, 2 课件, 3 其他
@@ -349,9 +388,10 @@ fun CourseDetailScreen(
             },
         )
 
-        if (loading && hub.activities.isEmpty() && hub.bulletins.isEmpty() && hub.exams.isEmpty() && hub.rollcalls.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = p.primary)
+        if (loading && hub == CourseHubData()) {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Box(Modifier.padding(horizontal = LiteSize.page)) { CourseHero(course, null) }
+                LoadingPaper()
             }
         } else if (errMsg != null && hub.activities.isEmpty()) {
             EmptyPlaceholder(
@@ -370,58 +410,14 @@ fun CourseDetailScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
                 ) {
-                    // 1. 课程案头概览卡（圆点身份 + 学习进度环 + 细线三分栏指标）
                     item(key = "course_hero") {
+                        CourseHero(course, hub.stats.completeness)
+                    }
+                    item(key = "course_stats") {
                         GlassCard {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    StudyProgressRing(
-                                        progress = hub.stats.completeness,
-                                        color = accent,
-                                        trackColor = p.cardAlt,
-                                    )
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(accent),
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = course.department.ifBlank { "课程空间" },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = p.ink3,
-                                            )
-                                        }
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = course.fullName.ifBlank { course.name },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = p.ink,
-                                        )
-                                        val sub = listOfNotNull(
-                                            course.instructors.joinToString("、").takeIf { it.isNotBlank() }?.let { "主讲：$it" },
-                                            course.code.takeIf { it.isNotBlank() },
-                                        ).joinToString(" · ")
-                                        if (sub.isNotBlank()) {
-                                            Spacer(Modifier.height(3.dp))
-                                            Text(sub, style = MaterialTheme.typography.bodySmall, color = p.ink3)
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(14.dp))
-                                Box(Modifier.fillMaxWidth().height(0.6.dp).background(p.line))
-                                Spacer(Modifier.height(12.dp))
-
+                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -458,7 +454,24 @@ fun CourseDetailScreen(
 
                     // 2. 克制统一的 2×3 Bento 功能矩阵
                     item(key = "course_bento_grid") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val column by animateFloatAsState((section.ordinal % 3).toFloat(), spring(.74f, 360f), label = "tile_x")
+                        val row by animateFloatAsState((section.ordinal / 3).toFloat(), spring(.74f, 360f), label = "tile_y")
+                        Column(
+                            modifier = Modifier.drawBehind {
+                                val gap = LiteSize.gap.toPx()
+                                val tile = Size((size.width - gap * 2) / 3f, (size.height - gap) / 2f)
+                                val radius = CornerRadius(LiteSize.card.toPx())
+                                fun origin(x: Float, y: Float) = Offset(x * (tile.width + gap), y * (tile.height + gap))
+                                repeat(CourseSection.entries.size) {
+                                    drawRoundRect(p.card, origin((it % 3).toFloat(), (it / 3).toFloat()), tile, radius)
+                                }
+                                val point = origin(column, row)
+                                drawRoundRect(p.primarySoft, point, tile, radius)
+                                drawRoundRect(p.primary.copy(alpha = if (p.dark) .35f else .28f), point, tile, radius,
+                                    style = Stroke(1.5.dp.toPx()))
+                            },
+                            verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -528,7 +541,7 @@ fun CourseDetailScreen(
                             item(key = "chapters_filter") {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(vertical = 2.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
                                 ) {
                                     listOf("全部", "作业", "课件", "其他").forEachIndexed { idx, label ->
                                         FilterChipPill(
@@ -587,12 +600,15 @@ fun CourseDetailScreen(
                                                 )
                                                 GlassBadge("${modActs.size} 项", p.ink2, p.cardAlt)
                                                 Spacer(Modifier.width(8.dp))
+                                                val rotation by animateFloatAsState(
+                                                    if (collapsed) -90f else 0f, tween(200), label = "module",
+                                                )
                                                 LiteIconView(
                                                     icon = LiteIcon.ChevronDown,
                                                     tint = p.ink3,
                                                     size = 15.dp,
                                                     modifier = Modifier.graphicsLayer {
-                                                        rotationZ = if (collapsed) -90f else 0f
+                                                        rotationZ = rotation
                                                     },
                                                 )
                                             }
@@ -674,7 +690,7 @@ fun CourseDetailScreen(
                             item(key = "interact_filter") {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(vertical = 2.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
                                 ) {
                                     listOf(
                                         "全部 (${hub.questionnaires.size + hub.interactions.size})",
@@ -704,7 +720,7 @@ fun CourseDetailScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(p.signalSoft)
+                                                .background(p.accentSoft)
                                                 .padding(14.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
@@ -712,17 +728,17 @@ fun CourseDetailScreen(
                                                 modifier = Modifier
                                                     .size(38.dp)
                                                     .clip(RoundedCornerShape(10.dp))
-                                                    .background(p.signal),
+                                                    .background(p.accent),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                LiteIconView(LiteIcon.Poll, tint = Color.White, size = 18.dp)
+                                                LiteIconView(LiteIcon.Poll, tint = p.card, size = 18.dp)
                                             }
                                             Spacer(Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = "课堂互动正在进行 (${liveInteractions.size})",
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    color = p.signal,
+                                                    color = p.accent,
                                                 )
                                                 Text(
                                                     text = liveInteractions.first().title + " · 点击立即参与",
@@ -732,7 +748,7 @@ fun CourseDetailScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
-                                            LiteIconView(LiteIcon.ChevronRight, tint = p.signal, size = 16.dp)
+                                            LiteIconView(LiteIcon.ChevronRight, tint = p.accent, size = 16.dp)
                                         }
                                     }
                                 }
@@ -817,7 +833,7 @@ fun CourseDetailScreen(
                                                     .background(p.signal),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                LiteIconView(LiteIcon.Radar, tint = Color.White, size = 18.dp)
+                                                LiteIconView(LiteIcon.Radar, tint = p.onSignal, size = 18.dp)
                                             }
                                             Spacer(Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
@@ -869,13 +885,15 @@ fun CourseDetailScreen(
         ModalBottomSheet(
             onDismissRequest = { activeExamSheet = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = p.card,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = p.raised,
+            scrimColor = p.scrim,
+            shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -894,7 +912,6 @@ fun CourseDetailScreen(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = p.cardAlt,
-                    border = BorderStroke(0.75.dp, p.line),
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -961,13 +978,15 @@ fun CourseDetailScreen(
         ModalBottomSheet(
             onDismissRequest = { activeQuestSheet = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = p.card,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = p.raised,
+            scrimColor = p.scrim,
+            shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -988,7 +1007,6 @@ fun CourseDetailScreen(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = p.cardAlt,
-                        border = BorderStroke(0.75.dp, p.line),
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -1042,13 +1060,40 @@ fun CourseDetailScreen(
 }
 
 @Composable
+private fun CourseHero(course: Course, progress: Int?) {
+    val p = LocalLiteColors.current
+    Column(
+        Modifier.courseBounds(course.id).fillMaxWidth().heightIn(min = 168.dp).clip(RoundedCornerShape(LiteSize.hero))
+            .mineralCover(course.id, p).padding(20.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).background(p.ivory, CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(course.department.ifBlank { "课程空间" }, Modifier.weight(1f),
+                color = p.ivory, style = MaterialTheme.typography.labelMedium)
+            if (progress != null) StudyProgressRing(progress, p.ivory, Color.White.copy(alpha = .2f))
+        }
+        Text(course.fullName.ifBlank { course.name }, style = MaterialTheme.typography.titleLarge,
+            color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val byline = listOfNotNull(
+            course.instructors.joinToString("、").takeIf { it.isNotBlank() }?.let { "主讲：$it" },
+            course.code.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        if (byline.isNotBlank()) Text(byline, style = MaterialTheme.typography.bodySmall,
+            color = p.ivory.copy(alpha = .92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 private fun StudyProgressRing(
     progress: Int,
     color: Color,
     trackColor: Color,
 ) {
-    val p = LocalLiteColors.current
     val pct = progress.coerceIn(0, 100)
+    val fill = remember { Animatable(0f) }
+    LaunchedEffect(pct) { fill.animateTo(pct / 100f, tween(600)) }
     Box(
         modifier = Modifier.size(56.dp),
         contentAlignment = Alignment.Center,
@@ -1066,7 +1111,7 @@ private fun StudyProgressRing(
                 drawArc(
                     color = color,
                     startAngle = -90f,
-                    sweepAngle = 360f * (pct / 100f),
+                    sweepAngle = 360f * fill.value,
                     useCenter = false,
                     style = Stroke(width = strokeW, cap = StrokeCap.Round),
                 )
@@ -1074,8 +1119,9 @@ private fun StudyProgressRing(
         }
         Text(
             text = "$pct%",
-            color = p.ink,
-            fontSize = 13.sp,
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -1096,7 +1142,7 @@ private fun HeroStatColumn(
         Text(
             text = value,
             color = valueColor,
-            fontSize = 15.sp,
+            style = MaterialTheme.typography.displaySmall.copy(fontSize = 20.sp, lineHeight = 26.sp),
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(2.dp))
@@ -1115,20 +1161,16 @@ private fun BentoNavTile(
     countText: String,
     icon: LiteIcon,
     selected: Boolean,
-    hasLiveDot: Boolean = false,
     modifier: Modifier = Modifier,
+    hasLiveDot: Boolean = false,
     onClick: () -> Unit,
 ) {
     val p = LocalLiteColors.current
     val shape = RoundedCornerShape(16.dp)
     Surface(
-        modifier = modifier.springClickable(onClick = onClick),
+        modifier = modifier.springClickable(scaleTarget = .98f, onClick = onClick),
         shape = shape,
-        color = if (selected) p.primarySoft else p.card,
-        border = BorderStroke(
-            width = if (selected) 1.25.dp else 0.75.dp,
-            color = if (selected) p.primary.copy(alpha = 0.7f) else p.line,
-        ),
+        color = Color.Transparent,
     ) {
         Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp)) {
             Row(
@@ -1136,26 +1178,10 @@ private fun BentoNavTile(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) p.primary else p.cardAlt),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    LiteIconView(
-                        icon = icon,
-                        tint = if (selected) p.onPrimary else p.ink2,
-                        size = 15.dp,
-                    )
-                }
+                LiteIconView(icon, if (selected) p.primary else p.ink2, size = 20.dp)
                 if (hasLiveDot) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(p.signal),
-                    )
+                    if (icon == LiteIcon.Attendance) SignalDot()
+                    else Box(Modifier.size(6.dp).background(p.accent, CircleShape))
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1216,7 +1242,6 @@ private fun SectionEmptyBox(icon: LiteIcon, text: String) {
                 modifier = Modifier.size(44.dp),
                 shape = CircleShape,
                 color = p.cardAlt,
-                border = BorderStroke(0.75.dp, p.line),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     LiteIconView(icon, tint = p.ink3, size = 20.dp)
@@ -1377,8 +1402,8 @@ private fun InteractionRowCard(interaction: InteractionItem, onClick: () -> Unit
     val p = LocalLiteColors.current
     val s = interaction.status.lowercase()
     val live = s == "start" || s == "in_progress" || s == "ongoing"
-    val fg = if (live) p.signal else p.ink2
-    val bg = if (live) p.signalSoft else p.cardAlt
+    val fg = if (live) p.accent else p.ink2
+    val bg = if (live) p.accentSoft else p.cardAlt
     GlassCard(onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -1402,8 +1427,8 @@ private fun InteractionRowCard(interaction: InteractionItem, onClick: () -> Unit
                     GlassBadge(Fmt.interactionTypeLabel(interaction.type), p.ink2, p.cardAlt)
                     GlassBadge(
                         text = Fmt.interactionStatusLabel(interaction.status),
-                        fg = if (live) p.signal else p.ink3,
-                        bg = if (live) p.signalSoft else p.cardAlt,
+                        fg = if (live) p.accent else p.ink3,
+                        bg = if (live) p.accentSoft else p.cardAlt,
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -1461,7 +1486,7 @@ private fun AttendanceStatsCard(
                 StatChip("已签到", onCall, p.ok, p.okSoft, Modifier.weight(1f))
                 StatChip("迟到", late, p.amber, p.amberSoft, Modifier.weight(1f))
                 StatChip("请假", leave, p.accent, p.accentSoft, Modifier.weight(1f))
-                StatChip("缺勤", absent, p.signal, p.signalSoft, Modifier.weight(1f))
+                StatChip("缺勤", absent, p.amber, p.amberSoft, Modifier.weight(1f))
             }
         }
     }
@@ -1495,7 +1520,7 @@ private fun RollcallHistoryCard(r: RollcallItem) {
         Fmt.AttendanceBucket.ON_CALL -> p.ok
         Fmt.AttendanceBucket.LATE -> p.amber
         Fmt.AttendanceBucket.LEAVE -> p.accent
-        Fmt.AttendanceBucket.ABSENT -> p.signal
+        Fmt.AttendanceBucket.ABSENT -> p.amber
         Fmt.AttendanceBucket.IN_PROGRESS -> p.primary
         Fmt.AttendanceBucket.OTHER -> p.ink3
     }
@@ -1503,7 +1528,7 @@ private fun RollcallHistoryCard(r: RollcallItem) {
         Fmt.AttendanceBucket.ON_CALL -> p.okSoft
         Fmt.AttendanceBucket.LATE -> p.amberSoft
         Fmt.AttendanceBucket.LEAVE -> p.accentSoft
-        Fmt.AttendanceBucket.ABSENT -> p.signalSoft
+        Fmt.AttendanceBucket.ABSENT -> p.amberSoft
         Fmt.AttendanceBucket.IN_PROGRESS -> p.primarySoft
         Fmt.AttendanceBucket.OTHER -> p.cardAlt
     }
@@ -1551,36 +1576,43 @@ private fun ActivityRowCard(act: ActivityItem, onClick: () -> Unit) {
     val p = LocalLiteColors.current
     val (fg, bg) = when (act.type) {
         "homework" -> p.primary to p.primarySoft
-        "material" -> p.accent to p.accentSoft
+        "material", "online_video" -> p.accent to p.accentSoft
         else -> p.ink2 to p.cardAlt
     }
-    val rem = remember(act.deadline) { Fmt.remaining(act.deadline) }
+    val rem = remember(act.deadline, minuteClock()) { Fmt.remaining(act.deadline) }
     GlassCard(onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(Modifier.size(36.dp).background(bg, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                val icon = when (act.type) {
+                    "homework" -> LiteIcon.Task
+                    "material" -> LiteIcon.Folder
+                    "online_video" -> LiteIcon.Preview
+                    "exam" -> LiteIcon.Exam
+                    "forum" -> LiteIcon.Forum
+                    "questionnaire" -> LiteIcon.Poll
+                    "web_link" -> LiteIcon.External
+                    else -> LiteIcon.Book
+                }
+                LiteIconView(icon, fg, size = 18.dp)
+            }
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlassBadge(
-                        text = Fmt.activityTypeLabel(act.type),
-                        fg = fg,
-                        bg = bg,
-                    )
+                    Text(Fmt.activityTypeLabel(act.type), style = MaterialTheme.typography.labelMedium, color = p.ink2)
                     if (act.uploads.isNotEmpty()) {
-                        GlassBadge("${act.uploads.size} 附件", p.ink2, p.cardAlt)
+                        LiteIconView(LiteIcon.Clip, p.ink3, size = 14.dp)
+                        Text(act.uploads.size.toString(), style = MaterialTheme.typography.bodySmall, color = p.ink3)
                     }
                     if (act.isClosed) {
                         GlassBadge("已截止", p.ink3, p.cardAlt)
-                    } else if (rem != null && !rem.overdue) {
-                        GlassBadge(
-                            text = rem.text,
-                            fg = if (rem.urgent) p.signal else p.ink2,
-                            bg = if (rem.urgent) p.signalSoft else p.cardAlt,
-                        )
+                    } else if (rem != null) {
+                        DeadlineBadge(rem)
                     }
                 }
                 Spacer(Modifier.height(7.dp))

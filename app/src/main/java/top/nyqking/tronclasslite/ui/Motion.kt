@@ -1,9 +1,10 @@
 package top.nyqking.tronclasslite.ui
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -11,6 +12,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,17 +25,24 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -51,34 +60,47 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sign
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 课表同款不对称弹簧按压：按下干脆、松手欠阻尼 Q 弹回弹，并支持轻触觉反馈。
@@ -87,6 +109,7 @@ fun Modifier.springClickable(
     enabled: Boolean = true,
     scaleTarget: Float = 0.958f,
     haptic: Boolean = true,
+    pressedColor: Color = Color.Transparent,
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
@@ -105,6 +128,10 @@ fun Modifier.springClickable(
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+        }
+        .drawWithContent {
+            drawContent()
+            if (pressed && enabled) drawRect(pressedColor)
         }
         .clickable(
             interactionSource = interaction,
@@ -257,8 +284,9 @@ fun LiteElasticCard(
 ) {
     val state = LocalLiteElasticScroll.current
     val safeCount = totalCount.coerceAtLeast(1)
-    val clampedIdx = index.coerceIn(0, safeCount - 1)
-    val fromBottom = (safeCount - 1 - clampedIdx).coerceAtLeast(0)
+    // Bound displacement on long lists so far-away rows cannot overshoot the viewport.
+    val clampedIdx = index.coerceIn(0, safeCount - 1).coerceAtMost(8)
+    val fromBottom = (safeCount - 1 - index).coerceIn(0, 8)
 
     val pull = state?.overscrollY ?: 0f
     val impulse = state?.scrollImpulse ?: 0f
@@ -464,65 +492,194 @@ fun InteractiveSwipeBackContainer(
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    radius: Dp = 18.dp,
+    radius: Dp = LiteSize.card,
     onClick: (() -> Unit)? = null,
+    glow: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val p = LocalLiteColors.current
     val shape = RoundedCornerShape(radius)
-    val base = if (onClick != null) modifier.springClickable(onClick = onClick) else modifier
-
+    val base = if (onClick == null) modifier else modifier.clip(shape).springClickable(
+        scaleTarget = .98f, pressedColor = p.ink.copy(alpha = if (p.dark) .04f else .03f), onClick = onClick,
+    )
     Surface(
-        modifier = base.shadow(
-            elevation = if (p.dark) 8.dp else 6.dp,
-            shape = shape,
-            ambientColor = if (p.dark) Color.Black.copy(alpha = 0.42f) else Color(0x1C463214),
-            spotColor = if (p.dark) Color.Black.copy(alpha = 0.42f) else Color(0x14463214),
-        ),
+        modifier = base,
         shape = shape,
         color = p.card,
-        border = BorderStroke(0.75.dp, p.line),
-    ) {
-        Column(content = content)
-    }
-}
-
-@Composable
-fun SpotCard(
-    modifier: Modifier = Modifier,
-    radius: Dp = 20.dp,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val p = LocalLiteColors.current
-    val shape = RoundedCornerShape(radius)
-    val base = if (onClick != null) modifier.springClickable(onClick = onClick) else modifier
-
-    Surface(
-        modifier = base.shadow(
-            elevation = if (p.dark) 12.dp else 10.dp,
-            shape = shape,
-            ambientColor = p.spot.copy(alpha = 0.28f),
-            spotColor = p.spot.copy(alpha = 0.24f),
-        ),
-        shape = shape,
-        color = Color.Transparent,
-        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+        border = if (p.dark) BorderStroke(.5.dp, p.paperEdge) else null,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(p.spot, p.spotEnd))),
+            modifier = if (!glow) Modifier else Modifier.drawBehind {
+                drawRect(Brush.radialGradient(
+                    listOf(p.signalGlow, Color.Transparent), Offset(size.width, 0f), size.width * .74f,
+                ))
+            },
             content = content,
         )
     }
 }
 
 @Composable
+fun SpotCard(
+    modifier: Modifier = Modifier,
+    radius: Dp = LiteSize.hero,
+    onClick: (() -> Unit)? = null,
+    glow: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) = GlassCard(modifier.fillMaxWidth(), radius, onClick, glow, content)
+
+@Composable
+internal fun SignalDot(size: Dp = 6.dp) {
+    val color = LocalLiteColors.current.signal
+    val pulse by rememberInfiniteTransition(label = "live").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1600, easing = CubicBezierEasing(0f, 0f, .2f, 1f))),
+        label = "pulse",
+    )
+    Canvas(Modifier.size(size)) {
+        drawCircle(color.copy(alpha = .55f * (1f - pulse)), this.size.width * (.5f + .8f * pulse))
+        drawCircle(color)
+    }
+}
+
+@Composable
+internal fun SkeletonBlock(modifier: Modifier, radius: Dp = LiteSize.card) {
+    val p = LocalLiteColors.current
+    val phase by rememberInfiniteTransition(label = "loading").animateFloat(
+        -1f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "shimmer",
+    )
+    Box(modifier.clip(RoundedCornerShape(radius)).background(p.cardAlt).drawBehind {
+        val x = phase * size.width
+        val shine = Color.White.copy(alpha = if (p.dark) .06f else .55f)
+        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, shine, Color.Transparent), x, x + size.width))
+    })
+}
+
+@Composable
+internal fun LoadingPaper() {
+    Column(Modifier.fillMaxWidth().padding(LiteSize.page), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(5) { SkeletonBlock(Modifier.fillMaxWidth().height(if (it == 0) 156.dp else 72.dp)) }
+    }
+}
+
+// Record only the scrolling pager. The two small glass panes sample that layer,
+// so the blur never includes their own labels, icons or touch feedback.
+private class GlassBackdrop(val layer: GraphicsLayer) {
+    var origin by mutableStateOf(Offset.Zero)
+}
+
+private val LocalBackdrop = compositionLocalOf<GlassBackdrop?> { null }
+
+@Composable
+internal fun HomeSurface(content: @Composable BoxScope.(Modifier) -> Unit) {
+    val p = LocalLiteColors.current
+    val backdrop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val layer = rememberGraphicsLayer()
+        remember(layer) { GlassBackdrop(layer) }
+    } else null
+    val capture = if (backdrop == null) Modifier else Modifier
+        .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
+        .drawWithContent {
+            backdrop.layer.record { this@drawWithContent.drawContent() }
+            drawLayer(backdrop.layer)
+        }
+    CompositionLocalProvider(LocalBackdrop provides backdrop) {
+        Box(Modifier.fillMaxSize()) {
+            content(capture)
+            Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .windowInsetsBottomHeight(WindowInsets.navigationBars).background(p.canvas.copy(alpha = .84f)))
+        }
+    }
+}
+
+@Composable
+internal fun BoxScope.GlassBackdropPane() {
+    val backdrop = LocalBackdrop.current
+    if (backdrop == null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Spacer(Modifier.matchParentSize().background(LocalLiteColors.current.card.copy(alpha = .62f)))
+        }
+        return
+    }
+    var position by remember { mutableStateOf(Offset.Zero) }
+    Spacer(
+        Modifier.matchParentSize()
+            .onGloballyPositioned { position = it.positionInRoot() }
+            .blur(24.dp)
+            .drawBehind {
+                val delta = backdrop.origin - position
+                translate(delta.x, delta.y) { drawLayer(backdrop.layer) }
+            },
+    )
+}
+
+@Composable
+internal fun homePadding(): PaddingValues = PaddingValues(
+    start = LiteSize.page, end = LiteSize.page,
+    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + LiteSize.bar + LiteSize.gap,
+    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + LiteSize.dock + 28.dp,
+)
+
+// One mounted layout. Reversing during exit resumes from the current opacity.
+// The entry clock is shared by all rows, so scrolling never restarts a card animation.
+@Stable
+internal class CourseLayoutMotion(initialGrid: Boolean) {
+    var grid by mutableStateOf(initialGrid)
+        private set
+    private val exit = Animatable(0f)
+    private val elapsed = Animatable(245f)
+
+    suspend fun select(target: Boolean) {
+        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
+            grid = target
+            exit.snapTo(0f)
+            elapsed.snapTo(245f)
+            return
+        }
+        val leaving = target != grid
+        val distance = if (leaving) 1f - exit.value else exit.value
+        if (distance > 0f) {
+            exit.animateTo(if (leaving) 1f else 0f, tween((120 * distance).toInt(), easing = FastOutLinearInEasing))
+        }
+        if (leaving) {
+            elapsed.snapTo(0f)
+            grid = target
+            exit.snapTo(0f)
+        }
+        if (elapsed.value < 245f) {
+            elapsed.animateTo(245f, tween((245f - elapsed.value).toInt(), easing = LinearEasing))
+        }
+    }
+
+    val exitFraction: Float get() = exit.value
+
+    fun entryFraction(row: Int): Float {
+        val t = ((elapsed.value - row.coerceIn(0, 4) * 10) / 205f).coerceIn(0f, 1f)
+        val position = t * CourseEntry.lastIndex
+        val index = position.toInt().coerceAtMost(CourseEntry.lastIndex - 1)
+        return CourseEntry[index] + (CourseEntry[index + 1] - CourseEntry[index]) * (position - index)
+    }
+}
+
+// Samples of the simulator's normalized --ease-pager spring, including its small overshoot.
+private val CourseEntry = floatArrayOf(
+    0f, .038f, .131f, .253f, .385f, .514f, .631f, .733f, .817f, .885f, .936f, .974f, 1f,
+    1.017f, 1.027f, 1.031f, 1.031f, 1.03f, 1.026f, 1.022f, 1.018f, 1.014f, 1.011f, 1.007f, 1f,
+)
+
+internal fun Modifier.courseCard(motion: CourseLayoutMotion, row: Int) = graphicsLayer {
+    val progress = motion.entryFraction(row)
+    alpha = progress.coerceIn(0f, 1f) * (1f - motion.exitFraction)
+    translationY = (1f - progress) * 7.dp.toPx()
+    scaleX = 1f - .016f * motion.exitFraction
+    scaleY = scaleX
+}
+
+@Composable
 fun SectionLabel(
     title: String,
-    trailing: String? = null,
     modifier: Modifier = Modifier,
+    trailing: String? = null,
+    urgent: Boolean = false,
 ) {
     val p = LocalLiteColors.current
     Row(
@@ -532,15 +689,19 @@ fun SectionLabel(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (urgent) {
+            Box(Modifier.size(6.dp).background(p.signal, CircleShape))
+            Spacer(Modifier.width(6.dp))
+        }
         Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
+            text = title, modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
             color = p.ink2,
         )
         if (!trailing.isNullOrBlank()) {
             Text(
                 text = trailing,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = p.ink3,
             )
         }
@@ -553,20 +714,18 @@ fun GlassBadge(
     fg: Color,
     bg: Color,
     modifier: Modifier = Modifier,
+    live: Boolean = false,
 ) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(bg)
-            .padding(horizontal = 8.5.dp, vertical = 3.dp),
+    Row(
+        modifier = modifier.background(bg, CircleShape).heightIn(min = 22.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = text,
-            color = fg,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+        if (live) {
+            SignalDot()
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(text, color = fg, style = MaterialTheme.typography.labelMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -575,74 +734,52 @@ fun GlassTopBar(
     title: String,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
+    scrolled: Boolean = false,
+    status: Color? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val p = LocalLiteColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(p.glassTop, p.glassBottom),
-                ),
-            )
-            .statusBarsPadding(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    val rule by animateFloatAsState(if (scrolled) 1f else 0f, tween(160), label = "bar_rule")
+    Box {
+        GlassBackdropPane()
+        Column(
+            modifier = Modifier.fillMaxWidth().background(p.glass).statusBarsPadding().drawBehind {
+                drawLine(p.line.copy(alpha = p.line.alpha * rule), Offset(0f, size.height),
+                    Offset(size.width, size.height), 1.dp.toPx())
+            },
         ) {
-            if (onBack != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = p.card.copy(alpha = 0.84f),
-                    border = BorderStroke(0.75.dp, p.line),
-                    modifier = Modifier
-                        .size(36.dp)
-                        .springClickable(scaleTarget = 0.9f, onClick = onBack),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        LiteIconView(LiteIcon.Back, tint = p.ink, size = 18.dp)
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = LiteSize.bar)
+                    .padding(start = if (onBack == null) 20.dp else 8.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    GlassIconButton(LiteIcon.Back, onBack)
+                    Spacer(Modifier.width(4.dp))
                 }
-                Spacer(Modifier.size(10.dp))
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = p.ink,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subtitle.isNullOrBlank()) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = subtitle,
-                        color = p.ink3,
-                        fontSize = 11.5.sp,
+                        text = title,
+                        color = p.ink,
+                        style = if (onBack == null) MaterialTheme.typography.headlineSmall
+                            else MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!subtitle.isNullOrBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (status != null) {
+                                Box(Modifier.size(6.dp).background(status, CircleShape))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.ink2,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically, content = actions)
             }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = actions,
-            )
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.6.dp)
-                .background(p.line),
-        )
     }
 }
 
@@ -650,43 +787,35 @@ fun GlassTopBar(
 fun GlassIconButton(
     icon: LiteIcon,
     onClick: () -> Unit,
-    tint: Color = LocalLiteColors.current.ink,
-    bg: Color = LocalLiteColors.current.card.copy(alpha = 0.84f),
-    spinning: Boolean = false,
     modifier: Modifier = Modifier,
+    tint: Color = LocalLiteColors.current.ink,
+    bg: Color = Color.Transparent,
+    spinning: Boolean = false,
 ) {
     val p = LocalLiteColors.current
-    val spinTransition = rememberInfiniteTransition(label = "icon_spin")
-    val spinDeg by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "icon_spin_deg",
-    )
-
-    Surface(
-        modifier = modifier
-            .size(36.dp)
-            .springClickable(scaleTarget = 0.9f, onClick = onClick),
-        shape = CircleShape,
-        color = bg,
-        border = BorderStroke(0.75.dp, p.line),
+    val spin = if (spinning) rememberInfiniteTransition(label = "refresh").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "spin",
+    ) else null
+    val description = when (icon) {
+        LiteIcon.Back -> "返回"
+        LiteIcon.Scan -> "扫一扫"
+        LiteIcon.Refresh -> "刷新"
+        LiteIcon.Settings -> "设置"
+        LiteIcon.Close -> "关闭"
+        LiteIcon.Download -> "下载"
+        LiteIcon.External -> "打开网页版"
+        LiteIcon.Plus -> "新增"
+        LiteIcon.Torch -> "手电筒"
+        LiteIcon.School -> "选择学校"
+        else -> null
+    }
+    Box(
+        modifier.size(44.dp).padding(2.dp).clip(CircleShape).background(bg)
+            .semantics { if (description != null) contentDescription = description }
+            .springClickable(scaleTarget = .9f, pressedColor = p.cardAlt.copy(alpha = .55f), onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            LiteIconView(
-                icon = icon,
-                tint = tint,
-                size = 18.dp,
-                modifier = if (spinning) {
-                    Modifier.graphicsLayer { rotationZ = spinDeg }
-                } else {
-                    Modifier
-                },
-            )
-        }
+        LiteIconView(icon, tint, size = 20.dp, modifier = Modifier.graphicsLayer { rotationZ = spin?.value ?: 0f })
     }
 }
 
@@ -707,10 +836,9 @@ fun EmptyPlaceholder(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Surface(
-                modifier = Modifier.size(56.dp),
+                modifier = Modifier.size(64.dp),
                 shape = CircleShape,
-                color = p.card,
-                border = BorderStroke(0.75.dp, p.line),
+                color = p.primarySoft,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     LiteIconView(icon, tint = p.primary, size = 24.dp)
@@ -719,7 +847,7 @@ fun EmptyPlaceholder(
             Spacer(Modifier.height(14.dp))
             Text(title, style = MaterialTheme.typography.titleMedium, color = p.ink)
             Spacer(Modifier.height(4.dp))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.ink3)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = p.ink2, textAlign = TextAlign.Center)
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(14.dp))
                 Box(

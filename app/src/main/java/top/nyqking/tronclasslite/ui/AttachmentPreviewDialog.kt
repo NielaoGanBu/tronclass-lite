@@ -12,7 +12,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -82,6 +81,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.core.graphics.createBitmap
+import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -91,10 +95,6 @@ import kotlinx.coroutines.withContext
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.PreviewSource
 import top.nyqking.tronclasslite.data.UploadFile
-import java.io.File
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.hypot
 
 /**
  * 通用附件行：图片附件自带内联缩略图预览，全部附件均支持「在线预览」与「下载并打开」。
@@ -116,21 +116,26 @@ fun AttachmentRow(
     val ext = remember(file.name) { file.name.substringAfterLast('.', "").lowercase() }
     val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp") ||
         file.type.equals("image", ignoreCase = true)
+    var loadingThumb by remember(file.id, file.referenceId) { mutableStateOf(isImage) }
     var thumbBitmap by remember(file.id, file.referenceId) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(isImage, file.id, file.referenceId) {
         if (isImage) {
             thumbBitmap = app.api.fetchBitmap(app.api.attachmentBlobUrl(file))
+            loadingThumb = false
         }
     }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = p.cardAlt,
-        border = BorderStroke(0.75.dp, p.line),
+        color = p.card,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            if (loadingThumb) {
+                SkeletonBlock(Modifier.fillMaxWidth().height(160.dp), 12.dp)
+                Spacer(Modifier.height(12.dp))
+            }
             if (isImage && thumbBitmap != null) {
                 val bmp = thumbBitmap!!
                 val ratio = (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.6f, 2.2f)
@@ -153,14 +158,15 @@ fun AttachmentRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(p.primarySoft),
+                        .size(36.dp, 44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.cardAlt),
                     contentAlignment = Alignment.Center,
                 ) {
-                    LiteIconView(if (isImage) LiteIcon.Preview else LiteIcon.Clip, tint = p.primary, size = 18.dp)
+                    if (isImage || ext.isBlank()) LiteIconView(if (isImage) LiteIcon.Preview else LiteIcon.Clip, p.ink2, size = 18.dp)
+                    else Text(ext.take(4).uppercase(Locale.ROOT), color = p.ink2, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                 }
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = file.name,
@@ -186,13 +192,13 @@ fun AttachmentRow(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(p.primarySoft)
+                        .background(p.cardAlt)
                         .springClickable(onClick = onPreview)
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        LiteIconView(LiteIcon.Preview, tint = p.primary, size = 15.dp)
+                        LiteIconView(LiteIcon.Preview, tint = p.primary, size = 16.dp)
                         Spacer(Modifier.width(5.dp))
                         Text("预览", color = p.primary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -202,7 +208,7 @@ fun AttachmentRow(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(p.primary)
+                        .background(p.primarySoft)
                         .springClickable(enabled = !downloading) {
                             downloading = true
                             progress = 0f
@@ -221,11 +227,11 @@ fun AttachmentRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        LiteIconView(LiteIcon.Download, tint = p.onPrimary, size = 15.dp)
+                        LiteIconView(LiteIcon.Download, tint = p.primary, size = 16.dp)
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = if (downloading) "${(progress * 100).toInt()}%" else "下载并打开",
-                            color = p.onPrimary,
+                            color = p.primary,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -311,7 +317,7 @@ fun AttachmentPreviewDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Column(
             modifier = Modifier
@@ -608,7 +614,7 @@ private fun NativePdfViewer(pdfFile: File) {
                                         val ratio = (page.width.toFloat() / page.height.toFloat()).coerceIn(0.4f, 2.2f)
                                         val targetW = 1600
                                         val targetH = (targetW / ratio).toInt().coerceAtLeast(200)
-                                        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                                        val out = createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                                         out.eraseColor(android.graphics.Color.WHITE)
                                         page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                         ratio to out
@@ -654,7 +660,7 @@ private fun NativePdfViewer(pdfFile: File) {
         if (pageCount > 0) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.68f),
+                color = Color(0xC0111827),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 18.dp),
@@ -667,8 +673,7 @@ private fun NativePdfViewer(pdfFile: File) {
                     Text(
                         text = "$currentPage / $pageCount",
                         color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelMedium,
                     )
                     Box(
                         modifier = Modifier
@@ -684,17 +689,16 @@ private fun NativePdfViewer(pdfFile: File) {
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { animateZoomTo((scale - 0.5f).coerceAtLeast(1f)) }
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                     Text(
                         text = "${"%.1f".format(Locale.US, scale)}x",
                         color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { animateZoomTo(1f) }
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                     Text(
                         text = "＋",
@@ -704,7 +708,7 @@ private fun NativePdfViewer(pdfFile: File) {
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable { animateZoomTo((scale + 0.5f).coerceAtMost(3.5f)) }
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
             }
@@ -901,8 +905,7 @@ private fun ZoomableImageViewer(bitmap: Bitmap) {
                     Text(
                         text = "${"%.1f".format(Locale.US, scale)}x · 点按复位",
                         color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
@@ -950,8 +953,7 @@ fun RichContentView(
                 is Fmt.RichBlock.Text -> {
                     Text(
                         text = block.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        lineHeight = 23.sp,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = p.ink,
                     )
                 }
@@ -1069,7 +1071,7 @@ fun InlineImageViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Column(
             modifier = Modifier

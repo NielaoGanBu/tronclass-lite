@@ -3,7 +3,6 @@ package top.nyqking.tronclasslite.ui
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -11,7 +10,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,11 +27,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -44,8 +43,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,13 +53,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.ForumCategoryItem
@@ -129,9 +128,7 @@ fun ForumCategoryScreen(
 
         when {
             loading && topics.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = p.primary)
-                }
+                LoadingPaper()
             }
 
             errMsg != null && topics.isEmpty() -> {
@@ -183,14 +180,16 @@ fun ForumCategoryScreen(
         ModalBottomSheet(
             onDismissRequest = { if (!posting) showCreateSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = p.card,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = p.raised,
+            scrimColor = p.scrim,
+            shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -273,20 +272,22 @@ private fun ForumTopicCard(topic: ForumTopicItem, onClick: () -> Unit) {
                 Spacer(Modifier.height(5.dp))
                 Text(
                     text = excerpt,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = p.ink2,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassBadge("${topic.replyCount} 回复", p.primary, p.primarySoft)
-                GlassBadge(
-                    text = "赞 ${topic.likeCount}",
-                    fg = if (topic.liked) p.signal else p.ink2,
-                    bg = if (topic.liked) p.signalSoft else p.cardAlt,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LiteIconView(LiteIcon.Forum, p.ink3, size = 16.dp)
+                Spacer(Modifier.width(4.dp))
+                Text("${topic.replyCount} 回复", style = MaterialTheme.typography.bodySmall, color = p.ink3)
+                Spacer(Modifier.width(16.dp))
+                val tint = if (topic.liked) p.primary else p.ink3
+                LiteIconView(LiteIcon.Heart, tint, size = 16.dp)
+                Spacer(Modifier.width(4.dp))
+                Text("赞 ${topic.likeCount}", style = MaterialTheme.typography.bodySmall, color = tint)
             }
         }
     }
@@ -359,8 +360,14 @@ fun TopicDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "topic_body") {
-                    GlassCard {
+                    GlassCard(radius = LiteSize.hero) {
                         Column(modifier = Modifier.padding(18.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CourseGlyph(courseId, courseName, 28.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text(courseName, color = p.ink2, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Spacer(Modifier.height(12.dp))
                             Text(topic.title, style = MaterialTheme.typography.titleLarge, color = p.ink)
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -405,7 +412,7 @@ fun TopicDetailScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(if (topic.liked) p.signalSoft else p.cardAlt)
+                                        .background(if (topic.liked) p.primarySoft else p.cardAlt)
                                         .springClickable {
                                             val oldLiked = topic.liked
                                             val oldCount = topic.likeCount
@@ -426,13 +433,13 @@ fun TopicDetailScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         LiteIconView(
                                             icon = LiteIcon.Heart,
-                                            tint = if (topic.liked) p.signal else p.ink2,
+                                            tint = if (topic.liked) p.primary else p.ink2,
                                             size = 15.dp,
                                         )
                                         Spacer(Modifier.width(5.dp))
                                         Text(
                                             text = if (topic.likeCount > 0) "赞 ${topic.likeCount}" else "点赞",
-                                            color = if (topic.liked) p.signal else p.ink2,
+                                            color = if (topic.liked) p.primary else p.ink2,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                         )
@@ -503,11 +510,11 @@ fun TopicDetailScreen(
         }
 
         Surface(
-            color = p.card,
-            shadowElevation = 8.dp,
+            color = p.glass,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding(),
+                .navigationBarsPadding().imePadding(),
         ) {
             Row(
                 modifier = Modifier
@@ -621,7 +628,7 @@ fun WebPortalScreen(
                     icon = LiteIcon.External,
                     onClick = {
                         runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                         }
                     },
                 )
