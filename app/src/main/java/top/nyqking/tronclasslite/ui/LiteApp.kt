@@ -926,6 +926,8 @@ fun TronClassLiteRoot(store: Store) {
                         }
                     }
 
+                    AccountDiagnostics(app)
+
                     Text("外观主题", style = MaterialTheme.typography.titleSmall, color = p.ink)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -967,13 +969,13 @@ fun TronClassLiteRoot(store: Store) {
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "畅课 Lite v${BuildConfig.VERSION_NAME}",
+                                        text = "畅课 Lite v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = p.ink,
                                     )
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = app.lastUpdateStatus ?: "Build ${BuildConfig.VERSION_CODE} · 点击检查最新版",
+                                        text = app.lastUpdateStatus ?: "点击检查最新版",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (app.availableUpdate != null) p.accent else p.ink3,
                                     )
