@@ -23,7 +23,13 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.UUID
+
+internal fun standardHeaders(language: String = Locale.getDefault().toLanguageTag()) = mapOf(
+    "X-Requested-With" to "XMLHttpRequest",
+    "Accept-Language" to language.ifBlank { "zh-CN" },
+)
 
 class SessionExpiredException : Exception("学校登录已过期，请重新登录")
 class ApiException(message: String) : Exception(message)
@@ -76,6 +82,7 @@ class TronClassApi(private val store: Store) {
             conn.readTimeout = readTimeoutMs
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", UA)
+            standardHeaders().forEach(conn::setRequestProperty)
             conn.setRequestProperty("Accept", imageAccept ?: "application/json, text/plain, */*")
             if (imageAccept != null && firstParty) conn.setRequestProperty("Referer", "$site/")
             if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
