@@ -115,6 +115,17 @@ import top.nyqking.tronclasslite.data.UpdateCheckResult
 import top.nyqking.tronclasslite.data.UserInfo
 import top.nyqking.tronclasslite.data.refreshError
 
+/** Re-evaluate the latest notification after session verification or update dismissal. */
+internal class RollcallNavigation {
+    private var consumed = 0
+
+    fun consume(request: Int, signedIn: Boolean, updateVisible: Boolean): Boolean {
+        if (request <= consumed || !signedIn || updateVisible) return false
+        consumed = request
+        return true
+    }
+}
+
 sealed interface Route {
     data object Home : Route
     data class CoursePage(val course: Course, val originGrid: Boolean? = null) : Route
@@ -586,11 +597,12 @@ fun TronClassLiteRoot(store: Store, rollcallRequest: Int = 0) {
         var showSettings by remember(app.user) { mutableStateOf(false) }
         var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
 
-        LaunchedEffect(rollcallRequest) {
-            if (rollcallRequest > 0 && app.user != null) {
+        val navigation = remember { RollcallNavigation() }
+        val updateVisible = app.showUpdateSheet && app.availableUpdate != null
+        LaunchedEffect(rollcallRequest, app.user, updateVisible) {
+            if (navigation.consume(rollcallRequest, app.user != null, updateVisible)) {
                 showSettings = false
                 showUpdateSourceDialog = false
-                app.showUpdateSheet = false
                 app.jumpToRollcallTab()
             }
         }

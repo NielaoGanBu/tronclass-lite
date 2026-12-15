@@ -23,6 +23,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -32,6 +33,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,9 +66,13 @@ fun UpdateModalSheet(
     var downloadedApk by remember(info) { mutableStateOf<File?>(null) }
     var errMsg by remember(info) { mutableStateOf<String?>(null) }
 
+    val canDismiss by rememberUpdatedState(!downloading && !info.force)
     ModalBottomSheet(
-        onDismissRequest = { if (!downloading && !info.force) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = { if (canDismiss) onDismiss() },
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden || canDismiss },
+        ),
         containerColor = p.raised,
         scrimColor = p.scrim,
         shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
