@@ -1,7 +1,6 @@
 package top.nyqking.tronclasslite.ui
 
 import android.Manifest
-import android.location.Location
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -84,12 +83,15 @@ import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.BeaconScanner
 import top.nyqking.tronclasslite.data.Fmt
+import top.nyqking.tronclasslite.data.LocationProblem
+import top.nyqking.tronclasslite.data.LocationResult
 import top.nyqking.tronclasslite.data.Locator
-import top.nyqking.tronclasslite.data.RadarFix
 import top.nyqking.tronclasslite.data.RollcallItem
 import top.nyqking.tronclasslite.data.RollcallKind
 import top.nyqking.tronclasslite.data.RollcallProtocol
 import top.nyqking.tronclasslite.data.SessionExpiredException
+import top.nyqking.tronclasslite.data.locate
+import top.nyqking.tronclasslite.data.problemFor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -619,8 +621,9 @@ private fun RollcallActionSheet(
     // 雷达定位 & 蓝牙广播状态
     val locator = remember { Locator(context) }
     val beaconScanner = remember { BeaconScanner(context) }
-    var location by remember { mutableStateOf<Location?>(null) }
-    var locating by remember { mutableStateOf(false) }
+    var locationResult by remember(item.id) { mutableStateOf<LocationResult?>(null) }
+    var locationAttempt by remember(item.id) { mutableLongStateOf(0L) }
+    val location = locationResult as? LocationResult.Found
     var beaconHit by remember { mutableStateOf<BeaconScanner.Hit?>(null) }
     var beaconStatus by remember { mutableStateOf("等待教室蓝牙广播…") }
 
@@ -635,7 +638,7 @@ private fun RollcallActionSheet(
     }
 
     // 权限状态：定位是否已获批；蓝牙扫描权限是否已在本弹窗内申请过（拒绝后不再自动重复申请，避免死循环）
-    var locationGranted by remember { mutableStateOf(locator.hasPermission()) }
+    var locationGranted by remember(item.id) { mutableStateOf(locator.hasPermission()) }
     var beaconPermRequested by remember { mutableStateOf(false) }
     var beaconPermDenied by remember { mutableStateOf(false) }
     var permissionRequestInFlight by remember { mutableStateOf(false) }
@@ -653,13 +656,7 @@ private fun RollcallActionSheet(
         permissionRequestInFlight = false
         // 回调里的 useBeacon 是最新值（launcher 回调随重组更新），据此决定后续动作
         locationGranted = locator.hasPermission()
-        if (locationGranted && location == null && !locating) {
-            scope.launch {
-                locating = true
-                location = locator.locate()
-                locating = false
-            }
-        }
+        if (!locationGranted) locationResult = LocationProblem.PERMISSION_REQUIRED
         if (useBeacon) {
             if (beaconScanner.hasPermission()) {
                 beaconPermDenied = false
@@ -681,16 +678,19 @@ private fun RollcallActionSheet(
         permissionLauncher.launch(perms.toTypedArray())
     }
 
-    // 定位只随点名变化启动一次；蓝牙要求变化不重启定位
+    // 仅在弹窗初次出现时自动申请，拒绝后由用户主动重试。
     LaunchedEffect(item.id, item.kind) {
-        if (item.kind != RollcallKind.RADAR) return@LaunchedEffect
-        if (!locator.hasPermission()) {
+        if (item.kind == RollcallKind.RADAR && !locationGranted) {
             requestPermissions(missingPermissions())
-        } else {
-            locating = true
-            location = locator.locate()
-            locating = false
         }
+    }
+
+    // 关闭弹窗、切换点名或重试时自动取消上一轮监听，蓝牙需求变化不重启定位。
+    LaunchedEffect(item.id, item.kind, locationGranted, locationAttempt) {
+        if (item.kind != RollcallKind.RADAR || !locationGranted) return@LaunchedEffect
+        locationResult = null
+        locationResult = locator.locate()
+        if (locationResult == LocationProblem.PERMISSION_REQUIRED) locationGranted = false
     }
 
     // 蓝牙扫描随本场实际提交方式（effectiveUseBeacon）与定位授权状态启停；
@@ -769,14 +769,38 @@ private fun RollcallActionSheet(
                     ) {
                         LiteIconView(LiteIcon.Pin, if (location != null) p.ok else p.primary, size = 18.dp)
                         Text(
-                            text = when {
-                                locating -> "正在获取手机 GPS 位置…"
-                                location != null -> "已定位：精度 ±${location!!.accuracy.toInt()} 米（将自动转 GCJ-02 提交）"
-                                else -> "尚未拿到定位，请确认位置服务与权限已开启"
+                            text = when (val result = locationResult) {
+                                null -> if (locationGranted) "正在获取手机位置…" else "等待定位授权…"
+                                is LocationResult.Found -> {
+                                    val label = if (result.cached) "使用近期定位" else "已定位"
+                                    "$label，精度 ±${result.fix.accuracy.toInt()} 米（将自动转 GCJ-02 提交）"
+                                }
+                                LocationProblem.PERMISSION_REQUIRED -> "未获得定位权限，请授权或在系统设置中允许访问位置。"
+                                LocationProblem.PERMISSION_CHANGED -> "定位权限已更改，请重新定位。"
+                                LocationProblem.DISABLED -> "系统定位服务已关闭，请开启后重新定位。"
+                                LocationProblem.NO_PROVIDER -> "没有可用的定位来源，请检查系统定位设置后重试。"
+                                LocationProblem.TIMEOUT -> "定位超时，请检查网络或移至窗边后重试。"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (location != null) p.ok else p.ink2,
                         )
+                        if (locationResult is LocationProblem) {
+                            OutlinedButton(
+                                enabled = !permissionRequestInFlight && !busy,
+                                onClick = {
+                                    locationGranted = locator.hasPermission()
+                                    if (locationGranted) {
+                                        locationResult = null
+                                        locationAttempt++
+                                    } else {
+                                        locationResult = LocationProblem.PERMISSION_REQUIRED
+                                        requestPermissions(missingPermissions())
+                                    }
+                                },
+                            ) {
+                                Text(if (locationGranted) "重新定位" else "重新申请定位权限", fontSize = 12.5.sp)
+                            }
+                        }
                         LiteIconView(LiteIcon.Bluetooth, if (beaconHit != null) p.ok else p.primary, size = 18.dp)
                         when {
                             detailLoading && !useBeacon -> Text(
@@ -801,7 +825,7 @@ private fun RollcallActionSheet(
                                 }
                             }
                             resolvedUseBeacon == false -> Text(
-                                text = "本场无需教室蓝牙，按普通 GPS 雷达签到",
+                                text = "本场无需教室蓝牙，使用手机定位签到",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = p.ink3,
                             )
@@ -877,6 +901,12 @@ private fun RollcallActionSheet(
             onClick = {
                 if (busy || feedback?.first == true) return@Button
                 if (item.kind == RollcallKind.RADAR) {
+                    val found = location ?: return@Button
+                    locator.problemFor(found.access)?.let { problem ->
+                        locationResult = problem
+                        locationGranted = locator.hasPermission()
+                        return@Button
+                    }
                     RollcallProtocol.radarSubmitBlockReason(useBeacon, app.store.userId)?.let { reason ->
                         feedback = false to reason
                         return@Button
@@ -890,11 +920,10 @@ private fun RollcallActionSheet(
                             RollcallKind.NUMBER -> app.api.answerNumberRollcall(item.id, numberCode)
                             RollcallKind.SELF_REGISTRATION -> app.api.answerSelfRollcall(item.id)
                             RollcallKind.RADAR -> {
-                                val loc = location!!
                                 val hit = beaconHit
                                 app.api.answerRadarRollcall(
                                     rollcallId = item.id,
-                                    fix = loc.toRadarFix(),
+                                    fix = requireNotNull(location).fix,
                                     effectiveUseBeacon = useBeacon,
                                     beaconMessage = hit?.message,
                                     beaconTimestampMs = hit?.timestamp,
@@ -947,10 +976,11 @@ private fun RollcallActionSheet(
             } else Text(
                 text = when {
                     busy -> "正在提交签到…"
+                    item.kind == RollcallKind.RADAR && locationResult is LocationProblem -> "等待重新定位"
                     item.kind == RollcallKind.RADAR && useBeacon && beaconHit == null -> "等待教室蓝牙广播…"
                     item.kind == RollcallKind.RADAR && location == null -> "正在定位…"
                     item.kind == RollcallKind.RADAR && detailLoading -> "正在确认蓝牙要求…"
-                    beaconUnknown && !useBeacon -> "按普通 GPS 提交"
+                    beaconUnknown && !useBeacon -> "按普通定位提交"
                     else -> "确认签到"
                 },
                 fontWeight = FontWeight.SemiBold,
@@ -959,14 +989,3 @@ private fun RollcallActionSheet(
         Spacer(Modifier.height(8.dp))
     }
 }
-
-/** 把系统定位转为雷达提交参数；没有对应传感器值时保留为 null，提交时传 JSON null。 */
-private fun Location.toRadarFix(): RadarFix = RadarFix(
-    latitude = latitude,
-    longitude = longitude,
-    accuracy = accuracy,
-    altitude = if (hasAltitude()) altitude else null,
-    altitudeAccuracy = if (hasVerticalAccuracy()) verticalAccuracyMeters else null,
-    heading = if (hasBearing()) bearing else null,
-    speed = if (hasSpeed()) speed else null,
-)

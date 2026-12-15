@@ -1,75 +1,73 @@
 package top.nyqking.tronclasslite.data
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
+import androidx.core.location.LocationManagerCompat
 
-/**
- * 手机前台单次 GPS/网络定位：拿到原始 WGS-84 坐标，提交前由 GeoCrypto 转换为 GCJ-02。
- */
-class Locator(private val context: Context) {
-    fun hasPermission(): Boolean {
-        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
-        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
-        return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
+/** 前台单次定位。所有系统版本都使用独立的 listener，便于同时竞速和统一注销。 */
+internal class Locator(private val context: Context) : LocationSource {
+    private val manager = context.getSystemService(LocationManager::class.java)
+
+    override fun access(): LocationAccess = when {
+        granted(Manifest.permission.ACCESS_FINE_LOCATION) -> LocationAccess.PRECISE
+        granted(Manifest.permission.ACCESS_COARSE_LOCATION) -> LocationAccess.APPROXIMATE
+        else -> LocationAccess.NONE
     }
 
-    suspend fun locate(timeoutMs: Long = 20_000): Location? {
-        if (!hasPermission()) return null
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        val enabled = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
-        if (enabled.isEmpty()) return null
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-        val fresh = withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine<Result<Location>> { cont ->
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        runCatching { lm.removeUpdates(this) }
-                        if (cont.isActive) cont.resume(Result.success(location))
-                    }
+    fun hasPermission() = access() != LocationAccess.NONE
 
-                    override fun onProviderEnabled(provider: String) = Unit
-                    override fun onProviderDisabled(provider: String) = Unit
-                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-                }
-                val provider = if (LocationManager.GPS_PROVIDER in enabled) {
-                    LocationManager.GPS_PROVIDER
-                } else {
-                    enabled.first()
-                }
-                try {
-                    lm.requestLocationUpdates(provider, 1_000L, 0f, listener, Looper.getMainLooper())
-                } catch (e: SecurityException) {
-                    // A revoked permission must not turn into a timeout and a cached-location fallback.
-                    if (cont.isActive) cont.resume(Result.failure(e))
-                } catch (e: IllegalArgumentException) {
-                    if (cont.isActive) cont.resume(Result.failure(e))
-                }
-                cont.invokeOnCancellation { runCatching { lm.removeUpdates(listener) } }
-            }
+    override fun locationEnabled() = manager?.let(LocationManagerCompat::isLocationEnabled) == true
+
+    override fun fusedProvider(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return LocationManager.FUSED_PROVIDER.takeIf { manager?.allProviders?.contains(it) == true }
+    }
+
+    override fun enabled(provider: String) = manager?.isProviderEnabled(provider) == true
+
+    override fun nowMs() = SystemClock.elapsedRealtime()
+
+    // 由 locate() 在读取缓存和注册前检查权限，竞态撤权由每个来源独立处理。
+    @SuppressLint("MissingPermission")
+    override fun cached(provider: String) = manager?.getLastKnownLocation(provider)?.sample()
+
+    @SuppressLint("MissingPermission")
+    override fun listen(provider: String, receive: (LocationSample?) -> Unit): () -> Unit {
+        val lm = requireNotNull(manager)
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) = receive(location.sample())
+            override fun onProviderDisabled(provider: String) = receive(null)
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
-        if (!hasPermission()) return null
-        if (fresh != null) return fresh.getOrNull()
-
-        val recent = enabled.mapNotNull { provider ->
-            try {
-                lm.getLastKnownLocation(provider)
-            } catch (_: SecurityException) {
-                return null
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-        }.maxByOrNull { it.time }
-        return recent?.takeIf { hasPermission() && System.currentTimeMillis() - it.time < 10 * 60_000 }
+        lm.requestLocationUpdates(provider, 1_000L, 0f, listener, Looper.getMainLooper())
+        return { lm.removeUpdates(listener) }
     }
 }
+
+/** 保留原始 WGS-84 坐标和可选传感器值，仍由提交层转换为 GCJ-02。 */
+private fun Location.sample() = LocationSample(
+    elapsedMs = elapsedRealtimeNanos / 1_000_000,
+    fix = RadarFix(
+        latitude = latitude,
+        longitude = longitude,
+        accuracy = accuracy,
+        altitude = if (hasAltitude()) altitude else null,
+        altitudeAccuracy = if (hasVerticalAccuracy()) verticalAccuracyMeters else null,
+        heading = if (hasBearing()) bearing else null,
+        speed = if (hasSpeed()) speed else null,
+    ),
+)

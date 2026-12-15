@@ -223,6 +223,7 @@ fun ForumCategoryScreen(
                                 newContent = ""
                                 showCreateSheet = false
                                 app.showNotice("话题发布成功")
+                                app.browsing.changed(courseId)
                                 load()
                             }.onFailure {
                                 app.showNotice(it.message ?: "发布失败")
@@ -543,6 +544,7 @@ fun TopicDetailScreen(
                                     .onSuccess {
                                         replyText = ""
                                         app.showNotice("回复已发送")
+                                        app.browsing.changed(courseId)
                                         load()
                                     }
                                     .onFailure {
