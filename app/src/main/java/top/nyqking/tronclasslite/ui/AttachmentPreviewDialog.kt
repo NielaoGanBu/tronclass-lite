@@ -93,7 +93,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.nyqking.tronclasslite.data.Fmt
-import top.nyqking.tronclasslite.data.PreviewSource
+import top.nyqking.tronclasslite.data.AttachmentCache
+import top.nyqking.tronclasslite.data.PreviewKind
+import top.nyqking.tronclasslite.data.previewKind
+import top.nyqking.tronclasslite.data.SessionExpiredException
+import kotlinx.coroutines.CancellationException
 import top.nyqking.tronclasslite.data.UploadFile
 
 /**
@@ -114,14 +118,29 @@ fun AttachmentRow(
     var progress by remember { mutableFloatStateOf(0f) }
 
     val ext = remember(file.name) { file.name.substringAfterLast('.', "").lowercase() }
-    val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp") ||
-        file.type.equals("image", ignoreCase = true)
+    val isImage = file.previewKind() == PreviewKind.Image
     var loadingThumb by remember(file.id, file.referenceId) { mutableStateOf(isImage) }
     var thumbBitmap by remember(file.id, file.referenceId) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(isImage, file.id, file.referenceId) {
         if (isImage) {
-            thumbBitmap = app.api.fetchBitmap(app.api.attachmentBlobUrl(file))
+            thumbBitmap = try {
+                withContext(Dispatchers.IO) {
+                    val local = app.api.cachedAttachment(file, referId, referType, preview = true)
+                    try {
+                        decodeAttachmentImage(local, 1024)
+                    } finally {
+                        AttachmentCache.release(local)
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: SessionExpiredException) {
+                app.handleExpired()
+                null
+            } catch (_: Exception) {
+                null
+            }
             loadingThumb = false
         }
     }
@@ -270,7 +289,7 @@ fun AttachmentPreviewDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var source by remember { mutableStateOf<PreviewSource?>(null) }
+    val kind = file.previewKind()
     var loading by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0f) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -279,40 +298,41 @@ fun AttachmentPreviewDialog(
     var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var textContent by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(file.id, file.referenceId, referId) {
+    DisposableEffect(cachedFile) {
+        val local = cachedFile
+        onDispose { local?.let(AttachmentCache::release) }
+    }
+    LaunchedEffect(file, referId, referType) {
         loading = true
         errorMsg = null
-        runCatching {
-            val resolved = app.api.resolvePreviewSource(file, referId, referType)
-            source = resolved
-            when (resolved) {
-                is PreviewSource.PdfUrl -> {
-                    val f = File(context.cacheDir, "preview_${file.id}_${file.referenceId ?: 0}.pdf")
-                    app.api.downloadToCacheFile(resolved.url, f, resolved.followRedirects) { progress = it }
-                    cachedFile = f
-                }
-                is PreviewSource.ImageUrl -> {
-                    val f = File(context.cacheDir, "preview_${file.id}_${file.referenceId ?: 0}.img")
-                    app.api.downloadToCacheFile(resolved.url, f, true) { progress = it }
-                    imageBitmap = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(f.absolutePath) }
-                    cachedFile = f
-                }
-                is PreviewSource.TextUrl -> {
-                    val f = File(context.cacheDir, "preview_${file.id}_${file.referenceId ?: 0}.txt")
-                    app.api.downloadToCacheFile(resolved.url, f, true) { progress = it }
-                    textContent = withContext(Dispatchers.IO) {
-                        f.readText(Charsets.UTF_8).take(120_000)
+        try {
+            val local = app.api.cachedAttachment(file, referId, referType, preview = true) { progress = it }
+            cachedFile = local
+            withContext(Dispatchers.IO) {
+                when (kind) {
+                    PreviewKind.Image -> imageBitmap = decodeAttachmentImage(local, 4096) ?: error("无法读取图片")
+                    PreviewKind.Text -> textContent = local.bufferedReader().use { reader ->
+                        val buffer = CharArray(120_000)
+                        var count = 0
+                        while (count < buffer.size) {
+                            val read = reader.read(buffer, count, buffer.size - count)
+                            if (read < 0) break
+                            count += read
+                        }
+                        String(buffer, 0, count)
                     }
-                    cachedFile = f
-                }
-                is PreviewSource.Unsupported -> {
-                    errorMsg = resolved.reason
+                    PreviewKind.Pdf -> Unit
                 }
             }
-        }.onFailure {
-            errorMsg = it.message ?: "无法预览此附件"
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: SessionExpiredException) {
+            app.handleExpired()
+        } catch (failure: Exception) {
+            errorMsg = failure.message ?: "无法预览此附件"
+        } finally {
+            loading = false
         }
-        loading = false
     }
 
     Dialog(
@@ -346,12 +366,14 @@ fun AttachmentPreviewDialog(
                         GlassIconButton(
                             icon = LiteIcon.External,
                             onClick = {
+                                val name = if (kind == PreviewKind.Pdf) file.name.substringBeforeLast('.') + ".pdf"
+                                    else file.name
                                 val uri = FileProvider.getUriForFile(
                                     context,
                                     "${context.packageName}.fileprovider",
-                                    f,
+                                    f, name,
                                 )
-                                openUriExternally(context, uri, file.name)
+                                openUriExternally(context, uri, name)
                             },
                         )
                     }
@@ -392,15 +414,15 @@ fun AttachmentPreviewDialog(
                         )
                     }
 
-                    source is PreviewSource.PdfUrl && cachedFile != null -> {
+                    kind == PreviewKind.Pdf && cachedFile != null -> {
                         NativePdfViewer(pdfFile = cachedFile!!)
                     }
 
-                    source is PreviewSource.ImageUrl && imageBitmap != null -> {
+                    kind == PreviewKind.Image && imageBitmap != null -> {
                         ZoomableImageViewer(bitmap = imageBitmap!!)
                     }
 
-                    source is PreviewSource.TextUrl && textContent != null -> {
+                    kind == PreviewKind.Text && textContent != null -> {
                         Text(
                             text = textContent!!,
                             color = p.ink,
@@ -417,6 +439,17 @@ fun AttachmentPreviewDialog(
             }
         }
     }
+}
+
+private fun decodeAttachmentImage(file: File, maxEdge: Int): Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, options)
+    options.inJustDecodeBounds = false
+    options.inSampleSize = 1
+    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > maxEdge) {
+        options.inSampleSize *= 2
+    }
+    return BitmapFactory.decodeFile(file.absolutePath, options)
 }
 
 @Composable

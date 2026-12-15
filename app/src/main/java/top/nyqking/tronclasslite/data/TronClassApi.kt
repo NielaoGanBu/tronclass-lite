@@ -1033,21 +1033,38 @@ class TronClassApi(private val store: Store) {
 
     // ---------- 附件预览与下载 ----------
 
-    suspend fun resolvePreviewSource(
+    internal suspend fun cachedAttachment(
         file: UploadFile,
         referId: Long,
         referType: String,
-    ): PreviewSource {
+        preview: Boolean,
+        onProgress: (Float) -> Unit = {},
+    ): File = store.sessionEpoch.io { ticket ->
+        val converted = preview && file.previewKind() == PreviewKind.Pdf
+        val cache = store.attachmentCache()
+        store.sessionEpoch.requireCurrent(ticket)
+        cache.obtain(file, converted) { dest ->
+            store.sessionEpoch.requireCurrent(ticket)
+            val source = if (converted) resolveDocument(file, referId, referType)
+                else AttachmentSource(attachmentBlobUrl(file), followRedirects = true)
+            store.sessionEpoch.requireCurrent(ticket)
+            downloadToCacheFile(source.url, dest, source.followRedirects, onProgress)
+            if (converted) {
+                val header = dest.inputStream().use { input ->
+                    val bytes = ByteArray(1024)
+                    String(bytes, 0, input.read(bytes).coerceAtLeast(0), Charsets.ISO_8859_1)
+                }
+                if ("%PDF-" !in header) throw ApiException("学校未返回有效的 PDF 文档")
+            }
+            store.sessionEpoch.requireCurrent(ticket)
+        }
+    }
+
+    private data class AttachmentSource(val url: String, val followRedirects: Boolean)
+
+    private suspend fun resolveDocument(file: UploadFile, referId: Long, referType: String): AttachmentSource {
         val ext = file.name.substringAfterLast('.', "").lowercase()
         val blobUrl = attachmentBlobUrl(file)
-
-        if (ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")) {
-            return PreviewSource.ImageUrl(blobUrl)
-        }
-        if (ext in setOf("txt", "md", "csv", "json", "xml", "log", "py", "java", "kt", "c", "cpp", "h", "js", "ts", "html", "css", "sql", "yaml", "yml")) {
-            return PreviewSource.TextUrl(blobUrl)
-        }
-
         // 先询问学校文档转换接口（Word/PPT/PDF）
         val query = "preview=true&refer_id=$referId&refer_type=${URLEncoder.encode(referType, "UTF-8")}"
         val docPath = if (file.referenceId != null && file.referenceId > 0L) {
@@ -1055,25 +1072,29 @@ class TronClassApi(private val store: Store) {
         } else {
             "/api/uploads/document/${file.id}/url?preview=true"
         }
-        val target = runCatching { apiJson(docPath).asJsonObjectOrNull() }.getOrNull()
+        val target = try {
+            apiJson(docPath).asJsonObjectOrNull()
+        } catch (_: ApiException) {
+            null
+        }
         val status = target?.str("status")
         val targetUrl = target?.str("url")
 
         if (status == "processing") {
             return if (ext == "pdf") {
-                PreviewSource.PdfUrl(blobUrl, followRedirects = true)
+                AttachmentSource(blobUrl, followRedirects = true)
             } else {
-                PreviewSource.Unsupported("学校系统正在转码该文档，可先下载原文件用其他应用打开")
+                throw ApiException("学校系统正在转码该文档，可先下载原文件用其他应用打开")
             }
         }
         if (!targetUrl.isNullOrBlank()) {
             val full = if (targetUrl.startsWith("http")) targetUrl else "${store.baseUrl}$targetUrl"
-            return PreviewSource.PdfUrl(full, followRedirects = file.referenceId == null)
+            return AttachmentSource(full, followRedirects = file.referenceId == null)
         }
         if (ext == "pdf") {
-            return PreviewSource.PdfUrl(blobUrl, followRedirects = true)
+            return AttachmentSource(blobUrl, followRedirects = true)
         }
-        return PreviewSource.Unsupported("学校未提供此格式的在线预览，请下载后查看")
+        throw ApiException("学校未提供此格式的在线预览，请下载后查看")
     }
 
     fun attachmentBlobUrl(file: UploadFile): String =
@@ -1188,7 +1209,7 @@ class TronClassApi(private val store: Store) {
         }
     }
 
-    suspend fun downloadToCacheFile(
+    private suspend fun downloadToCacheFile(
         urlStr: String,
         destFile: File,
         followRedirects: Boolean = true,
@@ -1208,6 +1229,7 @@ class TronClassApi(private val store: Store) {
                     copyWithProgress(input, out, total, onProgress)
                 }
             }
+            if (total > 0 && total != destFile.length()) throw ApiException("附件下载不完整")
             destFile
         } finally {
             conn.disconnect()
@@ -1219,21 +1241,16 @@ class TronClassApi(private val store: Store) {
         file: UploadFile,
         onProgress: (Float) -> Unit = {},
     ): Uri = store.sessionEpoch.io { ticket ->
-        val url = attachmentBlobUrl(file)
-        val conn = open(ticket, url, method = "GET", followRedirects = true, readTimeoutMs = 120_000)
+        val local = cachedAttachment(file, 0, "", preview = false, onProgress)
         try {
-            val code = conn.responseCode
-            if (code == 401 && SchoolSession.sameOrigin(store.baseUrl, conn.url.toString())) {
-                throw SessionExpiredException()
-            }
-            if (code !in 200..299) throw ApiException("下载失败（$code）")
-            val total = conn.contentLengthLong.takeIf { it > 0L } ?: file.size
-            val mime = conn.contentType?.substringBefore(';')?.trim()?.ifBlank { "application/octet-stream" }
+            store.sessionEpoch.requireCurrent(ticket)
+            val mime = android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase())
                 ?: "application/octet-stream"
-
+            val safeName = File(file.name).name.ifBlank { "附件" }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                     put(MediaStore.Downloads.MIME_TYPE, mime)
                     put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TronClassLite")
                     put(MediaStore.Downloads.IS_PENDING, 1)
@@ -1243,8 +1260,8 @@ class TronClassApi(private val store: Store) {
                     ?: throw ApiException("无法创建下载文件")
                 try {
                     resolver.openOutputStream(uri)?.use { out ->
-                        conn.inputStream.use { input ->
-                            copyWithProgress(input, out, total, onProgress)
+                        local.inputStream().use { input ->
+                            input.copyTo(out)
                         }
                     } ?: throw ApiException("无法写入下载文件")
                     values.clear()
@@ -1259,16 +1276,16 @@ class TronClassApi(private val store: Store) {
                 @Suppress("DEPRECATION")
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
                 dir.mkdirs()
-                val target = File(dir, file.name)
-                conn.inputStream.use { input ->
+                val target = File(dir, safeName)
+                local.inputStream().use { input ->
                     FileOutputStream(target).use { out ->
-                        copyWithProgress(input, out, total, onProgress)
+                        input.copyTo(out)
                     }
                 }
-                Uri.fromFile(target)
+                androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
             }
         } finally {
-            conn.disconnect()
+            AttachmentCache.release(local)
         }
     }
 

@@ -16,6 +16,10 @@ import javax.crypto.SecretKey
  * 全程不保存学校密码，也不连接任何第三方中转服务器。
  */
 class Store(context: Context) {
+    private val attachmentRoot = java.io.File(context.cacheDir, "attachments")
+
+    internal fun attachmentCache() = AttachmentCache(attachmentRoot, accountKey(baseUrl, userId))
+
     private val prefs = context.getSharedPreferences("tronclass_lite_store", Context.MODE_PRIVATE)
 
     val baseUrl: String
