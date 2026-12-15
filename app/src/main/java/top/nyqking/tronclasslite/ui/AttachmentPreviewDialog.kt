@@ -959,9 +959,9 @@ private fun ZoomableImageViewer(bitmap: Bitmap) {
     }
 }
 
-fun openUriExternally(context: Context, uri: android.net.Uri, fileName: String) {
+private fun openUriExternally(context: Context, uri: android.net.Uri, fileName: String, mimeType: String? = null) {
     val ext = fileName.substringAfterLast('.', "").lowercase()
-    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+    val mime = mimeType ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, mime)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1107,16 +1107,17 @@ fun InlineImageViewerDialog(
     val context = LocalContext.current
     val download = rememberDownloadAction(app) {
         app.attachmentRequest {
-            val uri = app.api.saveImageToDownloads(context, url, "TronClass_${System.currentTimeMillis()}")
+            val image = app.api.saveImageToDownloads(context, url, "TronClass_${System.currentTimeMillis()}")
             app.showNotice("图片已保存到 下载/TronClassLite/")
-            openUriExternally(context, uri, "image.png")
+            openUriExternally(context, image.uri, image.name, image.mime)
         }
     }
     var bmp by remember(url) { mutableStateOf(initialBitmap) }
+    var loadError by remember(url) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(url) {
         if (bmp == null) {
-            bmp = app.attachmentRequest(onFailure = {}) { app.api.fetchBitmap(url) }
+            bmp = app.attachmentRequest(onFailure = { loadError = it }) { app.api.fetchBitmap(url) }
         }
     }
 
@@ -1145,6 +1146,8 @@ fun InlineImageViewerDialog(
                 val loaded = bmp
                 if (loaded != null) {
                     ZoomableImageViewer(bitmap = loaded)
+                } else if (loadError != null) {
+                    Text(loadError.orEmpty(), Modifier.align(Alignment.Center).padding(24.dp), color = p.ink2)
                 } else {
                     CircularProgressIndicator(
                         color = p.primary,

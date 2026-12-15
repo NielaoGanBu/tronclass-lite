@@ -109,7 +109,12 @@ class TronClassApi(private val store: Store) {
             try {
                 if (conn.responseCode !in listOf(301, 302, 303, 307, 308)) return conn
                 val location = conn.getHeaderField("Location") ?: return conn
-                url = checkedRedirect(url, conn.responseCode, location, firstParty)
+                val next = checkedRedirect(url, conn.responseCode, location, firstParty)
+                // An image may be handed to a signed CDN. A school-to-school redirect is not image data.
+                if (imageAccept != null && firstParty && SchoolSession.sameOrigin(site, next.toExternalForm())) {
+                    checkInlineImageStatus(conn.responseCode, school = true)
+                }
+                url = next
             } catch (e: Exception) {
                 conn.disconnect()
                 throw e
@@ -1114,81 +1119,74 @@ class TronClassApi(private val store: Store) {
             "${store.baseUrl}/api/uploads/${file.id}/blob"
         }
 
-    suspend fun fetchBitmap(urlOrDataUri: String): Bitmap? = store.sessionEpoch.io { ticket ->
-        val cacheKey = "$ticket:$urlOrDataUri"
-        bitmapCache.get(cacheKey)?.let { return@io it }
+    private class InlineImage(val bytes: ByteArray, val mime: String, val bitmap: Bitmap)
 
-        val bytes: ByteArray = if (urlOrDataUri.startsWith("data:image", ignoreCase = true)) {
-            val comma = urlOrDataUri.indexOf(',')
-            if (comma < 0) return@io null
-            runCatching { Base64.decode(urlOrDataUri.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
-                ?: return@io null
-        } else {
-            val conn = open(
-                ticket, urlOrDataUri, followRedirects = true, readTimeoutMs = 30_000,
-                imageAccept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-            )
-            try {
-                val code = conn.responseCode
-                syncSetCookies(ticket, conn)
-                if (code !in 200..299) return@io null
-                conn.inputStream.use { it.readBytes() }
-            } finally {
-                conn.disconnect()
+    private suspend fun loadInlineImage(ticket: Long, url: String, maxEdge: Int): InlineImage {
+        if (url.startsWith("data:image", ignoreCase = true)) {
+            val comma = url.indexOf(',')
+            if (comma < 0) throw ApiException("图片数据无效")
+            val bytes = Base64.decode(url.substring(comma + 1), Base64.DEFAULT)
+            return decodeInlineImage(bytes, url.substring(5, comma), school = false) { decodePixels(it, maxEdge) }
+        }
+
+        val conn = open(
+            ticket, url, followRedirects = true, readTimeoutMs = 60_000,
+            imageAccept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        )
+        try {
+            val school = SchoolSession.sameOrigin(store.baseUrl, conn.url.toExternalForm())
+            checkInlineImageStatus(conn.responseCode, school)
+            val bytes = conn.inputStream.use { it.readBytes() }
+            if (conn.contentLengthLong > 0 && conn.contentLengthLong != bytes.size.toLong()) {
+                throw ApiException("图片下载不完整")
             }
+            val image = decodeInlineImage(bytes, conn.contentType, school) { decodePixels(it, maxEdge) }
+            syncSetCookies(ticket, conn)
+            return image
+        } finally {
+            conn.disconnect()
         }
-
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@io null
-
-        var sample = 1
-        while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) {
-            sample *= 2
-        }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@io null
-        store.sessionEpoch.write(ticket) { bitmapCache.put(cacheKey, bmp) }
-        bmp
     }
 
-    suspend fun saveImageToDownloads(
+    private fun decodePixels(bytes: ByteArray, maxEdge: Int): InlineImage? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val mime = options.outMimeType?.takeIf { it.startsWith("image/") } ?: return null
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > maxEdge) {
+            options.inSampleSize *= 2
+        }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        return InlineImage(bytes, mime, bitmap)
+    }
+
+    suspend fun fetchBitmap(urlOrDataUri: String): Bitmap = store.sessionEpoch.io { ticket ->
+        val cacheKey = "$ticket:$urlOrDataUri"
+        bitmapCache.get(cacheKey)?.let { return@io it }
+        val bitmap = loadInlineImage(ticket, urlOrDataUri, maxEdge = 2048).bitmap
+        store.sessionEpoch.write(ticket) { bitmapCache.put(cacheKey, bitmap) }
+        bitmap
+    }
+
+    internal class SavedImage(val uri: Uri, val name: String, val mime: String)
+
+    internal suspend fun saveImageToDownloads(
         context: Context,
         urlOrDataUri: String,
         suggestedName: String,
-    ): Uri = store.sessionEpoch.io { ticket ->
-        val rawBytes: ByteArray
-        val mime: String
-        if (urlOrDataUri.startsWith("data:image", ignoreCase = true)) {
-            val comma = urlOrDataUri.indexOf(',')
-            if (comma < 0) throw ApiException("图片数据无效")
-            val header = urlOrDataUri.substring(5, comma)
-            mime = header.substringBefore(';').ifBlank { "image/png" }
-            rawBytes = Base64.decode(urlOrDataUri.substring(comma + 1), Base64.DEFAULT)
-        } else {
-            val conn = open(
-                ticket, urlOrDataUri, followRedirects = true, readTimeoutMs = 60_000,
-                imageAccept = "image/*,*/*;q=0.8",
-            )
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) throw ApiException("下载图片失败（$code）")
-                mime = conn.contentType?.substringBefore(';')?.trim()?.ifBlank { "image/png" } ?: "image/png"
-                rawBytes = conn.inputStream.use { it.readBytes() }
-            } finally {
-                conn.disconnect()
-            }
+    ): SavedImage = store.sessionEpoch.io { ticket ->
+        // Verify a sampled decode, but export the original bytes at full resolution.
+        val image = loadInlineImage(ticket, urlOrDataUri, maxEdge = 256)
+        image.bitmap.recycle()
+        val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(image.mime)
+            ?: image.mime.substringAfter('/')
+        val finalName = "${suggestedName.substringBeforeLast('.')}.$ext"
+        val uri = image.bytes.inputStream().use {
+            exportDownload(context, ticket, finalName, image.mime, it, image.bytes.size.toLong())
         }
-
-        val ext = when {
-            mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
-            mime.contains("webp") -> "webp"
-            mime.contains("gif") -> "gif"
-            else -> "png"
-        }
-        val finalName = if (suggestedName.contains('.')) suggestedName else "$suggestedName.$ext"
-
-        rawBytes.inputStream().use { exportDownload(context, ticket, finalName, mime, it, rawBytes.size.toLong()) }
+        SavedImage(uri, finalName, image.mime)
     }
 
     private suspend fun downloadToCacheFile(

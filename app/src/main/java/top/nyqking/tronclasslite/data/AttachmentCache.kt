@@ -130,12 +130,33 @@ private val htmlPrefix = Regex("""^<(?:!doctype\s+html|html|head|body|form|title
 internal fun validateAttachment(file: File, name: String, type: String?, converted: Boolean, school: Boolean) {
     val bytes = ByteArray(minOf(file.length(), 64 * 1024L).toInt())
     file.inputStream().use { java.io.DataInputStream(it).readFully(bytes) }
-    val prefix = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
+    val allowHtml = !converted && name.substringAfterLast('.').lowercase() in setOf("htm", "html", "xhtml")
+    val prefix = checkDownloadContent(bytes, type, school, allowHtml)
+    if (converted && "%PDF-" !in prefix.take(1024)) throw ApiException("学校未返回有效的 PDF 文档")
+}
+
+private fun checkDownloadContent(bytes: ByteArray, type: String?, school: Boolean, allowHtml: Boolean): String {
+    val prefix = String(bytes, 0, minOf(bytes.size, 64 * 1024), Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
+    if (school && prefix.startsWith("<")) SchoolSession.checkLoginPage(prefix)
     val html = type?.substringBefore(';')?.trim()?.lowercase() in setOf("text/html", "application/xhtml+xml") ||
         htmlPrefix.containsMatchIn(prefix)
-    if (school && prefix.startsWith("<")) SchoolSession.checkLoginPage(prefix)
-    if (html && (converted || name.substringAfterLast('.').lowercase() !in setOf("htm", "html", "xhtml"))) {
-        throw ApiException("下载返回了网页，请稍后重试")
-    }
-    if (converted && "%PDF-" !in prefix.take(1024)) throw ApiException("学校未返回有效的 PDF 文档")
+    if (html && !allowHtml) throw ApiException("下载返回了网页，请稍后重试")
+    return prefix
+}
+
+internal fun checkInlineImageStatus(code: Int, school: Boolean) {
+    if (school && (code == 401 || code in 300..399)) throw SessionExpiredException()
+    if (code !in 200..299 || code == 206) throw ApiException("下载图片失败（$code）")
+}
+
+/** Never trust Content-Type or a data URI alone. A successful pixel decode is required. */
+internal fun <T : Any> decodeInlineImage(
+    bytes: ByteArray,
+    type: String?,
+    school: Boolean,
+    decode: (ByteArray) -> T?,
+): T {
+    checkDownloadContent(bytes, type, school, allowHtml = false)
+    if (bytes.isEmpty()) throw ApiException("图片为空")
+    return decode(bytes) ?: throw ApiException("图片数据无效")
 }
