@@ -239,7 +239,7 @@ private fun NextDeadlineSpotCard(todo: TodoItem, now: Long, onClick: () -> Unit)
             Text(todo.title, style = MaterialTheme.typography.titleMedium, color = p.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(courseColorOf(todo.courseId), CircleShape))
+                Box(Modifier.size(8.dp).background(courseToneOf(todo.courseId).mark, CircleShape))
                 Spacer(Modifier.width(8.dp))
                 Text(todo.courseName.ifBlank { "课程作业" }, Modifier.weight(1f), color = p.ink2,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -279,7 +279,7 @@ private fun TodoCard(todo: TodoItem, query: String, now: Long, onClick: () -> Un
     GlassCard(onClick = onClick) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(courseColorOf(todo.courseId), CircleShape))
+                Box(Modifier.size(8.dp).background(courseToneOf(todo.courseId).mark, CircleShape))
                 Spacer(Modifier.width(8.dp))
                 Text(highlighted(todo.courseName.ifBlank { "课程作业" }, query), Modifier.weight(1f),
                     color = p.ink2, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

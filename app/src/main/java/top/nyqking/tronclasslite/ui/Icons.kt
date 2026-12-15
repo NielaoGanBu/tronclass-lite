@@ -24,6 +24,7 @@ enum class LiteIcon {
     Scan,
     Back,
     Refresh,
+    Palette,
     Settings,
     Download,
     Preview,
@@ -74,6 +75,21 @@ private fun DrawScope.drawLiteIcon(
     stroke: Stroke,
 ) {
     when (icon) {
+        LiteIcon.Palette -> {
+            drawPath(Path().apply {
+                moveTo(10 * u, 18 * u)
+                cubicTo(5.6f * u, 18 * u, 2 * u, 14.4f * u, 2 * u, 10 * u)
+                cubicTo(2 * u, 5.6f * u, 5.6f * u, 2 * u, 10 * u, 2 * u)
+                cubicTo(14.5f * u, 2 * u, 18 * u, 5.2f * u, 18 * u, 9.3f * u)
+                cubicTo(18 * u, 12 * u, 16 * u, 13 * u, 14 * u, 13 * u)
+                lineTo(12.5f * u, 13 * u)
+                cubicTo(9 * u, 13 * u, 14.8f * u, 18 * u, 10 * u, 18 * u)
+                close()
+            }, tint, style = stroke)
+            drawCircle(tint, 1.1f * u, Offset(6 * u, 10 * u))
+            drawCircle(tint, 1.1f * u, Offset(9 * u, 6.5f * u))
+            drawCircle(tint, 1.1f * u, Offset(13.5f * u, 7.5f * u))
+        }
         LiteIcon.List -> repeat(3) {
             val y = (5.6f + 4.4f * it) * u
             drawCircle(tint, .9f * u, Offset(4.2f * u, y))

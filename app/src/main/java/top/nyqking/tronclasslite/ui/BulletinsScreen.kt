@@ -55,7 +55,7 @@ fun BulletinCard(bulletin: BulletinItem, onClick: () -> Unit) {
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(courseColorOf(bulletin.courseId)),
+                                .background(courseToneOf(bulletin.courseId).mark),
                         )
                         Spacer(Modifier.width(7.dp))
                         Text(
