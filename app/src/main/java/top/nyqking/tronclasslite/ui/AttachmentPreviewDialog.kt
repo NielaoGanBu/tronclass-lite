@@ -1,6 +1,7 @@
 package top.nyqking.tronclasslite.ui
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -381,20 +382,11 @@ fun AttachmentPreviewDialog(
                         icon = LiteIcon.Download,
                         onClick = download,
                     )
-                    cachedFile?.let { f ->
-                        GlassIconButton(
-                            icon = LiteIcon.External,
-                            onClick = {
-                                val name = if (kind == PreviewKind.Pdf) file.name.substringBeforeLast('.') + ".pdf"
-                                    else file.name
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    f, name,
-                                )
-                                openUriExternally(context, uri, name)
-                            },
-                        )
+                    cachedFile?.let { local ->
+                        val name = File(file.name).name.let {
+                            if (kind == PreviewKind.Pdf) it.substringBeforeLast('.') + ".pdf" else it
+                        }
+                        ExternalFileActions(app, local, name)
                     }
                 },
             )
@@ -959,14 +951,57 @@ private fun ZoomableImageViewer(bitmap: Bitmap) {
     }
 }
 
+@Composable
+private fun ExternalFileActions(app: AppState, local: File, name: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preparing by remember(local) { mutableStateOf(false) }
+
+    fun handoff(share: Boolean) {
+        if (preparing) return
+        preparing = true
+        scope.launch {
+            try {
+                app.attachmentRequest {
+                    val copy = app.externalCopy(local, name)
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy, name)
+                    if (share) {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = mimeFor(name)
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = ClipData.newRawUri(name, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(send, "分享 $name"))
+                    } else {
+                        openUriExternally(context, uri, name)
+                    }
+                }
+            } finally {
+                preparing = false
+            }
+        }
+    }
+
+    if (preparing) {
+        CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+    } else {
+        GlassIconButton(LiteIcon.External, onClick = { handoff(false) }, label = "用其他应用打开")
+        GlassIconButton(LiteIcon.Share, onClick = { handoff(true) })
+    }
+}
+
+private fun mimeFor(name: String): String =
+    android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+        ?: "*/*"
+
 private fun openUriExternally(context: Context, uri: android.net.Uri, fileName: String, mimeType: String? = null) {
-    val ext = fileName.substringAfterLast('.', "").lowercase()
-    val mime = mimeType ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+    val mime = mimeType ?: mimeFor(fileName)
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, mime)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    runCatching { context.startActivity(Intent.createChooser(intent, "打开 $fileName")) }
+    context.startActivity(Intent.createChooser(intent, "打开 $fileName"))
 }
 
 /**

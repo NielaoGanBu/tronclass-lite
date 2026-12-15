@@ -111,6 +111,8 @@ import top.nyqking.tronclasslite.data.RollcallItem
 import top.nyqking.tronclasslite.RollcallWatch
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
+import top.nyqking.tronclasslite.data.ShareCopies
+import java.io.File
 import top.nyqking.tronclasslite.data.TronClassApi
 import top.nyqking.tronclasslite.data.UpdateCheckResult
 import top.nyqking.tronclasslite.data.UserInfo
@@ -163,6 +165,22 @@ sealed interface ScanTarget {
 class AppState(val store: Store) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val api = TronClassApi(store)
+    private val shares = ShareCopies(File(store.application.cacheDir, "shares"))
+    private var shareCleanup: Job? = null
+
+    private fun scheduleShareCleanup() {
+        shareCleanup?.cancel()
+        shareCleanup = scope.launch(Dispatchers.IO) {
+            while (isActive) delay(shares.cleanup() ?: break)
+        }
+    }
+
+    internal suspend fun externalCopy(source: File, name: String): File = try {
+        store.sessionEpoch.io { ticket -> shares.create(source, name, store.sessionEpoch, ticket) }
+    } finally {
+        scheduleShareCleanup()
+    }
+
     internal var watch: RollcallWatch? = null
         private set
     private var foreground = true
@@ -250,6 +268,7 @@ class AppState(val store: Store) {
     val currentRoute: Route get() = backStack.lastOrNull() ?: Route.Home
 
     fun start() {
+        scheduleShareCleanup()
         val ticket = store.sessionEpoch.capture()
         scope.launch {
             booting = true

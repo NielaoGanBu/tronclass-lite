@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path name="attachments" path="attachments/" />
+    <cache-path name="shares" path="shares/" />
     <cache-path name="updates" path="updates/" />
     <external-path name="downloads" path="Download/TronClassLite/" />
 </paths>
