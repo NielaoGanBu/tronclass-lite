@@ -25,8 +25,8 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 223
-        versionName = "2.2.3"
+        versionCode = 230
+        versionName = "2.3.0"
 
         ndk {
             // This distribution ships only to arm64 phones, not ChromeOS.
