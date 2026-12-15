@@ -107,7 +107,7 @@ import top.nyqking.tronclasslite.data.ForumTopicItem
 import top.nyqking.tronclasslite.data.HomeRefresh
 import top.nyqking.tronclasslite.data.HomeSnapshot
 import top.nyqking.tronclasslite.data.RollcallItem
-import top.nyqking.tronclasslite.data.RollcallProtocol
+import top.nyqking.tronclasslite.RollcallWatch
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
 import top.nyqking.tronclasslite.data.TronClassApi
@@ -151,6 +151,9 @@ sealed interface ScanTarget {
 class AppState(val store: Store) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val api = TronClassApi(store)
+    internal var watch: RollcallWatch? = null
+        private set
+    private var foreground = true
     internal val browsing = CourseBrowsing(
         scope, store.sessionEpoch, api::loadCourseHub, ::handleExpired, ::showNotice,
     )
@@ -207,6 +210,7 @@ class AppState(val store: Store) {
         todos = api::todos,
         onState = { home = it },
         onCoursesReady = { changed, manual ->
+            watch?.courses = courses
             tonePreferences?.let { courseTones = it.assign(courseTones, courses.map(Course::id)) }
             if (changed) resetRollcalls()
             loadRollcalls(quiet = !manual, forceScan = manual)
@@ -259,6 +263,10 @@ class AppState(val store: Store) {
 
     private fun activateAccount(ticket: Long, info: UserInfo, sealed: String?) {
         store.activate(ticket, info.id, sealed)
+        watch = RollcallWatch.attach(store).also {
+            it.onExpired = ::handleExpired
+            it.foreground = foreground
+        }
         account = store.accountPreferences().also {
             display = it.courses()
             readBulletins = it.readBulletins()
@@ -281,6 +289,9 @@ class AppState(val store: Store) {
     fun logout() = clearAccount(expired = false)
 
     private fun clearAccount(expired: Boolean) {
+        RollcallWatch.clear(store.application)
+        watch?.onExpired = null
+        watch = null
         homeRefresh.clear()
         resetRollcalls()
         store.clearSession()
@@ -433,11 +444,8 @@ class AppState(val store: Store) {
         val gen = ++rollcallGeneration
         val visible = !quiet || (!hasLoadedRollcalls && rollcallError == null)
         loadingRollcalls = visible
-        // 本轮通知基线：只对本轮开始前不在进行中、且本轮尚未提示过的点名弹「新点名」
         val baseline = rollcalls
-        val baselineLiveIds = RollcallProtocol.liveIds(baseline)
-        val wasLoadedBeforeRound = rollcallsLoadedOnce
-        val notifiedInRound = mutableSetOf<Long>()
+        val baselineOnly = !rollcallsLoadedOnce && RollcallWatch.running.value !== watch
         rollcallJob = scope.launch {
             try {
                 val next = api.todayRollcalls(
@@ -449,14 +457,14 @@ class AppState(val store: Store) {
                     },
                 ) { partial ->
                     if (gen == rollcallGeneration) {
-                        applyRollcalls(partial, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
+                        applyRollcalls(partial, baselineOnly)
                         // 主列表已展示，辅助接口 / 逐课兜底在后台继续合并
                         hasLoadedRollcalls = true
                         loadingRollcalls = false
                     }
                 }
                 if (gen == rollcallGeneration) {
-                    applyRollcalls(next, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
+                    applyRollcalls(next, baselineOnly)
                 }
             } catch (_: SessionExpiredException) {
                 if (gen == rollcallGeneration) handleExpired()
@@ -478,17 +486,8 @@ class AppState(val store: Store) {
         }
     }
 
-    private fun applyRollcalls(
-        next: List<RollcallItem>,
-        wasLoadedBeforeRound: Boolean,
-        baselineLiveIds: Set<Long>,
-        notifiedInRound: MutableSet<Long>,
-    ) {
-        val fresh = RollcallProtocol.rollcallNotices(next, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
-        notifiedInRound += fresh.map { it.id }
-        if (fresh.isNotEmpty()) {
-            showNotice("新点名：${fresh.first().courseName}")
-        }
+    private fun applyRollcalls(next: List<RollcallItem>, baselineOnly: Boolean) {
+        watch?.observe(next, baselineOnly)?.let { showNotice("新点名：${it.courseName}") }
         rollcallsLoadedOnce = true
         if (rollcalls != next) {
             rollcalls = next
@@ -509,12 +508,21 @@ class AppState(val store: Store) {
 
     fun handleExpired() = clearAccount(expired = true)
 
-    fun dispose() = scope.cancel()
+    fun setVisible(visible: Boolean) {
+        foreground = visible
+        watch?.foreground = visible
+    }
+
+    fun dispose() {
+        setVisible(false)
+        watch?.onExpired = null
+        scope.cancel()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
-fun TronClassLiteRoot(store: Store) {
+fun TronClassLiteRoot(store: Store, rollcallRequest: Int = 0) {
     val app = remember { AppState(store) }
     val rootScope = rememberCoroutineScope()
 
@@ -530,6 +538,7 @@ fun TronClassLiteRoot(store: Store) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
     DisposableEffect(lifecycleOwner) {
+        app.setVisible(inForeground)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> inForeground = true
@@ -540,6 +549,7 @@ fun TronClassLiteRoot(store: Store) {
                 Lifecycle.Event.ON_STOP -> inForeground = false
                 else -> Unit
             }
+            app.setVisible(inForeground)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -575,6 +585,15 @@ fun TronClassLiteRoot(store: Store) {
         }
         var showSettings by remember(app.user) { mutableStateOf(false) }
         var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
+
+        LaunchedEffect(rollcallRequest) {
+            if (rollcallRequest > 0 && app.user != null) {
+                showSettings = false
+                showUpdateSourceDialog = false
+                app.showUpdateSheet = false
+                app.jumpToRollcallTab()
+            }
+        }
 
         BackHandler(enabled = app.backStack.size > 1) {
             app.pop()
@@ -926,6 +945,7 @@ fun TronClassLiteRoot(store: Store) {
                         }
                     }
 
+                    app.watch?.let { AttendanceSettings(it) }
                     AccountDiagnostics(app)
 
                     Text("外观主题", style = MaterialTheme.typography.titleSmall, color = p.ink)

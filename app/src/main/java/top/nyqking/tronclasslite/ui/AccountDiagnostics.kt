@@ -37,6 +37,7 @@ internal fun AccountDiagnostics(app: AppState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val id = remember(app) { app.store.deviceId }
+    if (app.user == null) return
     val cache = remember(app.user) { app.store.attachmentCache() }
     var bytes by remember(cache) { mutableStateOf<Long?>(null) }
     var clearing by remember { mutableStateOf(false) }

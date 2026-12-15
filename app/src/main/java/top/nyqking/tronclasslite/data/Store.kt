@@ -16,6 +16,12 @@ import javax.crypto.SecretKey
  * 全程不保存学校密码，也不连接任何第三方中转服务器。
  */
 class Store(context: Context) {
+    internal val application = context.applicationContext
+
+    var vibrateOnRollcall: Boolean
+        get() = prefs.getBoolean("vibrate_rollcall", true)
+        set(value) { prefs.edit { putBoolean("vibrate_rollcall", value) } }
+
     private val attachmentRoot = java.io.File(context.cacheDir, "attachments")
 
     internal fun attachmentCache() = AttachmentCache(attachmentRoot, accountKey(baseUrl, userId))
