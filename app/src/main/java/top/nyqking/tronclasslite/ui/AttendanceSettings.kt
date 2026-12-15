@@ -52,7 +52,7 @@ internal fun AttendanceSettings(watch: RollcallWatch) {
                 vibrate = it
             }
             HorizontalDivider(color = p.line)
-            AttendanceSwitch("上课防漏签", "后台约每 18 秒检查一次，2 小时后自动停止", active === watch) { enable ->
+            AttendanceSwitch("上课防漏签", "后台约每 18 秒检查一次，2 小时后自动停止", active?.watch === watch) { enable ->
                 when {
                     !enable -> watch.stop()
                     Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(

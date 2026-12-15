@@ -445,7 +445,7 @@ class AppState(val store: Store) {
         val visible = !quiet || (!hasLoadedRollcalls && rollcallError == null)
         loadingRollcalls = visible
         val baseline = rollcalls
-        val baselineOnly = !rollcallsLoadedOnce && RollcallWatch.running.value !== watch
+        val baselineOnly = !rollcallsLoadedOnce && RollcallWatch.running.value?.watch !== watch
         rollcallJob = scope.launch {
             try {
                 val next = api.todayRollcalls(

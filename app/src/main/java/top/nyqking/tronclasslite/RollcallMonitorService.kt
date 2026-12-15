@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,8 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.data.Course
@@ -37,7 +36,7 @@ import top.nyqking.tronclasslite.data.TronClassApi
 private const val PERSISTENT = 410
 private const val ALERT = 411
 private const val STATUS_CHANNEL = "attendance_monitor"
-private const val STOP = "top.nyqking.tronclasslite.STOP_MONITOR"
+private const val GENERATION = "monitor_generation"
 private const val TWO_HOURS = 2 * 60 * 60 * 1000L
 private val pulse = longArrayOf(0, 240, 140, 320)
 private val Context.notifications get() = requireNotNull(getSystemService(NotificationManager::class.java))
@@ -73,16 +72,17 @@ internal class RollcallWatch private constructor(store: Store) {
     }
 
     fun start() {
-        if (!current || active.value != null) return
+        if (!current || running.value != null) return
         if (!notificationsEnabled()) {
             Toast.makeText(context, "请先在系统设置中允许点名通知", Toast.LENGTH_LONG).show()
             return
         }
-        active.value = this
+        val generation = runs.begin(this)
         try {
-            ContextCompat.startForegroundService(context, Intent(context, RollcallMonitorService::class.java))
+            val request = Intent(context, RollcallMonitorService::class.java).putExtra(GENERATION, generation)
+            ContextCompat.startForegroundService(context, request)
         } catch (_: RuntimeException) {
-            active.value = null
+            runs.destroyed(generation)
             unavailable()
         }
     }
@@ -92,10 +92,7 @@ internal class RollcallWatch private constructor(store: Store) {
     }
 
     fun stop() {
-        if (active.value === this) {
-            active.value = null
-            context.stopService(Intent(context, RollcallMonitorService::class.java))
-        }
+        running.value?.takeIf { it.watch === this }?.let { runs.stop(it.generation) }
     }
 
     fun expire() {
@@ -107,10 +104,10 @@ internal class RollcallWatch private constructor(store: Store) {
     }
 
     fun observe(items: List<RollcallItem>, baselineOnly: Boolean = false): RollcallItem? {
-        if (!current || (!foreground && active.value !== this)) return null
+        if (!current || (!foreground && running.value?.watch !== this)) return null
         val fresh = alerts.observe(items, baselineOnly)
         val first = fresh.firstOrNull() ?: return null
-        val notified = active.value === this && notify(fresh)
+        val notified = running.value?.watch === this && notify(fresh)
         if (!notified && foreground && store.vibrateOnRollcall) {
             context.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createWaveform(pulse, -1))
         }
@@ -150,12 +147,12 @@ internal class RollcallWatch private constructor(store: Store) {
     }
 
     companion object {
-        private val active = MutableStateFlow<RollcallWatch?>(null)
-        val running = active.asStateFlow()
+        val runs = MonitorRuns<RollcallWatch>(SystemClock.elapsedRealtimeNanos())
+        val running = runs.active
 
         /** Reopening from a notification may recreate the Activity while the service is still alive. */
         fun attach(store: Store): RollcallWatch {
-            val watch = active.value
+            val watch = running.value?.watch
             if (watch != null && watch.account == store.accountPreferences().key) {
                 watch.store = store
                 watch.ticket = store.sessionEpoch.capture()
@@ -165,67 +162,82 @@ internal class RollcallWatch private constructor(store: Store) {
             return RollcallWatch(store)
         }
 
-        fun finished(watch: RollcallWatch?) {
-            if (watch === active.value) active.value = null
-        }
-
         fun clear(context: Context) {
-            active.value?.stop()
+            running.value?.watch?.stop()
             context.notifications.cancel(ALERT)
         }
     }
 }
 
+/** A stale stop button cannot start the service or stop a newer generation. */
+class StopMonitorReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        RollcallWatch.runs.stop(intent.getLongExtra(GENERATION, 0))
+    }
+}
+
 /** No persistent enable bit or automatic restart. Only a user action can start a new window. */
 class RollcallMonitorService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var watch: RollcallWatch? = null
+    private var polling: CoroutineScope? = null
+    private var ownedGeneration = 0L
+    private var ownedStartId = 0
 
     override fun onBind(intent: Intent?) = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val next = RollcallWatch.running.value
-        if (intent?.action == STOP || next == null || !next.current) {
-            finishMonitor()
-            return START_NOT_STICKY
+    private fun promote(generation: Long) {
+        notifications.createNotificationChannel(
+            NotificationChannel(STATUS_CHANNEL, "上课防漏签", NotificationManager.IMPORTANCE_LOW),
+        )
+        val stop = PendingIntent.getBroadcast(
+            this, 0, Intent(this, StopMonitorReceiver::class.java)
+                .setAction("stop.$generation").putExtra(GENERATION, generation),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val status = NotificationCompat.Builder(this, STATUS_CHANNEL)
+            .setSmallIcon(R.drawable.ic_attendance_notification)
+            .setContentTitle("上课防漏签已开启")
+            .setContentText("正在检查新点名，最长运行 2 小时")
+            .setContentIntent(rollcallIntent())
+            .setOngoing(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(R.drawable.ic_attendance_notification, "停止监控", stop)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(this, PERSISTENT, status, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(PERSISTENT, status)
         }
-        if (watch === next) return START_NOT_STICKY
-        watch = next
-        try {
-            notifications.createNotificationChannel(
-                NotificationChannel(STATUS_CHANNEL, "上课防漏签", NotificationManager.IMPORTANCE_LOW),
-            )
-            val stop = PendingIntent.getService(
-                this, 1, Intent(this, RollcallMonitorService::class.java).setAction(STOP),
-                PendingIntent.FLAG_IMMUTABLE,
-            )
-            val status = NotificationCompat.Builder(this, STATUS_CHANNEL)
-                .setSmallIcon(R.drawable.ic_attendance_notification)
-                .setContentTitle("上课防漏签已开启")
-                .setContentText("正在检查新点名，最长运行 2 小时")
-                .setContentIntent(rollcallIntent())
-                .setOngoing(true)
-                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .addAction(R.drawable.ic_attendance_notification, "停止监控", stop)
-                .build()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceCompat.startForeground(this, PERSISTENT, status, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                startForeground(PERSISTENT, status)
-            }
-        } catch (_: RuntimeException) {
-            next.unavailable()
-            finishMonitor()
-            return START_NOT_STICKY
-        }
+    }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val generation = intent?.getLongExtra(GENERATION, 0) ?: 0
+        val runs = RollcallWatch.runs
+        val next = try {
+            runs.delivered(
+                generation,
+                promote = { promote(generation) },
+                valid = { it.current },
+                stop = { finishMonitor(generation, startId) },
+            )
+        } catch (_: RuntimeException) {
+            runs.active.value?.takeIf { it.generation == generation }?.watch?.unavailable()
+            runs.destroyed(generation)
+            finishMonitor(generation, startId)
+            null
+        } ?: return START_NOT_STICKY
+
+        polling?.cancel()
+        ownedGeneration = generation
+        ownedStartId = startId
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        polling = scope
         val deadline = SystemClock.elapsedRealtime() + TWO_HOURS
         scope.launch {
             delay(TWO_HOURS)
-            finishMonitor()
+            RollcallWatch.runs.stop(generation)
         }
         scope.launch {
-            fun valid() = next.current && RollcallWatch.running.value === next && SystemClock.elapsedRealtime() < deadline
+            fun valid() = next.current && RollcallWatch.running.value?.generation == generation && SystemClock.elapsedRealtime() < deadline
             while (isActive && valid() && next.notificationsEnabled()) {
                 // The existing four-second foreground feed already submits observations to this watch.
                 if (!next.foreground) {
@@ -235,7 +247,7 @@ class RollcallMonitorService : Service() {
                         }
                         if (valid()) next.observe(items)
                     } catch (_: SessionExpiredException) {
-                        next.expire()
+                        if (valid()) next.expire()
                         break
                     } catch (cancel: CancellationException) {
                         // Verification can rotate the epoch while reattaching the same account.
@@ -247,23 +259,27 @@ class RollcallMonitorService : Service() {
                 }
                 delay(18_000)
             }
-            finishMonitor()
+            RollcallWatch.runs.stop(generation)
         }
         return START_NOT_STICKY
     }
 
-    override fun onTimeout(startId: Int, fgsType: Int) = finishMonitor()
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        if (startId == ownedStartId) RollcallWatch.runs.stop(ownedGeneration)
+    }
 
-    private fun finishMonitor() {
-        RollcallWatch.finished(watch)
-        scope.cancel()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+    private fun finishMonitor(generation: Long, startId: Int) {
+        if (ownedGeneration == generation) {
+            polling?.cancel()
+            polling = null
+        }
+        // The framework ignores this stop when a newer start is already queued.
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
-        scope.cancel()
-        RollcallWatch.finished(watch)
+        polling?.cancel()
+        RollcallWatch.runs.destroyed(ownedGeneration)
         super.onDestroy()
     }
 }

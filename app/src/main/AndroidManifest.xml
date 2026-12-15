@@ -54,6 +54,10 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".StopMonitorReceiver"
+            android:exported="false" />
+
         <service
             android:name=".RollcallMonitorService"
             android:exported="false"
