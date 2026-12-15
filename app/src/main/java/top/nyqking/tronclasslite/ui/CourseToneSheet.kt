@@ -56,7 +56,7 @@ internal fun CourseToneSheet(app: AppState, course: Course, onDismiss: () -> Uni
                 .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("课程配色", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = p.ink)
+                Text("课程管理", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = p.ink)
                 TextButton(onClick = onDismiss) { Text("完成") }
             }
             Spacer(Modifier.height(8.dp))
@@ -73,7 +73,29 @@ internal fun CourseToneSheet(app: AppState, course: Course, onDismiss: () -> Uni
                         color = p.ink2)
                 }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth().background(p.cardAlt, RoundedCornerShape(16.dp))) {
+                TextButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { app.updateDisplay(app.display.togglePin(course.id)) },
+                ) {
+                    LiteIconView(LiteIcon.Thumbtack, p.primary, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (course.id in app.display.pinned) "取消置顶" else "置顶课程")
+                }
+                TextButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        app.updateDisplay(app.display.toggleHidden(course.id))
+                        onDismiss()
+                    },
+                ) {
+                    Text(if (course.id in app.display.hidden) "取消隐藏" else "隐藏课程", color = p.ink2)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("课程配色", style = MaterialTheme.typography.titleSmall, color = p.ink)
+            Spacer(Modifier.height(8.dp))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val columns = when {
                     maxWidth >= 240.dp -> 4

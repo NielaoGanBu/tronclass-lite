@@ -23,7 +23,56 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.UUID
+
+internal fun standardHeaders(
+    site: String,
+    target: URL,
+    firstParty: Boolean,
+    language: String = Locale.getDefault().toLanguageTag(),
+) = buildMap {
+    val apiPath = URL(site).path.trimEnd('/') + "/api/"
+    if (firstParty && SchoolSession.sameOrigin(site, target.toExternalForm()) && target.path.startsWith(apiPath)) {
+        put("X-Requested-With", "XMLHttpRequest")
+    }
+    put("Accept-Language", language.ifBlank { "zh-CN" })
+}
+
+internal fun checkedRedirect(url: URL, code: Int, location: String, firstParty: Boolean): URL {
+    if (firstParty && SchoolSession.expired(code, location)) throw SessionExpiredException()
+    val next = URL(url, location)
+    if (next.protocol != "https" || next.userInfo != null) throw ApiException("不安全的跳转地址")
+    return next
+}
+
+/** Redirects have the same rules for images and attachments. Only the final response is decoded. */
+internal fun openFollowingRedirects(
+    site: String,
+    initial: URL,
+    follow: Boolean,
+    connect: (URL, Boolean) -> HttpURLConnection,
+): HttpURLConnection {
+    var url = initial
+    var firstParty = true
+    repeat(6) {
+        firstParty = firstParty && SchoolSession.sameOrigin(site, url.toExternalForm())
+        val conn = connect(url, firstParty)
+        if (!follow) return conn
+        try {
+            val code = conn.responseCode
+            if (code !in listOf(301, 302, 303, 307, 308)) return conn
+            val location = conn.getHeaderField("Location")?.takeIf { it.isNotBlank() }
+                ?: throw ApiException("跳转缺少目标地址")
+            url = checkedRedirect(url, code, location, firstParty)
+        } catch (e: Exception) {
+            conn.disconnect()
+            throw e
+        }
+        conn.disconnect()
+    }
+    throw ApiException("跳转次数过多")
+}
 
 class SessionExpiredException : Exception("学校登录已过期，请重新登录")
 class ApiException(message: String) : Exception(message)
@@ -61,12 +110,9 @@ class TronClassApi(private val store: Store) {
         requireCookie: Boolean = false,
     ): HttpURLConnection {
         val site = store.baseUrl
-        var url = URL(urlStr)
-        var firstParty = true
-        repeat(6) {
+        return openFollowingRedirects(site, URL(urlStr), followRedirects && method == "GET") { url, firstParty ->
             store.sessionEpoch.requireCurrent(ticket)
             val target = url.toExternalForm()
-            firstParty = firstParty && SchoolSession.sameOrigin(site, target)
             val cookie = if (firstParty) CookieManager.getInstance().getCookie(target).orEmpty() else ""
             if (requireCookie && cookie.isBlank()) throw SessionExpiredException()
             store.sessionEpoch.requireCurrent(ticket)
@@ -76,6 +122,7 @@ class TronClassApi(private val store: Store) {
             conn.readTimeout = readTimeoutMs
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", UA)
+            standardHeaders(site, url, firstParty).forEach(conn::setRequestProperty)
             conn.setRequestProperty("Accept", imageAccept ?: "application/json, text/plain, */*")
             if (imageAccept != null && firstParty) conn.setRequestProperty("Referer", "$site/")
             if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
@@ -83,20 +130,8 @@ class TronClassApi(private val store: Store) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
-            if (!followRedirects || method != "GET") return conn
-            try {
-                if (conn.responseCode !in listOf(301, 302, 303, 307, 308)) return conn
-                val location = conn.getHeaderField("Location") ?: return conn
-                val next = URL(url, location)
-                if (next.protocol != "https" || next.userInfo != null) throw ApiException("不安全的跳转地址")
-                url = next
-            } catch (e: Exception) {
-                conn.disconnect()
-                throw e
-            }
-            conn.disconnect()
+            conn
         }
-        throw ApiException("跳转次数过多")
     }
 
     private suspend fun syncSetCookies(ticket: Long, conn: HttpURLConnection) {
@@ -1026,21 +1061,35 @@ class TronClassApi(private val store: Store) {
 
     // ---------- 附件预览与下载 ----------
 
-    suspend fun resolvePreviewSource(
+    internal suspend fun <T> withAttachment(
         file: UploadFile,
         referId: Long,
         referType: String,
-    ): PreviewSource {
+        preview: Boolean,
+        onProgress: (Float) -> Unit = {},
+        read: suspend (File) -> T,
+    ): T = store.sessionEpoch.io { ticket ->
+        val converted = preview && file.previewKind() == PreviewKind.Pdf
+        val cache = store.attachmentCache()
+        store.sessionEpoch.requireCurrent(ticket)
+        cache.withFile(file, converted, download = { dest ->
+            store.sessionEpoch.requireCurrent(ticket)
+            val source = if (converted) resolveDocument(file, referId, referType)
+                else AttachmentSource(attachmentBlobUrl(file), followRedirects = true)
+            store.sessionEpoch.requireCurrent(ticket)
+            downloadToCacheFile(source.url, dest, source.followRedirects, onProgress, file.name, converted)
+            store.sessionEpoch.requireCurrent(ticket)
+        }) { local ->
+            store.sessionEpoch.requireCurrent(ticket)
+            read(local)
+        }
+    }
+
+    private data class AttachmentSource(val url: String, val followRedirects: Boolean)
+
+    private suspend fun resolveDocument(file: UploadFile, referId: Long, referType: String): AttachmentSource {
         val ext = file.name.substringAfterLast('.', "").lowercase()
         val blobUrl = attachmentBlobUrl(file)
-
-        if (ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")) {
-            return PreviewSource.ImageUrl(blobUrl)
-        }
-        if (ext in setOf("txt", "md", "csv", "json", "xml", "log", "py", "java", "kt", "c", "cpp", "h", "js", "ts", "html", "css", "sql", "yaml", "yml")) {
-            return PreviewSource.TextUrl(blobUrl)
-        }
-
         // 先询问学校文档转换接口（Word/PPT/PDF）
         val query = "preview=true&refer_id=$referId&refer_type=${URLEncoder.encode(referType, "UTF-8")}"
         val docPath = if (file.referenceId != null && file.referenceId > 0L) {
@@ -1048,25 +1097,29 @@ class TronClassApi(private val store: Store) {
         } else {
             "/api/uploads/document/${file.id}/url?preview=true"
         }
-        val target = runCatching { apiJson(docPath).asJsonObjectOrNull() }.getOrNull()
+        val target = try {
+            apiJson(docPath).asJsonObjectOrNull()
+        } catch (_: ApiException) {
+            null
+        }
         val status = target?.str("status")
         val targetUrl = target?.str("url")
 
         if (status == "processing") {
             return if (ext == "pdf") {
-                PreviewSource.PdfUrl(blobUrl, followRedirects = true)
+                AttachmentSource(blobUrl, followRedirects = true)
             } else {
-                PreviewSource.Unsupported("学校系统正在转码该文档，可先下载原文件用其他应用打开")
+                throw ApiException("学校系统正在转码该文档，可先下载原文件用其他应用打开")
             }
         }
         if (!targetUrl.isNullOrBlank()) {
             val full = if (targetUrl.startsWith("http")) targetUrl else "${store.baseUrl}$targetUrl"
-            return PreviewSource.PdfUrl(full, followRedirects = file.referenceId == null)
+            return AttachmentSource(full, followRedirects = file.referenceId == null)
         }
         if (ext == "pdf") {
-            return PreviewSource.PdfUrl(blobUrl, followRedirects = true)
+            return AttachmentSource(blobUrl, followRedirects = true)
         }
-        return PreviewSource.Unsupported("学校未提供此格式的在线预览，请下载后查看")
+        throw ApiException("学校未提供此格式的在线预览，请下载后查看")
     }
 
     fun attachmentBlobUrl(file: UploadFile): String =
@@ -1076,116 +1129,83 @@ class TronClassApi(private val store: Store) {
             "${store.baseUrl}/api/uploads/${file.id}/blob"
         }
 
-    suspend fun fetchBitmap(urlOrDataUri: String): Bitmap? = store.sessionEpoch.io { ticket ->
-        val cacheKey = "$ticket:$urlOrDataUri"
-        bitmapCache.get(cacheKey)?.let { return@io it }
+    private class InlineImage(val bytes: ByteArray, val mime: String, val bitmap: Bitmap)
 
-        val bytes: ByteArray = if (urlOrDataUri.startsWith("data:image", ignoreCase = true)) {
-            val comma = urlOrDataUri.indexOf(',')
-            if (comma < 0) return@io null
-            runCatching { Base64.decode(urlOrDataUri.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
-                ?: return@io null
-        } else {
-            val conn = open(
-                ticket, urlOrDataUri, followRedirects = true, readTimeoutMs = 30_000,
-                imageAccept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-            )
-            try {
-                val code = conn.responseCode
-                syncSetCookies(ticket, conn)
-                if (code !in 200..299) return@io null
-                conn.inputStream.use { it.readBytes() }
-            } finally {
-                conn.disconnect()
+    private suspend fun loadInlineImage(ticket: Long, url: String, maxEdge: Int): InlineImage {
+        if (url.startsWith("data:image", ignoreCase = true)) {
+            val comma = url.indexOf(',')
+            if (comma < 0) throw ApiException("图片数据无效")
+            val bytes = Base64.decode(url.substring(comma + 1), Base64.DEFAULT)
+            return decodeInlineImage(bytes, url.substring(5, comma), school = false) { decodePixels(it, maxEdge) }
+        }
+
+        val conn = open(
+            ticket, url, followRedirects = true, readTimeoutMs = 60_000,
+            imageAccept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        )
+        try {
+            val school = SchoolSession.sameOrigin(store.baseUrl, conn.url.toExternalForm())
+            checkInlineImageStatus(conn.responseCode, school, conn.getHeaderField("Location"))
+            val bytes = conn.inputStream.use { it.readBytes() }
+            if (conn.contentLengthLong > 0 && conn.contentLengthLong != bytes.size.toLong()) {
+                throw ApiException("图片下载不完整")
             }
+            val image = decodeInlineImage(bytes, conn.contentType, school) { decodePixels(it, maxEdge) }
+            syncSetCookies(ticket, conn)
+            return image
+        } finally {
+            conn.disconnect()
         }
-
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@io null
-
-        var sample = 1
-        while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) {
-            sample *= 2
-        }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@io null
-        store.sessionEpoch.write(ticket) { bitmapCache.put(cacheKey, bmp) }
-        bmp
     }
 
-    suspend fun saveImageToDownloads(
+    private fun decodePixels(bytes: ByteArray, maxEdge: Int): InlineImage? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val mime = options.outMimeType?.takeIf { it.startsWith("image/") } ?: return null
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > maxEdge) {
+            options.inSampleSize *= 2
+        }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        return InlineImage(bytes, mime, bitmap)
+    }
+
+    suspend fun fetchBitmap(urlOrDataUri: String): Bitmap = store.sessionEpoch.io { ticket ->
+        val cacheKey = "$ticket:$urlOrDataUri"
+        bitmapCache.get(cacheKey)?.let { return@io it }
+        val bitmap = loadInlineImage(ticket, urlOrDataUri, maxEdge = 2048).bitmap
+        store.sessionEpoch.write(ticket) { bitmapCache.put(cacheKey, bitmap) }
+        bitmap
+    }
+
+    internal class SavedImage(val uri: Uri, val name: String, val mime: String)
+
+    internal suspend fun saveImageToDownloads(
         context: Context,
         urlOrDataUri: String,
         suggestedName: String,
-    ): Uri = store.sessionEpoch.io { ticket ->
-        val rawBytes: ByteArray
-        val mime: String
-        if (urlOrDataUri.startsWith("data:image", ignoreCase = true)) {
-            val comma = urlOrDataUri.indexOf(',')
-            if (comma < 0) throw ApiException("图片数据无效")
-            val header = urlOrDataUri.substring(5, comma)
-            mime = header.substringBefore(';').ifBlank { "image/png" }
-            rawBytes = Base64.decode(urlOrDataUri.substring(comma + 1), Base64.DEFAULT)
-        } else {
-            val conn = open(
-                ticket, urlOrDataUri, followRedirects = true, readTimeoutMs = 60_000,
-                imageAccept = "image/*,*/*;q=0.8",
-            )
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) throw ApiException("下载图片失败（$code）")
-                mime = conn.contentType?.substringBefore(';')?.trim()?.ifBlank { "image/png" } ?: "image/png"
-                rawBytes = conn.inputStream.use { it.readBytes() }
-            } finally {
-                conn.disconnect()
-            }
+    ): SavedImage = store.sessionEpoch.io { ticket ->
+        // Verify a sampled decode, but export the original bytes at full resolution.
+        val image = loadInlineImage(ticket, urlOrDataUri, maxEdge = 256)
+        image.bitmap.recycle()
+        val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(image.mime)
+            ?: image.mime.substringAfter('/')
+        val finalName = "${suggestedName.substringBeforeLast('.')}.$ext"
+        val uri = image.bytes.inputStream().use {
+            exportDownload(context, ticket, finalName, image.mime, it, image.bytes.size.toLong())
         }
-
-        val ext = when {
-            mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
-            mime.contains("webp") -> "webp"
-            mime.contains("gif") -> "gif"
-            else -> "png"
-        }
-        val finalName = if (suggestedName.contains('.')) suggestedName else "$suggestedName.$ext"
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, finalName)
-                put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TronClassLite")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw ApiException("无法创建下载文件")
-            try {
-                resolver.openOutputStream(uri)?.use { it.write(rawBytes) }
-                    ?: throw ApiException("无法写入下载文件")
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-                uri
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
-                throw e
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
-            dir.mkdirs()
-            val target = File(dir, finalName)
-            FileOutputStream(target).use { it.write(rawBytes) }
-            Uri.fromFile(target)
-        }
+        SavedImage(uri, finalName, image.mime)
     }
 
-    suspend fun downloadToCacheFile(
+    private suspend fun downloadToCacheFile(
         urlStr: String,
         destFile: File,
-        followRedirects: Boolean = true,
-        onProgress: (Float) -> Unit = {},
+        followRedirects: Boolean,
+        onProgress: (Float) -> Unit,
+        name: String,
+        converted: Boolean,
     ): File = store.sessionEpoch.io { ticket ->
         val conn = open(ticket, urlStr, method = "GET", followRedirects = followRedirects, readTimeoutMs = 120_000)
         try {
@@ -1198,9 +1218,10 @@ class TronClassApi(private val store: Store) {
             destFile.parentFile?.mkdirs()
             conn.inputStream.use { input ->
                 FileOutputStream(destFile).use { out ->
-                    copyWithProgress(input, out, total, onProgress)
+                    store.sessionEpoch.copyChecked(ticket, input, out, total, onProgress)
                 }
             }
+            validateAttachment(destFile, name, conn.contentType, converted, SchoolSession.sameOrigin(store.baseUrl, conn.url.toString()))
             destFile
         } finally {
             conn.disconnect()
@@ -1212,57 +1233,58 @@ class TronClassApi(private val store: Store) {
         file: UploadFile,
         onProgress: (Float) -> Unit = {},
     ): Uri = store.sessionEpoch.io { ticket ->
-        val url = attachmentBlobUrl(file)
-        val conn = open(ticket, url, method = "GET", followRedirects = true, readTimeoutMs = 120_000)
-        try {
-            val code = conn.responseCode
-            if (code == 401 && SchoolSession.sameOrigin(store.baseUrl, conn.url.toString())) {
-                throw SessionExpiredException()
-            }
-            if (code !in 200..299) throw ApiException("下载失败（$code）")
-            val total = conn.contentLengthLong.takeIf { it > 0L } ?: file.size
-            val mime = conn.contentType?.substringBefore(';')?.trim()?.ifBlank { "application/octet-stream" }
+        withAttachment(file, 0, "", preview = false, onProgress) { local ->
+            store.sessionEpoch.requireCurrent(ticket)
+            val mime = android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase())
                 ?: "application/octet-stream"
+            local.inputStream().use { exportDownload(context, ticket, file.name, mime, it, local.length()) }
+        }
+    }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, file.name)
-                    put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TronClassLite")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw ApiException("无法创建下载文件")
-                try {
-                    resolver.openOutputStream(uri)?.use { out ->
-                        conn.inputStream.use { input ->
-                            copyWithProgress(input, out, total, onProgress)
-                        }
-                    } ?: throw ApiException("无法写入下载文件")
+    private suspend fun exportDownload(
+        context: Context,
+        ticket: Long,
+        name: String,
+        mime: String,
+        input: InputStream,
+        size: Long,
+    ): Uri {
+        val epoch = store.sessionEpoch
+        val safeName = File(name).name.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "附件"
+        epoch.requireCurrent(ticket)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TronClassLite")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw ApiException("无法创建下载文件")
+            epoch.publishDownload(
+                ticket,
+                stage = {
+                    resolver.openOutputStream(uri)?.use { epoch.copyChecked(ticket, input, it, size) }
+                        ?: throw ApiException("无法写入下载文件")
+                },
+                publish = {
                     values.clear()
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
-                    resolver.update(uri, values, null, null)
-                    uri
-                } catch (e: Exception) {
-                    resolver.delete(uri, null, null)
-                    throw e
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
-                dir.mkdirs()
-                val target = File(dir, file.name)
-                conn.inputStream.use { input ->
-                    FileOutputStream(target).use { out ->
-                        copyWithProgress(input, out, total, onProgress)
-                    }
-                }
-                Uri.fromFile(target)
-            }
-        } finally {
-            conn.disconnect()
+                    if (resolver.update(uri, values, null, null) != 1) throw ApiException("无法发布下载文件")
+                },
+                discard = { resolver.delete(uri, null, null) },
+            )
+            return uri
         }
+
+        // API 26–28 lack IS_PENDING. Stage on the same volume, outside the public downloads folder.
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
+        val scratch = context.externalCacheDir ?: throw ApiException("外部存储不可用")
+        val target = epoch.exportLegacy(ticket, scratch, dir, safeName, input, size)
+        return androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
     }
 
     // ---------- JSON 辅助解析 ----------

@@ -26,6 +26,7 @@ internal class HomeBrowseState(initialGrid: Boolean, private val saveGrid: (Bool
     val courseGrid = LazyGridState()
     var grid by mutableStateOf(initialGrid)
         private set
+    var hiddenExpanded by mutableStateOf(false)
     var courseQuery by mutableStateOf("")
     var taskQuery by mutableStateOf("")
 

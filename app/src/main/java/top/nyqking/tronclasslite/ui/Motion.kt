@@ -807,20 +807,23 @@ fun GlassIconButton(
     tint: Color = LocalLiteColors.current.ink,
     bg: Color = Color.Transparent,
     spinning: Boolean = false,
+    label: String? = null,
 ) {
     val p = LocalLiteColors.current
     val spin = if (spinning) rememberInfiniteTransition(label = "refresh").animateFloat(
         0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "spin",
     ) else null
-    val description = when (icon) {
+    val description = label ?: when (icon) {
         LiteIcon.Back -> "返回"
         LiteIcon.Scan -> "扫一扫"
         LiteIcon.Refresh -> "刷新"
+        LiteIcon.More -> "课程管理与配色"
         LiteIcon.Palette -> "课程配色"
         LiteIcon.Settings -> "设置"
         LiteIcon.Close -> "关闭"
         LiteIcon.Download -> "下载"
         LiteIcon.External -> "打开网页版"
+        LiteIcon.Share -> "分享文件"
         LiteIcon.Plus -> "新增"
         LiteIcon.Torch -> "手电筒"
         LiteIcon.School -> "选择学校"

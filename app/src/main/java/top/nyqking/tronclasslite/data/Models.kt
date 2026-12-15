@@ -157,13 +157,6 @@ data class AnswerOutcome(
     val message: String,
 )
 
-sealed interface PreviewSource {
-    data class PdfUrl(val url: String, val followRedirects: Boolean) : PreviewSource
-    data class ImageUrl(val url: String) : PreviewSource
-    data class TextUrl(val url: String) : PreviewSource
-    data class Unsupported(val reason: String) : PreviewSource
-}
-
 data class CourseStats(
     val completeness: Int = 0,
     val totalActivities: Int = 0,

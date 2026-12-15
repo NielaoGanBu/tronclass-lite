@@ -24,7 +24,7 @@ enum class LiteIcon {
     Scan,
     Back,
     Refresh,
-    Palette,
+    Palette, Thumbtack, More,
     Settings,
     Download,
     Preview,
@@ -33,7 +33,7 @@ enum class LiteIcon {
     Check,
     Close,
     Torch,
-    External,
+    External, Share,
     ChevronRight,
     ChevronDown,
     School,
@@ -75,6 +75,29 @@ private fun DrawScope.drawLiteIcon(
     stroke: Stroke,
 ) {
     when (icon) {
+        LiteIcon.Share -> {
+            val from = Offset(4 * u, 10 * u)
+            val top = Offset(15 * u, 4 * u)
+            val bottom = Offset(15 * u, 16 * u)
+            for (point in listOf(from, top, bottom)) drawCircle(tint, 2.5f * u, point, style = stroke)
+            drawLine(tint, Offset(6 * u, 8.8f * u), Offset(13 * u, 5.2f * u), stroke.width)
+            drawLine(tint, Offset(6 * u, 11.2f * u), Offset(13 * u, 14.8f * u), stroke.width)
+        }
+        LiteIcon.More -> repeat(3) { i ->
+            drawCircle(tint, 1.4f * u, Offset((4 + i * 6) * u, 10 * u))
+        }
+        LiteIcon.Thumbtack -> {
+            drawPath(Path().apply {
+                moveTo(5 * u, 3 * u)
+                lineTo(15 * u, 3 * u)
+                lineTo(14 * u, 9 * u)
+                lineTo(17 * u, 13 * u)
+                lineTo(3 * u, 13 * u)
+                lineTo(6 * u, 9 * u)
+                close()
+            }, tint, style = stroke)
+            drawLine(tint, Offset(10 * u, 13 * u), Offset(10 * u, 18 * u), stroke.width, StrokeCap.Round)
+        }
         LiteIcon.Palette -> {
             drawPath(Path().apply {
                 moveTo(10 * u, 18 * u)
