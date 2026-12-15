@@ -40,61 +40,88 @@ internal class AttachmentCache(
     fun bytes() = synchronized(lock) { directory.entries().sumOf(File::length) }
 
     fun clear() = synchronized(lock) {
-        directory.entries().forEach { it.delete() }
+        directory.entries().filterNot { it in leases }.forEach { it.delete() }
         bytes()
     }
 
-    suspend fun obtain(file: UploadFile, converted: Boolean = false, download: suspend (File) -> Unit): File {
-        val target = target(file, converted)
-        // Bound the number of mutexes even if a whole course is opened in one session.
-        return stripes[(target.hashCode() and Int.MAX_VALUE) % stripes.size].withLock {
+    // Acquisition and release stay in the same IO coroutine. No acquired handle crosses a
+    // withContext return boundary where prompt cancellation could discard the result.
+    suspend fun <T> withFile(
+        file: UploadFile,
+        converted: Boolean = false,
+        download: suspend (File) -> Unit,
+        read: suspend (File) -> T,
+    ): T {
+        val local = acquire(target(file, converted), download)
+        try {
+            currentCoroutineContext().ensureActive()
+            return read(local)
+        } finally {
             synchronized(lock) {
+                val remaining = leases.getValue(local) - 1
+                if (remaining > 0) {
+                    leases[local] = remaining
+                } else {
+                    leases.remove(local)
+                    if (local.name.startsWith(".")) local.delete()
+                    if (root in overBudget) trim()
+                }
+            }
+        }
+    }
+
+    private suspend fun acquire(target: File, download: suspend (File) -> Unit): File =
+        stripes[(target.hashCode() and Int.MAX_VALUE) % stripes.size].withLock {
+            val temp = synchronized(lock) {
                 if (target.length() > 0) {
                     target.setLastModified(now())
+                    leases[target] = (leases[target] ?: 0) + 1
                     return@withLock target
                 }
                 directory.mkdirs()
-                // Interrupted downloads are never hits. Sweep leftovers from an earlier process.
-                directory.listFiles()?.filter { it.name.startsWith(".") && it !in active }?.forEach { it.delete() }
-            }
-            val temp = synchronized(lock) {
-                File.createTempFile(".part", ".tmp", directory).also { active.add(it) }
+                directory.listFiles()?.filter { it.name.startsWith(".") && it !in leases }?.forEach { it.delete() }
+                File.createTempFile(".part", ".tmp", directory).also { leases[it] = 1 }
             }
             try {
                 download(temp)
                 currentCoroutineContext().ensureActive()
                 if (temp.length() == 0L) throw IOException("附件为空")
                 synchronized(lock) {
-                    // Oversized documents are leased to the current viewer/export only.
                     if (temp.length() > limit) return@withLock temp
                     if (!temp.renameTo(target)) throw IOException("无法保存附件缓存")
+                    leases.remove(temp)
                     target.setLastModified(now())
-                    val files = root.listFiles().orEmpty().flatMap { it.entries() }
-                    var total = files.sumOf(File::length)
-                    for (old in files.sortedBy(File::lastModified)) {
-                        if (total <= limit) break
-                        val length = old.length()
-                        if (old != target && old.delete()) total -= length
-                    }
+                    leases[target] = 1
+                    trim()
                     target
                 }
             } catch (failure: Throwable) {
-                temp.delete()
+                synchronized(lock) {
+                    leases.remove(temp)
+                    temp.delete()
+                }
                 throw failure
-            } finally {
-                synchronized(lock) { if (!temp.exists()) active.remove(temp) }
             }
         }
+
+    /** An active reader can temporarily defer eviction until the last reader exits. */
+    private fun trim() {
+        val files = root.listFiles().orEmpty().flatMap { it.entries() }
+        var total = files.sumOf(File::length)
+        for (old in files.sortedBy(File::lastModified)) {
+            if (total <= limit) break
+            if (old in leases) continue
+            val length = old.length()
+            if (old.delete()) total -= length
+        }
+        if (total > limit) overBudget.add(root) else overBudget.remove(root)
     }
 
     companion object {
         private val lock = Any()
         private val stripes = Array(32) { Mutex() }
-        private val active = mutableSetOf<File>()
-
-        fun release(file: File) = synchronized(lock) {
-            if (active.remove(file)) file.delete()
-        }
+        private val leases = mutableMapOf<File, Int>()
+        private val overBudget = mutableSetOf<File>()
     }
 }
 

@@ -2,6 +2,10 @@ package top.nyqking.tronclasslite.data
 
 import java.io.File
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -17,6 +21,10 @@ class AttachmentCacheTest {
     private var time = 1_700_000_000_000L
     private fun cache(account: String) = AttachmentCache(temp.root, account, 8) { time += 2000; time }
     private fun file(id: Long) = UploadFile(id = id, name = "../课件.pptx")
+
+    private suspend fun AttachmentCache.obtain(
+        file: UploadFile, converted: Boolean = false, download: suspend (File) -> Unit,
+    ) = withFile(file, converted, download) { it }
 
     @Test fun loginOrErrorHtmlCannotBecomeLongLivedOriginals() = runTest {
         val cache = cache("a")
@@ -70,11 +78,47 @@ class AttachmentCacheTest {
         val cache = cache("a")
         val failed = runCatching { cache.obtain(file(1)) { it.writeText("part"); error("中断") } }
         assertTrue(failed.isFailure)
-        val big = cache.obtain(file(1)) { it.writeText("123456789") }
-        assertEquals(0L, cache.bytes())
-        assertTrue(big.exists())
-        AttachmentCache.release(big)
+        val big = cache.withFile(file(1), download = { it.writeText("123456789") }) {
+            assertEquals(0L, cache.bytes())
+            assertTrue(it.exists())
+            it
+        }
         assertFalse(big.exists())
         assertEquals("ok", cache.obtain(file(1)) { it.writeText("ok") }.readText())
+    }
+
+    @Test fun activeReadersSurviveClearAndEvictionUntilLastRelease() = runTest {
+        val cache = cache("a")
+        val second = cache("a")
+        cache.withFile(file(1), download = { it.writeText("12345678") }) { first ->
+            second.withFile(file(1), download = { error("duplicate") }) {
+                assertEquals(first, it)
+                assertEquals(8L, cache.clear())
+            }
+            cache("b").withFile(file(2), download = { it.writeText("2") }) {
+                assertTrue(first.exists())
+                assertEquals(8L, second.clear())
+                assertEquals("2", it.readText())
+            }
+            assertEquals("12345678", first.readText())
+        }
+        assertEquals(0L, second.clear())
+    }
+
+    @Test fun cancellationAndFailedReadersReleaseOversizedTemps() = runTest {
+        val cache = cache("a")
+        val ready = CompletableDeferred<File>()
+        val job = launch {
+            cache.withFile(file(1), download = { it.writeText("123456789") }) {
+                ready.complete(it)
+                awaitCancellation()
+            }
+        }
+        val local = ready.await()
+        assertTrue(local.exists())
+        job.cancelAndJoin()
+        assertFalse(local.exists())
+        runCatching { cache.withFile(file(1), download = { it.writeText("123456789") }) { error("decode") } }
+        assertTrue(temp.root.walk().none { it.isFile })
     }
 }

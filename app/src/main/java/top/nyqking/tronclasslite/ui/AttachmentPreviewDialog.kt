@@ -95,7 +95,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.nyqking.tronclasslite.data.Fmt
-import top.nyqking.tronclasslite.data.AttachmentCache
+import kotlinx.coroutines.awaitCancellation
 import top.nyqking.tronclasslite.data.PreviewKind
 import top.nyqking.tronclasslite.data.previewKind
 import top.nyqking.tronclasslite.data.SessionExpiredException
@@ -144,13 +144,8 @@ fun AttachmentRow(
     LaunchedEffect(isImage, file.id, file.referenceId) {
         if (isImage) {
             thumbBitmap = app.attachmentRequest(onFailure = {}) {
-                withContext(Dispatchers.IO) {
-                    val local = app.api.cachedAttachment(file, referId, referType, preview = true)
-                    try {
-                        decodeAttachmentImage(local, 1024)
-                    } finally {
-                        AttachmentCache.release(local)
-                    }
+                app.api.withAttachment(file, referId, referType, preview = true) { local ->
+                    decodeAttachmentImage(local, 1024)
                 }
             }
             loadingThumb = false
@@ -307,45 +302,37 @@ fun AttachmentPreviewDialog(
     var progress by remember { mutableFloatStateOf(0f) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    var cachedFile by remember { mutableStateOf<File?>(null) }
-    var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var textContent by remember { mutableStateOf<String?>(null) }
+    var cachedFile by remember(file, referId, referType) { mutableStateOf<File?>(null) }
+    var imageBitmap by remember(file) { mutableStateOf<Bitmap?>(null) }
+    var textContent by remember(file) { mutableStateOf<String?>(null) }
 
-    DisposableEffect(cachedFile) {
-        val local = cachedFile
-        onDispose { local?.let(AttachmentCache::release) }
-    }
     LaunchedEffect(file, referId, referType) {
         loading = true
         errorMsg = null
-        try {
-            val local = app.api.cachedAttachment(file, referId, referType, preview = true) { progress = it }
-            cachedFile = local
-            withContext(Dispatchers.IO) {
-                when (kind) {
-                    PreviewKind.Image -> imageBitmap = decodeAttachmentImage(local, 4096) ?: error("无法读取图片")
-                    PreviewKind.Text -> textContent = local.bufferedReader().use { reader ->
-                        val buffer = CharArray(120_000)
-                        var count = 0
-                        while (count < buffer.size) {
-                            val read = reader.read(buffer, count, buffer.size - count)
-                            if (read < 0) break
-                            count += read
-                        }
-                        String(buffer, 0, count)
+        app.attachmentRequest(onFailure = { errorMsg = it }) {
+            app.api.withAttachment<Unit>(file, referId, referType, preview = true, onProgress = { progress = it }) { local ->
+                val image = if (kind == PreviewKind.Image) decodeAttachmentImage(local, 4096) ?: error("无法读取图片") else null
+                val text = if (kind == PreviewKind.Text) local.bufferedReader().use { reader ->
+                    val buffer = CharArray(120_000)
+                    var count = 0
+                    while (count < buffer.size) {
+                        val read = reader.read(buffer, count, buffer.size - count)
+                        if (read < 0) break
+                        count += read
                     }
-                    PreviewKind.Pdf -> Unit
+                    String(buffer, 0, count)
+                } else null
+                withContext(Dispatchers.Main.immediate) {
+                    imageBitmap = image
+                    textContent = text
+                    cachedFile = local
+                    loading = false
                 }
+                // Keep the file leased while PdfRenderer or the external-open button can use it.
+                awaitCancellation()
             }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: SessionExpiredException) {
-            app.handleExpired()
-        } catch (failure: Exception) {
-            errorMsg = failure.message ?: "无法预览此附件"
-        } finally {
-            loading = false
         }
+        loading = false
     }
 
     Dialog(

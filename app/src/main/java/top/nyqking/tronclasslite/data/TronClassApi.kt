@@ -1046,23 +1046,27 @@ class TronClassApi(private val store: Store) {
 
     // ---------- 附件预览与下载 ----------
 
-    internal suspend fun cachedAttachment(
+    internal suspend fun <T> withAttachment(
         file: UploadFile,
         referId: Long,
         referType: String,
         preview: Boolean,
         onProgress: (Float) -> Unit = {},
-    ): File = store.sessionEpoch.io { ticket ->
+        read: suspend (File) -> T,
+    ): T = store.sessionEpoch.io { ticket ->
         val converted = preview && file.previewKind() == PreviewKind.Pdf
         val cache = store.attachmentCache()
         store.sessionEpoch.requireCurrent(ticket)
-        cache.obtain(file, converted) { dest ->
+        cache.withFile(file, converted, download = { dest ->
             store.sessionEpoch.requireCurrent(ticket)
             val source = if (converted) resolveDocument(file, referId, referType)
                 else AttachmentSource(attachmentBlobUrl(file), followRedirects = true)
             store.sessionEpoch.requireCurrent(ticket)
             downloadToCacheFile(source.url, dest, source.followRedirects, onProgress, file.name, converted)
             store.sessionEpoch.requireCurrent(ticket)
+        }) { local ->
+            store.sessionEpoch.requireCurrent(ticket)
+            read(local)
         }
     }
 
@@ -1250,8 +1254,7 @@ class TronClassApi(private val store: Store) {
         file: UploadFile,
         onProgress: (Float) -> Unit = {},
     ): Uri = store.sessionEpoch.io { ticket ->
-        val local = cachedAttachment(file, 0, "", preview = false, onProgress)
-        try {
+        withAttachment(file, 0, "", preview = false, onProgress) { local ->
             store.sessionEpoch.requireCurrent(ticket)
             val mime = android.webkit.MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase())
@@ -1293,8 +1296,6 @@ class TronClassApi(private val store: Store) {
                 }
                 androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
             }
-        } finally {
-            AttachmentCache.release(local)
         }
     }
 
