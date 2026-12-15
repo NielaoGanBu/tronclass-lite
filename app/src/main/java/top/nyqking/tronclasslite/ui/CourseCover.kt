@@ -31,15 +31,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -56,6 +55,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlin.math.hypot
 import top.nyqking.tronclasslite.data.Course
+import top.nyqking.tronclasslite.data.courseMotif
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 internal val LocalCoverTransition = compositionLocalOf<Pair<SharedTransitionScope, AnimatedVisibilityScope>?> { null }
@@ -101,39 +101,47 @@ internal fun CourseViewSwitch(grid: Boolean, onChange: (Boolean) -> Unit) {
 
 @Composable
 internal fun CourseGlyph(courseId: Long, title: String, size: Dp = 40.dp) {
-    val p = LocalLiteColors.current
+    val tone = courseToneOf(courseId)
+    val radius = if (size == 48.dp) 14.dp else size * .28f
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * .28f)).mineralCover(courseId, p, glyph = true),
+        Modifier.size(size).clip(RoundedCornerShape(radius))
+            .courseCover(courseId, tone, LocalLiteColors.current.dark, CoverKind.Mini, radius),
         contentAlignment = Alignment.Center,
     ) {
-        Text(title.firstOrNull { it.isLetter() }?.uppercase() ?: title.take(1), color = Color.White,
-            fontSize = (size.value * .42f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(title.firstOrNull { it.isLetter() }?.uppercase() ?: title.take(1), color = tone.ink,
+            fontSize = if (size == 48.dp) 20.sp else (size.value * .42f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
-/** The same local artwork identifies a course in the list, library and detail header. */
-internal fun Modifier.mineralCover(id: Long, p: LitePalette, glyph: Boolean = false) = drawWithCache {
+internal enum class CoverKind(val bookmarkX: Dp, val bookmarkWidth: Dp, val bookmarkHeight: Dp) {
+    Tile(16.dp, 10.dp, 18.dp), Mini(8.dp, 6.dp, 10.dp), Hero(20.dp, 12.dp, 20.dp),
+}
+
+/** 同一门课的缩略图、方块和头图共用色位及纹样，外层负责裁切圆角。 */
+internal fun Modifier.courseCover(id: Long, tone: CourseTone, dark: Boolean, kind: CoverKind, radius: Dp) = drawWithCache {
     val w = size.width
     val h = size.height
-    val tint = courseColorOf(id)
+    val mini = kind == CoverKind.Mini
     val gradient = Brush.linearGradient(
-        listOf(lerp(tint, Color.Black, if (p.dark) .40f else .10f),
-            lerp(tint, Color.Black, if (p.dark) .58f else .36f)),
-        end = Offset(h * .47f, h),
+        0f to tone.wash0, .26f to tone.wash0, (if (mini) .62f else 1f) to tone.wash1,
+        start = Offset.Zero, end = Offset(w * .37f, h),
     )
-    val highlight = Brush.verticalGradient(listOf(Color.White.copy(alpha = .10f), Color.Transparent), endY = h * .42f)
-    val motif = Math.floorMod(id, 4L).toInt()
-    val unit = if (glyph) w / 173f else 1.dp.toPx()
+    val highlight = Brush.radialGradient(
+        0f to Color.White.copy(alpha = if (dark) .07f else .75f), .58f to Color.White.copy(alpha = 0f),
+        center = Offset.Zero, radius = maxOf(w, h) * 1.1f,
+    )
+    val motif = courseMotif(id)
+    val unit = if (mini) w / 173f else 1.dp.toPx()
     val stroke = Stroke(unit.coerceAtLeast(1f))
-    val ivory = p.ivory
-    fun line(alpha: Float) = ivory.copy(alpha = alpha * if (p.dark) .8f else 1f)
+    fun line(alpha: Float) = tone.pattern.copy(alpha = (alpha * 1.2f).coerceAtMost(.22f))
     val ribbon = Path().apply {
-        val x = (if (w > h) 20 else 17) * unit
-        val y = (if (w > h) 16 else 14) * unit
+        val x = kind.bookmarkX.toPx()
+        val width = kind.bookmarkWidth.toPx()
+        val y = kind.bookmarkHeight.toPx()
         moveTo(x, 0f)
-        lineTo(x + 10 * unit, 0f)
-        lineTo(x + 10 * unit, y)
-        lineTo(x + 5 * unit, y * .76f)
+        lineTo(x + width, 0f)
+        lineTo(x + width, y)
+        lineTo(x + width * .5f, y * .76f)
         lineTo(x, y)
         close()
     }
@@ -145,13 +153,14 @@ internal fun Modifier.mineralCover(id: Long, p: LitePalette, glyph: Boolean = fa
     }
     onDrawBehind {
         drawRect(gradient)
-        if (!glyph || w > 28.dp.toPx()) when (motif) {
+        drawRect(highlight)
+        if (!mini || w >= 29.dp.toPx()) when (motif) {
             0 -> {
                 val center = Offset(w - h * .09f, h * .88f)
                 listOf(.18f, .16f, .14f, .11f, .08f).forEachIndexed { i, alpha ->
                     drawCircle(line(alpha), h * (.21f + i * .065f), center, style = stroke)
                 }
-                drawCircle(line(.8f), 3.5f * unit, Offset(w - 7 * unit, h * .67f))
+                drawCircle(tone.pattern.copy(alpha = .8f), 3.5f * unit, Offset(w - 7 * unit, h * .67f))
             }
             1 -> {
                 val step = 12 * unit
@@ -160,7 +169,9 @@ internal fun Modifier.mineralCover(id: Long, p: LitePalette, glyph: Boolean = fa
                     val dx = (i + .5f) * step
                     val dy = (j + .5f) * step
                     val strength = (1f - hypot(dx, dy) / extent).coerceAtLeast(0f)
-                    drawCircle(line(.18f * strength), (.9f * unit).coerceAtLeast(.6f), Offset(w - dx, h - dy))
+                    if (strength > 0f) {
+                        drawCircle(line(.30f * strength), (.9f * unit).coerceAtLeast(.6f), Offset(w - dx, h - dy))
+                    }
                 }
             }
             2 -> clipPath(corner) {
@@ -173,39 +184,40 @@ internal fun Modifier.mineralCover(id: Long, p: LitePalette, glyph: Boolean = fa
                 drawCircle(line(.14f), h * (.55f + it * .15f), Offset(w - 1.2f * h, 1.15f * h), style = stroke)
             }
         }
-        if (!glyph) {
-            drawRect(Color.Black.copy(alpha = .12f), size = Size(7 * unit, h))
-            drawRect(Color.White.copy(alpha = .08f), Offset(7 * unit, 0f), Size(unit, h))
-            drawPath(ribbon, ivory)
-        }
-        drawRect(highlight)
+        if (w >= 36.dp.toPx()) drawPath(ribbon, tone.mark)
+        val edge = 1.dp.toPx()
+        if (!dark) drawRoundRect(
+            tone.mark.copy(alpha = .16f), Offset(edge / 2, edge / 2), Size(w - edge, h - edge),
+            CornerRadius(radius.toPx() - edge / 2), style = Stroke(edge),
+        )
+        drawRect(Color.White.copy(alpha = if (dark) .09f else .85f), size = Size(w, edge))
     }
 }
 
-/** 一本课程手册：沿用课程的矿石色，书脊、页签和轨道均在本地绘制。 */
 @Composable
-internal fun CourseCover(course: Course, onClick: () -> Unit) {
+internal fun CourseCover(course: Course, onChooseTone: () -> Unit, onClick: () -> Unit) {
     val title = remember(course) { course.coverTitle() }
     val full = course.fullName.ifBlank { course.name }.ifBlank { title }
     val byline = course.instructors.joinToString("、").ifBlank { course.department }
-    val p = LocalLiteColors.current
-    val ivory = p.ivory
+    val tone = courseToneOf(course.id)
     Column(
         Modifier.courseBounds(course.id).fillMaxWidth().aspectRatio(1f)
             .clip(RoundedCornerShape(LiteSize.hero))
-            .springClickable(pressedColor = Color.Black.copy(alpha = .06f), onClick = onClick)
+            .springClickable(
+                scaleTarget = .97f, pressedColor = tone.ink.copy(alpha = .06f),
+                onLongClick = onChooseTone, onLongClickLabel = "课程配色", onClick = onClick,
+            )
             .semantics { role = Role.Button }
-            .mineralCover(course.id, p)
-            .padding(start = 17.dp, end = 12.dp, top = 22.dp, bottom = 12.dp),
+            .courseCover(course.id, tone, LocalLiteColors.current.dark, CoverKind.Tile, LiteSize.hero)
+            .padding(start = 16.dp, end = 12.dp, top = 32.dp, bottom = 12.dp),
     ) {
         BasicText(
             text = remember(title) { title.keepCoverGroups() },
             modifier = Modifier.weight(1f).fillMaxWidth().clearAndSetSemantics { contentDescription = full },
             style = MaterialTheme.typography.titleLarge.copy(
-                color = Color.White,
+                color = tone.ink,
                 fontWeight = FontWeight.Bold,
                 lineHeight = 1.24.em,
-                shadow = Shadow(Color.Black.copy(alpha = .18f), Offset(0f, 1f), 2f),
             ),
             autoSize = CourseTitleSize,
             maxLines = 4,
@@ -214,18 +226,18 @@ internal fun CourseCover(course: Course, onClick: () -> Unit) {
         Spacer(Modifier.size(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = byline,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.labelMedium,
-                color = ivory,
+                color = tone.inkSoft,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            LiteIconView(LiteIcon.ChevronRight, tint = ivory, size = 14.dp)
+            LiteIconView(LiteIcon.ChevronRight, tint = tone.inkSoft, size = 14.dp)
         }
     }
 }
@@ -233,7 +245,7 @@ internal fun CourseCover(course: Course, onClick: () -> Unit) {
 /** 先按真实字形试排，尽量避免末行落单；极长标题在 14sp 时由 BasicText 截断。 */
 private data object CourseTitleSize : TextAutoSize {
     override fun TextAutoSizeLayoutScope.getFontSize(constraints: Constraints, text: AnnotatedString): TextUnit {
-        for (size in listOf(21.sp, 18.sp, 16.sp)) {
+        for (size in listOf(20.sp, 18.sp, 16.sp)) {
             val result = performLayout(constraints, text, size)
             val last = result.lineCount - 1
             if (last < 0 || result.hasVisualOverflow || result.isLineEllipsized(last)) continue

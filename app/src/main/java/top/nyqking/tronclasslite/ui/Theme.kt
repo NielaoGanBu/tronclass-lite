@@ -16,6 +16,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.nyqking.tronclasslite.data.CourseTones
 
 const val TabularNums = "tnum"
 
@@ -172,25 +173,10 @@ private val LiteTypography = Typography(
     labelSmall = TextStyle(fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TabularNums),
 )
 
-// 克制书脊/矿石色系：避开红与橙红，避免与朱红「紧急/逾期/缺勤」状态混淆
-private val CourseColors = listOf(
-    Color(0xFF2B5796),
-    Color(0xFF2E7D6B),
-    Color(0xFF5B56A8),
-    Color(0xFF1F7A8C),
-    Color(0xFF4F6D7A),
-    Color(0xFF7A5C99),
-    Color(0xFF2D6A4F),
-)
-
-fun courseColorOf(courseId: Long): Color {
-    val idx = ((courseId % CourseColors.size) + CourseColors.size).toInt() % CourseColors.size
-    return CourseColors[idx]
-}
-
 @Composable
-fun TronClassLiteTheme(
+internal fun TronClassLiteTheme(
     themeMode: String,
+    courseTones: CourseTones,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -213,7 +199,7 @@ fun TronClassLiteTheme(
         error = palette.amber, errorContainer = palette.amberSoft, scrim = palette.scrim,
     )
 
-    CompositionLocalProvider(LocalLiteColors provides palette) {
+    CompositionLocalProvider(LocalLiteColors provides palette, LocalCourseTones provides courseTones) {
         MaterialTheme(
             colorScheme = scheme,
             typography = LiteTypography,

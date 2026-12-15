@@ -73,6 +73,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,6 +107,10 @@ internal fun rememberHomeBrowseState(): HomeBrowseState {
 @Composable
 internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
     val p = LocalLiteColors.current
+    var choosingTone by remember { mutableStateOf<Course?>(null) }
+    choosingTone?.let { course ->
+        CourseToneSheet(app, course) { choosingTone = null }
+    }
     var showSemMenu by remember { mutableStateOf(false) }
     val grid = browse.grid
     var query by browse::courseQuery
@@ -209,12 +216,29 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                     if (all.isNotEmpty() || query.isNotEmpty()) item("search", span = { GridItemSpan(maxLineSpan) }) {
                         PaperSearch(query, "搜索课程、教师或课程代码") { query = it }
                     }
+                    if (courses.isNotEmpty()) item("course_count", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val style = MaterialTheme.typography.labelMedium
+                            Text(courses.size.toString(), style = style, color = p.ink2, fontWeight = FontWeight.Bold)
+                            Text(if (query.isBlank()) " 门课程" else " 门课程 · 已筛选", color = p.ink3, style = style)
+                            Text(
+                                currentSem?.name.orEmpty(), Modifier.weight(1f).padding(horizontal = 8.dp),
+                                style = style, color = p.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            LiteIconView(LiteIcon.Palette, p.ink3, size = 14.dp)
+                            Spacer(Modifier.width(4.dp))
+                            Text("长按课程可改色", style = style, color = p.ink3)
+                        }
+                    }
                     when {
                         app.loadingCourses && all.isEmpty() -> items(if (tiles) 4 else 6) {
                             if (tiles) SkeletonBlock(Modifier.fillMaxWidth().aspectRatio(1f), 20.dp)
                             else GlassCard {
                                 Row(Modifier.fillMaxWidth().padding(16.dp)) {
-                                    SkeletonBlock(Modifier.size(40.dp), 11.dp)
+                                    SkeletonBlock(Modifier.size(48.dp), 14.dp)
                                     Spacer(Modifier.width(12.dp))
                                     Column {
                                         SkeletonBlock(Modifier.fillMaxWidth(.6f).height(14.dp))
@@ -240,8 +264,9 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                             val row = idx / columns
                             val card = Modifier.padding(top = if (tiles && row > 0) 4.dp else 0.dp)
                             LiteElasticCard(row, (courses.size + columns - 1) / columns, card.courseCard(motion, row)) {
-                                if (tiles) CourseCover(course) { app.openCourse(course) }
-                                else CourseRow(course, query) { app.openCourse(course) }
+                                val chooseTone = { choosingTone = course }
+                                if (tiles) CourseCover(course, chooseTone) { app.openCourse(course) }
+                                else CourseRow(course, query, chooseTone) { app.openCourse(course) }
                             }
                         }
                     }
@@ -252,23 +277,44 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
 }
 
 @Composable
-private fun CourseRow(course: Course, query: String, onClick: () -> Unit) {
+private fun CourseRow(course: Course, query: String, onChooseTone: () -> Unit, onClick: () -> Unit) {
     val p = LocalLiteColors.current
-    GlassCard(onClick = onClick) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+    val tone = courseToneOf(course.id)
+    GlassCard(
+        radius = 18.dp,
+        modifier = Modifier.clip(RoundedCornerShape(18.dp)).springClickable(
+            scaleTarget = .98f, pressedColor = tone.ink.copy(alpha = .04f),
+            onLongClick = onChooseTone, onLongClickLabel = "课程配色", onClick = onClick,
+        ).semantics { role = Role.Button },
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 78.dp)
+                .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(Modifier.courseBounds(course.id)) {
-                CourseGlyph(course.id, remember(course) { course.coverTitle() })
+                CourseGlyph(course.id, remember(course) { course.coverTitle() }, 48.dp)
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(highlighted(course.name, query), color = p.ink, style = MaterialTheme.typography.titleMedium,
-                    fontSize = 15.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val meta = listOf(course.instructors.joinToString("、"), course.code).filter { it.isNotBlank() }.joinToString(" · ")
-                if (meta.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(highlighted(meta, query), style = MaterialTheme.typography.bodySmall,
-                        color = p.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontSize = 15.5.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(5.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).background(tone.mark, CircleShape))
+                    Spacer(Modifier.width(6.dp))
+                    val teachers = course.instructors.joinToString("、").ifBlank { "未填写教师" }
+                    val style = MaterialTheme.typography.bodySmall
+                    Text(
+                        highlighted(teachers, query),
+                        if (course.code.isBlank()) Modifier else Modifier.weight(.6f, fill = false),
+                        style = style, fontWeight = FontWeight.SemiBold, color = p.ink2,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (course.code.isNotBlank()) {
+                        Text(highlighted(" · ${course.code}", query), Modifier.weight(.4f), style = style,
+                            color = p.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
             Spacer(Modifier.width(8.dp))
@@ -295,6 +341,8 @@ fun CourseDetailScreen(
     val loading = page.loading
     val errMsg = page.error
 
+    var choosingTone by remember(course.id) { mutableStateOf(false) }
+    if (choosingTone) CourseToneSheet(app, course) { choosingTone = false }
     var activeExamSheet by remember { mutableStateOf<ExamItem?>(null) }
     var activeQuestSheet by remember { mutableStateOf<QuestionnaireItem?>(null) }
 
@@ -348,6 +396,11 @@ fun CourseDetailScreen(
             subtitle = course.instructors.joinToString("、").ifBlank { course.code },
             onBack = onBack,
             actions = {
+                GlassIconButton(
+                    icon = LiteIcon.Palette,
+                    tint = courseToneOf(course.id).mark,
+                    onClick = { choosingTone = true },
+                )
                 GlassIconButton(
                     icon = LiteIcon.External,
                     onClick = {
@@ -1047,35 +1100,33 @@ fun CourseDetailScreen(
 
 @Composable
 private fun CourseHero(course: Course, progress: Int?) {
-    val p = LocalLiteColors.current
+    val tone = courseToneOf(course.id)
     Column(
-        Modifier.courseBounds(course.id).fillMaxWidth().heightIn(min = 168.dp).clip(RoundedCornerShape(LiteSize.hero))
-            .mineralCover(course.id, p).padding(20.dp),
+        Modifier.courseBounds(course.id).fillMaxWidth().heightIn(min = 176.dp).clip(RoundedCornerShape(LiteSize.hero))
+            .courseCover(course.id, tone, LocalLiteColors.current.dark, CoverKind.Hero, LiteSize.hero).padding(20.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(6.dp).background(p.ivory, CircleShape))
-            Spacer(Modifier.width(6.dp))
+        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(course.department.ifBlank { "课程空间" }, Modifier.weight(1f),
-                color = p.ivory, style = MaterialTheme.typography.labelMedium)
-            if (progress != null) StudyProgressRing(progress, p.ivory, Color.White.copy(alpha = .2f))
+                color = tone.inkSoft, style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (progress != null) StudyProgressRing(progress, tone)
         }
         Text(course.fullName.ifBlank { course.name }, style = MaterialTheme.typography.titleLarge,
-            color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            color = tone.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val byline = listOfNotNull(
             course.instructors.joinToString("、").takeIf { it.isNotBlank() }?.let { "主讲：$it" },
             course.code.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
         if (byline.isNotBlank()) Text(byline, style = MaterialTheme.typography.bodySmall,
-            color = p.ivory.copy(alpha = .92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            color = tone.inkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun StudyProgressRing(
     progress: Int,
-    color: Color,
-    trackColor: Color,
+    tone: CourseTone,
 ) {
     val pct = progress.coerceIn(0, 100)
     val fill = remember { Animatable(0f) }
@@ -1087,7 +1138,7 @@ private fun StudyProgressRing(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val strokeW = 4.5.dp.toPx()
             drawArc(
-                color = trackColor,
+                color = tone.ink.copy(alpha = .12f),
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -1095,7 +1146,7 @@ private fun StudyProgressRing(
             )
             if (pct > 0) {
                 drawArc(
-                    color = color,
+                    color = tone.mark,
                     startAngle = -90f,
                     sweepAngle = 360f * fill.value,
                     useCenter = false,
@@ -1105,9 +1156,9 @@ private fun StudyProgressRing(
         }
         Text(
             text = "$pct%",
-            color = Color.White,
+            color = tone.ink,
             style = MaterialTheme.typography.labelMedium,
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
         )
     }
