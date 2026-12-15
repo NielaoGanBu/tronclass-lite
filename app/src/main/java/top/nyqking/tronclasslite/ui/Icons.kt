@@ -24,7 +24,7 @@ enum class LiteIcon {
     Scan,
     Back,
     Refresh,
-    Palette,
+    Palette, Thumbtack, More,
     Settings,
     Download,
     Preview,
@@ -75,6 +75,21 @@ private fun DrawScope.drawLiteIcon(
     stroke: Stroke,
 ) {
     when (icon) {
+        LiteIcon.More -> repeat(3) { i ->
+            drawCircle(tint, 1.4f * u, Offset((4 + i * 6) * u, 10 * u))
+        }
+        LiteIcon.Thumbtack -> {
+            drawPath(Path().apply {
+                moveTo(5 * u, 3 * u)
+                lineTo(15 * u, 3 * u)
+                lineTo(14 * u, 9 * u)
+                lineTo(17 * u, 13 * u)
+                lineTo(3 * u, 13 * u)
+                lineTo(6 * u, 9 * u)
+                close()
+            }, tint, style = stroke)
+            drawLine(tint, Offset(10 * u, 13 * u), Offset(10 * u, 18 * u), stroke.width, StrokeCap.Round)
+        }
         LiteIcon.Palette -> {
             drawPath(Path().apply {
                 moveTo(10 * u, 18 * u)

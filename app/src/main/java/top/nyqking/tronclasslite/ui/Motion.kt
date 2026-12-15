@@ -816,6 +816,7 @@ fun GlassIconButton(
         LiteIcon.Back -> "返回"
         LiteIcon.Scan -> "扫一扫"
         LiteIcon.Refresh -> "刷新"
+        LiteIcon.More -> "课程管理与配色"
         LiteIcon.Palette -> "课程配色"
         LiteIcon.Settings -> "设置"
         LiteIcon.Close -> "关闭"

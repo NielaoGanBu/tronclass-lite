@@ -92,6 +92,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.BuildConfig
+import top.nyqking.tronclasslite.data.AccountPreferences
+import top.nyqking.tronclasslite.data.CourseDisplay
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.AppUpdater
@@ -152,6 +154,15 @@ class AppState(val store: Store) {
     internal val browsing = CourseBrowsing(
         scope, store.sessionEpoch, api::loadCourseHub, ::handleExpired, ::showNotice,
     )
+
+    private var account: AccountPreferences? = null
+    internal var display by mutableStateOf(CourseDisplay())
+        private set
+
+    internal fun updateDisplay(next: CourseDisplay) {
+        account?.save(next) ?: return
+        display = next
+    }
 
     private var tonePreferences: CourseTonePreferences? = null
     // Map.equals 忽略顺序，切换学期时也要保留自动色缓存的新访问顺序。
@@ -241,6 +252,7 @@ class AppState(val store: Store) {
 
     private fun activateAccount(ticket: Long, info: UserInfo, sealed: String?) {
         store.activate(ticket, info.id, sealed)
+        account = store.accountPreferences().also { display = it.courses() }
         val prefs = store.courseTonePreferences()
         tonePreferences = prefs
         courseTones = prefs.load()
@@ -262,6 +274,8 @@ class AppState(val store: Store) {
         homeRefresh.clear()
         resetRollcalls()
         store.clearSession()
+        account = null
+        display = CourseDisplay()
         tonePreferences = null
         courseTones = CourseTones()
         user = null

@@ -76,6 +76,12 @@ class Store(context: Context) {
         }
     }
 
+    internal fun accountPreferences() = AccountPreferences(
+        accountKey(baseUrl, userId),
+        read = { prefs.getString(it, null) },
+        write = { key, value -> prefs.edit { putString(key, value) } },
+    )
+
     private val tonePrefs = context.getSharedPreferences("course_tone", Context.MODE_PRIVATE)
 
     internal fun courseTonePreferences(): CourseTonePreferences {

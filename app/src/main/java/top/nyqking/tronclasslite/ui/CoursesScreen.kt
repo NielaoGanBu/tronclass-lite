@@ -117,12 +117,13 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
     val grid = browse.grid
     var query by browse::courseQuery
     val all = app.courses
-    val courses = remember(all, query) {
+    val display = app.display
+    val (courses, hidden) = remember(all, query, display) {
         val term = query.trim()
-        all.filter { course ->
+        display.arrange(all.filter { course ->
             course.name.contains(term, true) || course.fullName.contains(term, true) ||
                 course.code.contains(term, true) || course.instructors.any { it.contains(term, true) }
-        }
+        })
     }
     val currentSem = app.semesters.firstOrNull { it.id == app.selectedSemesterId }
     val motion = remember { CourseLayoutMotion(grid) }
@@ -233,7 +234,7 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                             )
                             LiteIconView(LiteIcon.Palette, p.ink3, size = 14.dp)
                             Spacer(Modifier.width(4.dp))
-                            Text("长按课程可改色", style = style, color = p.ink3)
+                            Text("长按管理课程", style = style, color = p.ink3)
                         }
                     }
                     when {
@@ -251,7 +252,7 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                                 }
                             }
                         }
-                        courses.isEmpty() -> item("empty", span = { GridItemSpan(maxLineSpan) }) {
+                        courses.isEmpty() && hidden.isEmpty() -> item("empty", span = { GridItemSpan(maxLineSpan) }) {
                             Box(Modifier.fillMaxWidth().heightIn(min = 280.dp), contentAlignment = Alignment.Center) {
                                 val searching = query.isNotBlank() && all.isNotEmpty()
                                 EmptyPlaceholder(
@@ -273,8 +274,43 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                                     val origin = tiles.takeIf { transition?.canShare(course.id, it) == true }
                                     app.openCourse(course, originGrid = origin)
                                 }
-                                if (tiles) CourseCover(course, chooseTone, open)
-                                else CourseRow(course, query, chooseTone, open)
+                                val pinned = course.id in display.pinned
+                                if (tiles) CourseCover(course, pinned, chooseTone, open)
+                                else CourseRow(course, query, pinned, chooseTone, open)
+                            }
+                        }
+                    }
+                    if (hidden.isNotEmpty()) {
+                        item("hidden_header", span = { GridItemSpan(maxLineSpan) }) {
+                            GlassCard(onClick = { browse.hiddenExpanded = !browse.hiddenExpanded }) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("已隐藏的课程（${hidden.size}）", Modifier.weight(1f),
+                                        color = p.ink2, style = MaterialTheme.typography.titleSmall)
+                                    LiteIconView(if (browse.hiddenExpanded) LiteIcon.ChevronDown else LiteIcon.ChevronRight,
+                                        p.ink3, size = 16.dp)
+                                }
+                            }
+                        }
+                        if (browse.hiddenExpanded) items(
+                            hidden.size, key = { "hidden_${hidden[it].id}" }, span = { GridItemSpan(maxLineSpan) },
+                        ) { index ->
+                            val course = hidden[index]
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.cardAlt)
+                                    .springClickable(
+                                        onLongClick = { choosingTone = course }, onLongClickLabel = "课程管理与配色",
+                                        onClick = { app.updateDisplay(app.display.toggleHidden(course.id)) },
+                                    ).padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CourseGlyph(course.id, course.coverTitle(), 36.dp)
+                                Text(course.name, Modifier.weight(1f), color = p.ink2, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                Text("取消隐藏", color = p.primary, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -285,14 +321,14 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
 }
 
 @Composable
-private fun CourseRow(course: Course, query: String, onChooseTone: () -> Unit, onClick: () -> Unit) {
+private fun CourseRow(course: Course, query: String, pinned: Boolean, onChooseTone: () -> Unit, onClick: () -> Unit) {
     val p = LocalLiteColors.current
     val tone = courseToneOf(course.id)
     GlassCard(
         radius = 18.dp,
         modifier = Modifier.clip(RoundedCornerShape(18.dp)).springClickable(
             scaleTarget = .98f, pressedColor = tone.ink.copy(alpha = .04f),
-            onLongClick = onChooseTone, onLongClickLabel = "课程配色", onClick = onClick,
+            onLongClick = onChooseTone, onLongClickLabel = "课程管理与配色", onClick = onClick,
         ).semantics { role = Role.Button },
     ) {
         Row(
@@ -326,7 +362,7 @@ private fun CourseRow(course: Course, query: String, onChooseTone: () -> Unit, o
                 }
             }
             Spacer(Modifier.width(8.dp))
-            LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 16.dp)
+            if (pinned) PinnedMark(tone.mark) else LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 16.dp)
         }
     }
 }
@@ -406,7 +442,7 @@ fun CourseDetailScreen(
             onBack = onBack,
             actions = {
                 GlassIconButton(
-                    icon = LiteIcon.Palette,
+                    icon = LiteIcon.More,
                     tint = courseToneOf(course.id).mark,
                     onClick = { choosingTone = true },
                 )
