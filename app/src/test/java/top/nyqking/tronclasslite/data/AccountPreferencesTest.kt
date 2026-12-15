@@ -17,6 +17,18 @@ class AccountPreferencesTest {
         assertEquals((1L..5L).toList(), original.map { it.id })
     }
 
+    @Test fun readHistoryRefreshesRecencyAndKeepsNewestFiveHundredPerAccount() {
+        val account = prefs("a", 1)
+        val first = account.markRead(emptyList(), (500L downTo 1L).toList())
+        val recent = account.markRead(first, listOf(501, 1, 1, -1, 0))
+        assertEquals(listOf(501L, 1L, 500L), recent.take(3))
+        assertEquals(500, recent.size)
+        assertEquals(3L, recent.last())
+        assertEquals(recent, prefs("a", 1).readBulletins())
+        assertEquals(emptyList<Long>(), prefs("b", 1).readBulletins())
+        assertEquals(emptyList<Long>(), prefs("a", 2).readBulletins())
+    }
+
     @Test fun schoolAndAccountIsolateDisplay() {
         val display = CourseDisplay(setOf(2), setOf(9))
         prefs("a", 1).save(display)

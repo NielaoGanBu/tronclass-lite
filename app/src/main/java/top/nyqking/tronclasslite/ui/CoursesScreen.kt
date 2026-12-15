@@ -897,8 +897,13 @@ fun CourseDetailScreen(
                                     SectionEmptyBox(icon = LiteIcon.Bell, text = "该课程暂无公告")
                                 }
                             } else {
+                                item("bulletin_actions") {
+                                    BulletinActions(hub.bulletins.count { it.id !in app.readBulletins }) {
+                                        app.markRead(hub.bulletins.map { it.id })
+                                    }
+                                }
                                 items(hub.bulletins, key = { "b_${it.id}" }) { b ->
-                                    BulletinCard(b) { app.openBulletin(b) }
+                                    BulletinCard(b, unread = b.id !in app.readBulletins) { app.openBulletin(b) }
                                 }
                             }
                         }

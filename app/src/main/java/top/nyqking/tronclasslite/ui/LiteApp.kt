@@ -156,6 +156,13 @@ class AppState(val store: Store) {
     )
 
     private var account: AccountPreferences? = null
+    internal var readBulletins by mutableStateOf(emptyList<Long>())
+        private set
+
+    internal fun markRead(ids: List<Long>) {
+        readBulletins = account?.markRead(readBulletins, ids) ?: return
+    }
+
     internal var display by mutableStateOf(CourseDisplay())
         private set
 
@@ -252,7 +259,10 @@ class AppState(val store: Store) {
 
     private fun activateAccount(ticket: Long, info: UserInfo, sealed: String?) {
         store.activate(ticket, info.id, sealed)
-        account = store.accountPreferences().also { display = it.courses() }
+        account = store.accountPreferences().also {
+            display = it.courses()
+            readBulletins = it.readBulletins()
+        }
         val prefs = store.courseTonePreferences()
         tonePreferences = prefs
         courseTones = prefs.load()
@@ -274,6 +284,7 @@ class AppState(val store: Store) {
         homeRefresh.clear()
         resetRollcalls()
         store.clearSession()
+        readBulletins = emptyList()
         account = null
         display = CourseDisplay()
         tonePreferences = null
@@ -370,7 +381,10 @@ class AppState(val store: Store) {
     fun openActivity(activityId: Long, courseId: Long, courseName: String, initial: ActivityItem? = null) =
         push(Route.ActivityPage(activityId, courseId, courseName, initial))
 
-    fun openBulletin(bulletin: BulletinItem) = push(Route.BulletinPage(bulletin))
+    fun openBulletin(bulletin: BulletinItem) {
+        markRead(listOf(bulletin.id))
+        push(Route.BulletinPage(bulletin))
+    }
 
     fun openForumCategory(courseId: Long, courseName: String, category: ForumCategoryItem) =
         push(Route.ForumCategoryPage(courseId, courseName, category))
