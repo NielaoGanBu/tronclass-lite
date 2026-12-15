@@ -1274,18 +1274,9 @@ class TronClassApi(private val store: Store) {
         // API 26–28 lack IS_PENDING. Stage on the same volume, outside the public downloads folder.
         @Suppress("DEPRECATION")
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
-        if (!dir.isDirectory && !dir.mkdirs()) throw ApiException("无法创建下载目录")
-        val target = File(dir, safeName)
-        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
         val scratch = context.externalCacheDir ?: throw ApiException("外部存储不可用")
-        val temp = File.createTempFile("download-", ".part", scratch)
-        epoch.publishDownload(
-            ticket,
-            stage = { temp.outputStream().use { epoch.copyChecked(ticket, input, it, size) } },
-            publish = { if (!temp.renameTo(target)) throw ApiException("无法发布下载文件") },
-            discard = { temp.delete() },
-        )
-        return uri
+        val target = epoch.exportLegacy(ticket, scratch, dir, safeName, input, size)
+        return androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
     }
 
     // ---------- JSON 辅助解析 ----------

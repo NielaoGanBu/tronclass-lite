@@ -147,7 +147,7 @@ private fun rememberDownloadAction(app: AppState, action: suspend () -> Unit): (
 private suspend fun AppState.downloadAndOpen(context: Context, file: UploadFile, progress: (Float) -> Unit = {}) {
     attachmentRequest {
         val uri = api.downloadToDownloads(context, file, progress)
-        showNotice("已保存到 下载/TronClassLite/${file.name}")
+        showNotice("已保存到 下载/TronClassLite/")
         openUriExternally(context, uri, file.name)
     }
 }
