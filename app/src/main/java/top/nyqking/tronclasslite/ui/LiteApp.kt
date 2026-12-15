@@ -71,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -114,7 +115,7 @@ import top.nyqking.tronclasslite.data.refreshError
 
 sealed interface Route {
     data object Home : Route
-    data class CoursePage(val course: Course) : Route
+    data class CoursePage(val course: Course, val originGrid: Boolean? = null) : Route
     data class ActivityPage(
         val activityId: Long,
         val courseId: Long,
@@ -350,7 +351,7 @@ class AppState(val store: Store) {
         return true
     }
 
-    fun openCourse(course: Course) = push(Route.CoursePage(course))
+    fun openCourse(course: Course, originGrid: Boolean? = null) = push(Route.CoursePage(course, originGrid))
 
     fun openActivity(activityId: Long, courseId: Long, courseName: String, initial: ActivityItem? = null) =
         push(Route.ActivityPage(activityId, courseId, courseName, initial))
@@ -628,7 +629,15 @@ fun TronClassLiteRoot(store: Store) {
                     }
 
                     // 全页面弹簧视差前进/返回转场动画（扫码页以叠加浮层切换，避免底层首页卸载重建闪烁）
-                    SharedTransitionLayout {
+                    val clip = remember { CourseCoverClip() }
+                    val visibleCourses = rememberVisibleCourses(browse.courses(browse.grid), clip)
+                    val pagerOnCourses by remember(pagerState) {
+                        derivedStateOf {
+                            !pagerState.isScrollInProgress && pagerState.settledPage == LiteTab.Courses.ordinal &&
+                                pagerState.currentPage == LiteTab.Courses.ordinal && pagerState.currentPageOffsetFraction == 0f
+                        }
+                    }
+                    SharedTransitionLayout(Modifier.onPlaced { clip.root = it }) {
                         val sharedScope = this
                         AnimatedContent(
                             targetState = baseRoute,
@@ -656,7 +665,11 @@ fun TronClassLiteRoot(store: Store) {
                             },
                             label = "route_transition",
                         ) { route ->
-                            CompositionLocalProvider(LocalCoverTransition provides (sharedScope to this)) {
+                            val coverTransition = CourseCoverTransition(
+                                sharedScope, this, clip, visibleCourses, app.tab, pagerOnCourses,
+                                browse.grid, (route as? Route.CoursePage)?.originGrid,
+                            )
+                            CompositionLocalProvider(LocalCoverTransition provides coverTransition) {
                                 when (route) {
                                     Route.Home -> {
                                         val liveCount = app.rollcalls.count {
@@ -699,6 +712,7 @@ fun TronClassLiteRoot(store: Store) {
                                                 }
                                             }
                                             GlassTopBar(
+                                                modifier = Modifier.trackCoverBar(clip.homeBar),
                                                 title = app.tab.label,
                                                 scrolled = scrolled,
                                                 status = when {
@@ -750,7 +764,7 @@ fun TronClassLiteRoot(store: Store) {
                                                         )
                                                     }
                                                 },
-                                                modifier = Modifier.align(Alignment.BottomCenter),
+                                                modifier = Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock),
                                             )
                                         }
                                     }

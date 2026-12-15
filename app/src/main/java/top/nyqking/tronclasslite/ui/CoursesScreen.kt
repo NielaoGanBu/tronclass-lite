@@ -1,6 +1,7 @@
 package top.nyqking.tronclasslite.ui
 
 import android.content.Context
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -56,6 +57,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,7 +105,7 @@ internal fun rememberHomeBrowseState(): HomeBrowseState {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
     val p = LocalLiteColors.current
@@ -126,6 +128,7 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
     val motion = remember { CourseLayoutMotion(grid) }
     LaunchedEffect(grid) { motion.select(grid) }
     val tiles = motion.grid
+    val transition = LocalCoverTransition.current
     val pull = rememberPullToRefreshState()
     val padding = homePadding()
     val refreshing = app.loadingCourses && all.isNotEmpty()
@@ -265,8 +268,13 @@ internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
                             val card = Modifier.padding(top = if (tiles && row > 0) 4.dp else 0.dp)
                             LiteElasticCard(row, (courses.size + columns - 1) / columns, card.courseCard(motion, row)) {
                                 val chooseTone = { choosingTone = course }
-                                if (tiles) CourseCover(course, chooseTone) { app.openCourse(course) }
-                                else CourseRow(course, query, chooseTone) { app.openCourse(course) }
+                                val open = {
+                                    // 点击边缘卡片时锁定普通转场，避免惯性滚动结束后半途配对。
+                                    val origin = tiles.takeIf { transition?.canShare(course.id, it) == true }
+                                    app.openCourse(course, originGrid = origin)
+                                }
+                                if (tiles) CourseCover(course, chooseTone, open)
+                                else CourseRow(course, query, chooseTone, open)
                             }
                         }
                     }
@@ -292,7 +300,7 @@ private fun CourseRow(course: Course, query: String, onChooseTone: () -> Unit, o
                 .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.courseBounds(course.id)) {
+            Box(Modifier.courseBounds(course.id, tiles = false)) {
                 CourseGlyph(course.id, remember(course) { course.coverTitle() }, 48.dp)
             }
             Spacer(Modifier.width(14.dp))
@@ -323,7 +331,7 @@ private fun CourseRow(course: Course, query: String, onChooseTone: () -> Unit, o
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun CourseDetailScreen(
     app: AppState,
@@ -392,6 +400,7 @@ fun CourseDetailScreen(
             .background(p.canvas),
     ) {
         GlassTopBar(
+            modifier = Modifier.trackCoverBar(LocalCoverTransition.current?.clip?.detailBar),
             title = course.name,
             subtitle = course.instructors.joinToString("、").ifBlank { course.code },
             onBack = onBack,
@@ -448,7 +457,15 @@ fun CourseDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
                 ) {
                     item(key = "course_hero") {
-                        CourseHero(course, hub.stats.completeness)
+                        // 详情页会保留滚动位置，预组合的头图也可能已经滚出屏幕。
+                        val visible by remember(page) {
+                            derivedStateOf {
+                                val layout = page.list.layoutInfo
+                                val viewport = CoverViewport(layout.viewportStartOffset, layout.viewportEndOffset)
+                                layout.visibleItemsInfo.any { it.key == "course_hero" && viewport.contains(it.offset, it.size) }
+                            }
+                        }
+                        CourseHero(course, hub.stats.completeness, visible)
                     }
                     item(key = "course_stats") {
                         GlassCard {
@@ -1099,10 +1116,11 @@ fun CourseDetailScreen(
 }
 
 @Composable
-private fun CourseHero(course: Course, progress: Int?) {
+private fun CourseHero(course: Course, progress: Int?, visible: Boolean = true) {
     val tone = courseToneOf(course.id)
     Column(
-        Modifier.courseBounds(course.id).fillMaxWidth().heightIn(min = 176.dp).clip(RoundedCornerShape(LiteSize.hero))
+        (if (visible) Modifier.courseBounds(course.id) else Modifier)
+            .fillMaxWidth().heightIn(min = 176.dp).clip(RoundedCornerShape(LiteSize.hero))
             .courseCover(course.id, tone, LocalLiteColors.current.dark, CoverKind.Hero, LiteSize.hero).padding(20.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
