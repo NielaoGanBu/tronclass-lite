@@ -16,6 +16,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -110,6 +111,8 @@ fun Modifier.springClickable(
     scaleTarget: Float = 0.958f,
     haptic: Boolean = true,
     pressedColor: Color = Color.Transparent,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
@@ -124,6 +127,26 @@ fun Modifier.springClickable(
         },
         label = "press_scale",
     )
+    val click = {
+        if (haptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onClick()
+    }
+    val gesture = if (onLongClick == null) {
+        Modifier.clickable(interaction, indication = null, enabled = enabled, onClick = click)
+    } else {
+        Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            onLongClickLabel = onLongClickLabel,
+            hapticFeedbackEnabled = false,
+            onLongClick = {
+                if (haptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongClick()
+            },
+            onClick = click,
+        )
+    }
     this
         .graphicsLayer {
             scaleX = scale
@@ -133,15 +156,7 @@ fun Modifier.springClickable(
             drawContent()
             if (pressed && enabled) drawRect(pressedColor)
         }
-        .clickable(
-            interactionSource = interaction,
-            indication = null,
-            enabled = enabled,
-            onClick = {
-                if (haptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            },
-        )
+        .then(gesture)
 }
 
 /**
@@ -800,6 +815,7 @@ fun GlassIconButton(
         LiteIcon.Back -> "返回"
         LiteIcon.Scan -> "扫一扫"
         LiteIcon.Refresh -> "刷新"
+        LiteIcon.Palette -> "课程配色"
         LiteIcon.Settings -> "设置"
         LiteIcon.Close -> "关闭"
         LiteIcon.Download -> "下载"

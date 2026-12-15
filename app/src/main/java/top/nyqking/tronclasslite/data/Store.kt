@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.webkit.CookieManager
+import androidx.core.content.edit
 import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.KeyGenerator
@@ -73,6 +74,17 @@ class Store(context: Context) {
             if (sealed != null) prefs.edit().forgetLegacy().putString(KEY_BINDING, sealed).apply()
             userId = id
         }
+    }
+
+    private val tonePrefs = context.getSharedPreferences("course_tone", Context.MODE_PRIVATE)
+
+    internal fun courseTonePreferences(): CourseTonePreferences {
+        check(userId > 0)
+        return CourseTonePreferences(
+            baseUrl, userId,
+            read = { key -> runCatching { tonePrefs.getString(key, null) }.getOrNull() },
+            write = { key, value -> tonePrefs.edit { putString(key, value) } },
+        )
     }
 
     var themeMode: String

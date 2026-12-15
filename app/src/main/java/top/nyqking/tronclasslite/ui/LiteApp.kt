@@ -62,6 +62,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -95,6 +96,8 @@ import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.AppUpdater
 import top.nyqking.tronclasslite.data.BulletinItem
 import top.nyqking.tronclasslite.data.Course
+import top.nyqking.tronclasslite.data.CourseTonePreferences
+import top.nyqking.tronclasslite.data.CourseTones
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.ForumCategoryItem
 import top.nyqking.tronclasslite.data.ForumTopicItem
@@ -149,6 +152,15 @@ class AppState(val store: Store) {
         scope, store.sessionEpoch, api::loadCourseHub, ::handleExpired, ::showNotice,
     )
 
+    private var tonePreferences: CourseTonePreferences? = null
+    // Map.equals 忽略顺序，切换学期时也要保留自动色缓存的新访问顺序。
+    internal var courseTones by mutableStateOf(CourseTones(), referentialEqualityPolicy())
+        private set
+
+    internal fun selectCourseTone(id: Long, slot: Int?) {
+        tonePreferences?.let { courseTones = it.select(courseTones, id, slot) }
+    }
+
     var booting by mutableStateOf(true)
     var user by mutableStateOf<UserInfo?>(null)
     var sessionExpired by mutableStateOf(false)
@@ -176,6 +188,7 @@ class AppState(val store: Store) {
         todos = api::todos,
         onState = { home = it },
         onCoursesReady = { changed, manual ->
+            tonePreferences?.let { courseTones = it.assign(courseTones, courses.map(Course::id)) }
             if (changed) resetRollcalls()
             loadRollcalls(quiet = !manual, forceScan = manual)
         },
@@ -210,8 +223,7 @@ class AppState(val store: Store) {
                 val expected = store.expectedUser() ?: return@launch
                 store.sessionEpoch.requireCurrent(ticket)
                 val verified = api.verifySession(expected)
-                store.activate(ticket, verified.id)
-                user = verified
+                activateAccount(ticket, verified, null)
                 refreshAll()
             } catch (e: CancellationException) {
                 throw e
@@ -226,9 +238,16 @@ class AppState(val store: Store) {
         }
     }
 
-    fun onAuthenticated(ticket: Long, info: UserInfo, sealed: String?) {
+    private fun activateAccount(ticket: Long, info: UserInfo, sealed: String?) {
         store.activate(ticket, info.id, sealed)
+        val prefs = store.courseTonePreferences()
+        tonePreferences = prefs
+        courseTones = prefs.load()
         user = info
+    }
+
+    fun onAuthenticated(ticket: Long, info: UserInfo, sealed: String?) {
+        activateAccount(ticket, info, sealed)
         sessionExpired = false
         backStack = listOf(Route.Home)
         tab = LiteTab.Rollcall
@@ -242,6 +261,8 @@ class AppState(val store: Store) {
         homeRefresh.clear()
         resetRollcalls()
         store.clearSession()
+        tonePreferences = null
+        courseTones = CourseTones()
         user = null
         notice = null
         backStack = listOf(Route.Home)
@@ -512,7 +533,7 @@ fun TronClassLiteRoot(store: Store) {
         }
     }
 
-    TronClassLiteTheme(themeMode = app.themeMode) {
+    TronClassLiteTheme(themeMode = app.themeMode, courseTones = app.courseTones) {
         val p = LocalLiteColors.current
         val view = LocalView.current
         val window = LocalActivity.current?.window
