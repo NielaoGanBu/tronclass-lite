@@ -1,8 +1,5 @@
 package top.nyqking.tronclasslite.ui
 
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -25,7 +22,6 @@ import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,22 +52,6 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.hypot
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.courseMotif
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-internal val LocalCoverTransition = compositionLocalOf<Pair<SharedTransitionScope, AnimatedVisibilityScope>?> { null }
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-internal fun Modifier.courseBounds(courseId: Long): Modifier {
-    val (scope, visibility) = LocalCoverTransition.current ?: return this
-    return with(scope) {
-        this@courseBounds.sharedBounds(
-            sharedContentState = rememberSharedContentState("cover:$courseId"),
-            animatedVisibilityScope = visibility,
-            boundsTransform = { _, _ -> spring(.82f, 420f) },
-        )
-    }
-}
 
 @Composable
 internal fun CourseViewSwitch(grid: Boolean, onChange: (Boolean) -> Unit) {
@@ -201,7 +181,7 @@ internal fun CourseCover(course: Course, onChooseTone: () -> Unit, onClick: () -
     val byline = course.instructors.joinToString("、").ifBlank { course.department }
     val tone = courseToneOf(course.id)
     Column(
-        Modifier.courseBounds(course.id).fillMaxWidth().aspectRatio(1f)
+        Modifier.courseBounds(course.id, tiles = true).fillMaxWidth().aspectRatio(1f)
             .clip(RoundedCornerShape(LiteSize.hero))
             .springClickable(
                 scaleTarget = .97f, pressedColor = tone.ink.copy(alpha = .06f),

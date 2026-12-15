@@ -747,6 +747,7 @@ fun GlassBadge(
 @Composable
 fun GlassTopBar(
     title: String,
+    modifier: Modifier = Modifier,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
     scrolled: Boolean = false,
@@ -755,7 +756,7 @@ fun GlassTopBar(
 ) {
     val p = LocalLiteColors.current
     val rule by animateFloatAsState(if (scrolled) 1f else 0f, tween(160), label = "bar_rule")
-    Box {
+    Box(modifier) {
         GlassBackdropPane()
         Column(
             modifier = Modifier.fillMaxWidth().background(p.glass).statusBarsPadding().drawBehind {
