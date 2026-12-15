@@ -1,6 +1,8 @@
 package top.nyqking.tronclasslite.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountPreferencesTest {
@@ -27,6 +29,21 @@ class AccountPreferencesTest {
         assertEquals(recent, prefs("a", 1).readBulletins())
         assertEquals(emptyList<Long>(), prefs("b", 1).readBulletins())
         assertEquals(emptyList<Long>(), prefs("a", 2).readBulletins())
+    }
+
+    @Test fun markAllCoversLargeCoursesWithoutEvictingRecentReadsOrFutureItems() {
+        val prefs = prefs("a", 1)
+        val feed = (1L..750L).map { BulletinItem(id = it, courseId = 7) }.reversed()
+        prefs.markRead(emptyList(), listOf(1200))
+        val marked = prefs.markCourseRead(prefs.history(), 7, feed + BulletinItem(id = 900, courseId = 8))
+        assertTrue(feed.all { it in marked })
+        assertFalse(BulletinItem(id = 751, courseId = 7) in marked)
+        assertFalse(BulletinItem(id = 500, courseId = 8) in marked)
+        assertEquals(listOf(1200L), marked.recent)
+        assertEquals(marked, prefs.markCourseRead(marked, 7, feed.drop(50)))
+        assertEquals(marked, prefs("a", 1).history())
+        assertFalse(feed.first() in prefs("a", 2).history())
+        assertFalse(feed.first() in prefs("b", 1).history())
     }
 
     @Test fun schoolAndAccountIsolateDisplay() {

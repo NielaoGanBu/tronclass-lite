@@ -898,12 +898,12 @@ fun CourseDetailScreen(
                                 }
                             } else {
                                 item("bulletin_actions") {
-                                    BulletinActions(hub.bulletins.count { it.id !in app.readBulletins }) {
-                                        app.markRead(hub.bulletins.map { it.id })
+                                    BulletinActions(hub.bulletins.count { it !in app.readBulletins }) {
+                                        app.markCourseRead(course.id, hub.bulletins)
                                     }
                                 }
                                 items(hub.bulletins, key = { "b_${it.id}" }) { b ->
-                                    BulletinCard(b, unread = b.id !in app.readBulletins) { app.openBulletin(b) }
+                                    BulletinCard(b, unread = b !in app.readBulletins) { app.openBulletin(b) }
                                 }
                             }
                         }

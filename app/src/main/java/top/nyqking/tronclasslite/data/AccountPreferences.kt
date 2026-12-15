@@ -22,6 +22,14 @@ internal data class CourseDisplay(
     private fun Set<Long>.toggle(id: Long) = if (id in this) this - id else this + id
 }
 
+internal data class BulletinHistory(
+    val recent: List<Long> = emptyList(),
+    val through: Map<Long, Long> = emptyMap(),
+) {
+    operator fun contains(item: BulletinItem) =
+        item.id in recent || item.id <= (through[item.courseId] ?: 0L)
+}
+
 internal class AccountPreferences(
     val key: String,
     private val read: (String) -> String?,
@@ -37,6 +45,28 @@ internal class AccountPreferences(
         val next = (opened.asSequence() + current.asSequence()).filter { it > 0 }.distinct().take(500).toList()
         if (next != current) write("bulletins.$key", next.joinToString(","))
         return next
+    }
+
+    fun history(): BulletinHistory {
+        val through = buildMap {
+            read("bulletinThrough.$key").orEmpty().splitToSequence(',').forEach { entry ->
+                val course = entry.substringBefore(':', "").toLongOrNull() ?: return@forEach
+                val last = entry.substringAfter(':', "").toLongOrNull() ?: return@forEach
+                if (course > 0 && last > 0) put(course, last)
+            }
+        }
+        return BulletinHistory(readBulletins(), through)
+    }
+
+    // The API returns the entire course feed. Keep a per-course high-water mark, independent
+    // of the 500 individually opened items, so bulk reads never evict another course's history.
+    fun markCourseRead(current: BulletinHistory, courseId: Long, items: List<BulletinItem>): BulletinHistory {
+        if (courseId <= 0) return current
+        val last = items.asSequence().filter { it.courseId == courseId }.maxOfOrNull { it.id } ?: return current
+        if (last <= (current.through[courseId] ?: 0L)) return current
+        val through = current.through + (courseId to last)
+        write("bulletinThrough.$key", through.entries.joinToString(",") { "${it.key}:${it.value}" })
+        return current.copy(through = through)
     }
 
     fun courses() = CourseDisplay(ids("pinned"), ids("hidden"))

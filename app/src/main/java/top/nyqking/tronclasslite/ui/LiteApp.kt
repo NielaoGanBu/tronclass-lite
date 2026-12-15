@@ -97,6 +97,7 @@ import top.nyqking.tronclasslite.data.CourseDisplay
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.AppUpdater
+import top.nyqking.tronclasslite.data.BulletinHistory
 import top.nyqking.tronclasslite.data.BulletinItem
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.CourseTonePreferences
@@ -170,11 +171,11 @@ class AppState(val store: Store) {
     )
 
     private var account: AccountPreferences? = null
-    internal var readBulletins by mutableStateOf(emptyList<Long>())
+    internal var readBulletins by mutableStateOf(BulletinHistory())
         private set
 
-    internal fun markRead(ids: List<Long>) {
-        readBulletins = account?.markRead(readBulletins, ids) ?: return
+    internal fun markCourseRead(courseId: Long, items: List<BulletinItem>) {
+        readBulletins = account?.markCourseRead(readBulletins, courseId, items) ?: return
     }
 
     internal var display by mutableStateOf(CourseDisplay())
@@ -280,7 +281,7 @@ class AppState(val store: Store) {
         }
         account = store.accountPreferences().also {
             display = it.courses()
-            readBulletins = it.readBulletins()
+            readBulletins = it.history()
         }
         val prefs = store.courseTonePreferences()
         tonePreferences = prefs
@@ -306,7 +307,7 @@ class AppState(val store: Store) {
         homeRefresh.clear()
         resetRollcalls()
         store.clearSession()
-        readBulletins = emptyList()
+        readBulletins = BulletinHistory()
         account = null
         display = CourseDisplay()
         tonePreferences = null
@@ -404,7 +405,10 @@ class AppState(val store: Store) {
         push(Route.ActivityPage(activityId, courseId, courseName, initial))
 
     fun openBulletin(bulletin: BulletinItem) {
-        markRead(listOf(bulletin.id))
+        if (bulletin.id > (readBulletins.through[bulletin.courseId] ?: 0L)) {
+            val recent = account?.markRead(readBulletins.recent, listOf(bulletin.id)) ?: return
+            readBulletins = readBulletins.copy(recent = recent)
+        }
         push(Route.BulletinPage(bulletin))
     }
 
