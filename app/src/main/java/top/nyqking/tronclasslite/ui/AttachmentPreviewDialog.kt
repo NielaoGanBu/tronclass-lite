@@ -1,6 +1,12 @@
 package top.nyqking.tronclasslite.ui
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -119,6 +125,33 @@ private suspend fun <T> AppState.attachmentRequest(
     null
 }
 
+@Composable
+private fun rememberDownloadAction(app: AppState, action: suspend () -> Unit): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val ticket = remember(app) { app.store.sessionEpoch.capture() }
+    val start: () -> Unit = {
+        if (ticket == app.store.sessionEpoch.capture()) scope.launch { action() }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return start
+    val context = LocalContext.current
+    val permission = Manifest.permission.WRITE_EXTERNAL_STORAGE
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) start() else app.showNotice("保存到下载目录需要存储权限")
+    }
+    return {
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) start()
+        else request.launch(permission)
+    }
+}
+
+private suspend fun AppState.downloadAndOpen(context: Context, file: UploadFile, progress: (Float) -> Unit = {}) {
+    attachmentRequest {
+        val uri = api.downloadToDownloads(context, file, progress)
+        showNotice("已保存到 下载/TronClassLite/${file.name}")
+        openUriExternally(context, uri, file.name)
+    }
+}
+
 /**
  * 通用附件行：图片附件自带内联缩略图预览，全部附件均支持「在线预览」与「下载并打开」。
  */
@@ -132,9 +165,17 @@ fun AttachmentRow(
 ) {
     val p = LocalLiteColors.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
+    val download = rememberDownloadAction(app) {
+        downloading = true
+        progress = 0f
+        try {
+            app.downloadAndOpen(context, file) { progress = it }
+        } finally {
+            downloading = false
+        }
+    }
 
     val ext = remember(file.name) { file.name.substringAfterLast('.', "").lowercase() }
     val isImage = file.previewKind() == PreviewKind.Image
@@ -235,21 +276,7 @@ fun AttachmentRow(
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(p.primarySoft)
-                        .springClickable(enabled = !downloading) {
-                            downloading = true
-                            progress = 0f
-                            scope.launch {
-                                try {
-                                    app.attachmentRequest {
-                                        val uri = app.api.downloadToDownloads(context, file) { progress = it }
-                                        app.showNotice("已保存到 下载/TronClassLite/${file.name}")
-                                        openUriExternally(context, uri, file.name)
-                                    }
-                                } finally {
-                                    downloading = false
-                                }
-                            }
-                        }
+                        .springClickable(enabled = !downloading, onClick = download)
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -295,7 +322,7 @@ fun AttachmentPreviewDialog(
 ) {
     val p = LocalLiteColors.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val download = rememberDownloadAction(app) { app.downloadAndOpen(context, file) }
 
     val kind = file.previewKind()
     var loading by remember { mutableStateOf(true) }
@@ -352,15 +379,7 @@ fun AttachmentPreviewDialog(
                 actions = {
                     GlassIconButton(
                         icon = LiteIcon.Download,
-                        onClick = {
-                            scope.launch {
-                                app.attachmentRequest {
-                                    val uri = app.api.downloadToDownloads(context, file) {}
-                                    app.showNotice("已保存到 下载/TronClassLite/${file.name}")
-                                    openUriExternally(context, uri, file.name)
-                                }
-                            }
-                        },
+                        onClick = download,
                     )
                     cachedFile?.let { f ->
                         GlassIconButton(
@@ -403,14 +422,7 @@ fun AttachmentPreviewDialog(
                             title = "暂不支持直接预览",
                             subtitle = errorMsg ?: "",
                             actionLabel = "下载并用其他应用打开",
-                            onAction = {
-                                scope.launch {
-                                    app.attachmentRequest {
-                                        val uri = app.api.downloadToDownloads(context, file) {}
-                                        openUriExternally(context, uri, file.name)
-                                    }
-                                }
-                            },
+                            onAction = download,
                         )
                     }
 
@@ -1093,7 +1105,13 @@ fun InlineImageViewerDialog(
 ) {
     val p = LocalLiteColors.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val download = rememberDownloadAction(app) {
+        app.attachmentRequest {
+            val uri = app.api.saveImageToDownloads(context, url, "TronClass_${System.currentTimeMillis()}")
+            app.showNotice("图片已保存到 下载/TronClassLite/")
+            openUriExternally(context, uri, "image.png")
+        }
+    }
     var bmp by remember(url) { mutableStateOf(initialBitmap) }
 
     LaunchedEffect(url) {
@@ -1119,19 +1137,7 @@ fun InlineImageViewerDialog(
                 actions = {
                     GlassIconButton(
                         icon = LiteIcon.Download,
-                        onClick = {
-                            scope.launch {
-                                app.attachmentRequest {
-                                    val uri = app.api.saveImageToDownloads(
-                                        context,
-                                        url,
-                                        "TronClass_${System.currentTimeMillis()}",
-                                    )
-                                    app.showNotice("图片已保存到 下载/TronClassLite/")
-                                    openUriExternally(context, uri, "image.png")
-                                }
-                            }
-                        },
+                        onClick = download,
                     )
                 },
             )

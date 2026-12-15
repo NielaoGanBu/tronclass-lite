@@ -1188,35 +1188,7 @@ class TronClassApi(private val store: Store) {
         }
         val finalName = if (suggestedName.contains('.')) suggestedName else "$suggestedName.$ext"
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, finalName)
-                put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TronClassLite")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw ApiException("无法创建下载文件")
-            try {
-                resolver.openOutputStream(uri)?.use { it.write(rawBytes) }
-                    ?: throw ApiException("无法写入下载文件")
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-                uri
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
-                throw e
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
-            dir.mkdirs()
-            val target = File(dir, finalName)
-            FileOutputStream(target).use { it.write(rawBytes) }
-            Uri.fromFile(target)
-        }
+        rawBytes.inputStream().use { exportDownload(context, ticket, finalName, mime, it, rawBytes.size.toLong()) }
     }
 
     private suspend fun downloadToCacheFile(
@@ -1238,10 +1210,9 @@ class TronClassApi(private val store: Store) {
             destFile.parentFile?.mkdirs()
             conn.inputStream.use { input ->
                 FileOutputStream(destFile).use { out ->
-                    copyWithProgress(input, out, total, onProgress)
+                    store.sessionEpoch.copyChecked(ticket, input, out, total, onProgress)
                 }
             }
-            if (total > 0 && total != destFile.length()) throw ApiException("附件下载不完整")
             validateAttachment(destFile, name, conn.contentType, converted, SchoolSession.sameOrigin(store.baseUrl, conn.url.toString()))
             destFile
         } finally {
@@ -1259,44 +1230,62 @@ class TronClassApi(private val store: Store) {
             val mime = android.webkit.MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase())
                 ?: "application/octet-stream"
-            val safeName = File(file.name).name.ifBlank { "附件" }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                    put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TronClassLite")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw ApiException("无法创建下载文件")
-                try {
-                    resolver.openOutputStream(uri)?.use { out ->
-                        local.inputStream().use { input ->
-                            input.copyTo(out)
-                        }
-                    } ?: throw ApiException("无法写入下载文件")
+            local.inputStream().use { exportDownload(context, ticket, file.name, mime, it, local.length()) }
+        }
+    }
+
+    private suspend fun exportDownload(
+        context: Context,
+        ticket: Long,
+        name: String,
+        mime: String,
+        input: InputStream,
+        size: Long,
+    ): Uri {
+        val epoch = store.sessionEpoch
+        val safeName = File(name).name.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "附件"
+        epoch.requireCurrent(ticket)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TronClassLite")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw ApiException("无法创建下载文件")
+            epoch.publishDownload(
+                ticket,
+                stage = {
+                    resolver.openOutputStream(uri)?.use { epoch.copyChecked(ticket, input, it, size) }
+                        ?: throw ApiException("无法写入下载文件")
+                },
+                publish = {
                     values.clear()
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
-                    resolver.update(uri, values, null, null)
-                    uri
-                } catch (e: Exception) {
-                    resolver.delete(uri, null, null)
-                    throw e
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
-                dir.mkdirs()
-                val target = File(dir, safeName)
-                local.inputStream().use { input ->
-                    FileOutputStream(target).use { out ->
-                        input.copyTo(out)
-                    }
-                }
-                androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
-            }
+                    if (resolver.update(uri, values, null, null) != 1) throw ApiException("无法发布下载文件")
+                },
+                discard = { resolver.delete(uri, null, null) },
+            )
+            return uri
         }
+
+        // API 26–28 lack IS_PENDING. Stage on the same volume, outside the public downloads folder.
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
+        if (!dir.isDirectory && !dir.mkdirs()) throw ApiException("无法创建下载目录")
+        val target = File(dir, safeName)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
+        val scratch = context.externalCacheDir ?: throw ApiException("外部存储不可用")
+        val temp = File.createTempFile("download-", ".part", scratch)
+        epoch.publishDownload(
+            ticket,
+            stage = { temp.outputStream().use { epoch.copyChecked(ticket, input, it, size) } },
+            publish = { if (!temp.renameTo(target)) throw ApiException("无法发布下载文件") },
+            discard = { temp.delete() },
+        )
+        return uri
     }
 
     // ---------- JSON 辅助解析 ----------
