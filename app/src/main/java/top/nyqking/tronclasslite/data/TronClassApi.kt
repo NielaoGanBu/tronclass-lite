@@ -46,6 +46,34 @@ internal fun checkedRedirect(url: URL, code: Int, location: String, firstParty: 
     return next
 }
 
+/** Redirects have the same rules for images and attachments. Only the final response is decoded. */
+internal fun openFollowingRedirects(
+    site: String,
+    initial: URL,
+    follow: Boolean,
+    connect: (URL, Boolean) -> HttpURLConnection,
+): HttpURLConnection {
+    var url = initial
+    var firstParty = true
+    repeat(6) {
+        firstParty = firstParty && SchoolSession.sameOrigin(site, url.toExternalForm())
+        val conn = connect(url, firstParty)
+        if (!follow) return conn
+        try {
+            val code = conn.responseCode
+            if (code !in listOf(301, 302, 303, 307, 308)) return conn
+            val location = conn.getHeaderField("Location")?.takeIf { it.isNotBlank() }
+                ?: throw ApiException("跳转缺少目标地址")
+            url = checkedRedirect(url, code, location, firstParty)
+        } catch (e: Exception) {
+            conn.disconnect()
+            throw e
+        }
+        conn.disconnect()
+    }
+    throw ApiException("跳转次数过多")
+}
+
 class SessionExpiredException : Exception("学校登录已过期，请重新登录")
 class ApiException(message: String) : Exception(message)
 
@@ -82,12 +110,9 @@ class TronClassApi(private val store: Store) {
         requireCookie: Boolean = false,
     ): HttpURLConnection {
         val site = store.baseUrl
-        var url = URL(urlStr)
-        var firstParty = true
-        repeat(6) {
+        return openFollowingRedirects(site, URL(urlStr), followRedirects && method == "GET") { url, firstParty ->
             store.sessionEpoch.requireCurrent(ticket)
             val target = url.toExternalForm()
-            firstParty = firstParty && SchoolSession.sameOrigin(site, target)
             val cookie = if (firstParty) CookieManager.getInstance().getCookie(target).orEmpty() else ""
             if (requireCookie && cookie.isBlank()) throw SessionExpiredException()
             store.sessionEpoch.requireCurrent(ticket)
@@ -105,23 +130,8 @@ class TronClassApi(private val store: Store) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
-            if (!followRedirects || method != "GET") return conn
-            try {
-                if (conn.responseCode !in listOf(301, 302, 303, 307, 308)) return conn
-                val location = conn.getHeaderField("Location") ?: return conn
-                val next = checkedRedirect(url, conn.responseCode, location, firstParty)
-                // An image may be handed to a signed CDN. A school-to-school redirect is not image data.
-                if (imageAccept != null && firstParty && SchoolSession.sameOrigin(site, next.toExternalForm())) {
-                    checkInlineImageStatus(conn.responseCode, school = true)
-                }
-                url = next
-            } catch (e: Exception) {
-                conn.disconnect()
-                throw e
-            }
-            conn.disconnect()
+            conn
         }
-        throw ApiException("跳转次数过多")
     }
 
     private suspend fun syncSetCookies(ticket: Long, conn: HttpURLConnection) {
@@ -1135,7 +1145,7 @@ class TronClassApi(private val store: Store) {
         )
         try {
             val school = SchoolSession.sameOrigin(store.baseUrl, conn.url.toExternalForm())
-            checkInlineImageStatus(conn.responseCode, school)
+            checkInlineImageStatus(conn.responseCode, school, conn.getHeaderField("Location"))
             val bytes = conn.inputStream.use { it.readBytes() }
             if (conn.contentLengthLong > 0 && conn.contentLengthLong != bytes.size.toLong()) {
                 throw ApiException("图片下载不完整")

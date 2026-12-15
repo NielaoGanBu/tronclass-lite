@@ -144,8 +144,8 @@ private fun checkDownloadContent(bytes: ByteArray, type: String?, school: Boolea
     return prefix
 }
 
-internal fun checkInlineImageStatus(code: Int, school: Boolean) {
-    if (school && (code == 401 || code in 300..399)) throw SessionExpiredException()
+internal fun checkInlineImageStatus(code: Int, school: Boolean, location: String? = null) {
+    if (school && SchoolSession.expired(code, location)) throw SessionExpiredException()
     if (code !in 200..299 || code == 206) throw ApiException("下载图片失败（$code）")
 }
 
