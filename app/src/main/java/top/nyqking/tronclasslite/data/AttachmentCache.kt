@@ -27,7 +27,8 @@ internal class AttachmentCache(
     private val directory = File(root, account)
 
     private fun target(file: UploadFile, converted: Boolean): File {
-        val version = listOf(file.id, file.referenceId, file.key, file.size, file.name, converted).joinToString("|")
+        // Older entries may be HTTP 200 login pages. Only trust files committed after validation.
+        val version = listOf("validated-v2", file.id, file.referenceId, file.key, file.size, file.name, converted).joinToString("|")
         val hash = MessageDigest.getInstance("SHA-256").digest(version.toByteArray()).toHexString()
         val suffix = if (converted) "pdf" else file.name.substringAfterLast('.', "").lowercase()
             .takeIf { it.matches(Regex("[a-z0-9]{1,12}")) } ?: "bin"
@@ -95,4 +96,19 @@ internal class AttachmentCache(
             if (active.remove(file)) file.delete()
         }
     }
+}
+
+private val htmlPrefix = Regex("""^<(?:!doctype\s+html|html|head|body|form|title)(?:\s|>)""", RegexOption.IGNORE_CASE)
+
+internal fun validateAttachment(file: File, name: String, type: String?, converted: Boolean, school: Boolean) {
+    val bytes = ByteArray(minOf(file.length(), 64 * 1024L).toInt())
+    file.inputStream().use { java.io.DataInputStream(it).readFully(bytes) }
+    val prefix = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
+    val html = type?.substringBefore(';')?.trim()?.lowercase() in setOf("text/html", "application/xhtml+xml") ||
+        htmlPrefix.containsMatchIn(prefix)
+    if (school && prefix.startsWith("<")) SchoolSession.checkLoginPage(prefix)
+    if (html && (converted || name.substringAfterLast('.').lowercase() !in setOf("htm", "html", "xhtml"))) {
+        throw ApiException("下载返回了网页，请稍后重试")
+    }
+    if (converted && "%PDF-" !in prefix.take(1024)) throw ApiException("学校未返回有效的 PDF 文档")
 }

@@ -26,10 +26,25 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 
-internal fun standardHeaders(language: String = Locale.getDefault().toLanguageTag()) = mapOf(
-    "X-Requested-With" to "XMLHttpRequest",
-    "Accept-Language" to language.ifBlank { "zh-CN" },
-)
+internal fun standardHeaders(
+    site: String,
+    target: URL,
+    firstParty: Boolean,
+    language: String = Locale.getDefault().toLanguageTag(),
+) = buildMap {
+    val apiPath = URL(site).path.trimEnd('/') + "/api/"
+    if (firstParty && SchoolSession.sameOrigin(site, target.toExternalForm()) && target.path.startsWith(apiPath)) {
+        put("X-Requested-With", "XMLHttpRequest")
+    }
+    put("Accept-Language", language.ifBlank { "zh-CN" })
+}
+
+internal fun checkedRedirect(url: URL, code: Int, location: String, firstParty: Boolean): URL {
+    if (firstParty && SchoolSession.expired(code, location)) throw SessionExpiredException()
+    val next = URL(url, location)
+    if (next.protocol != "https" || next.userInfo != null) throw ApiException("不安全的跳转地址")
+    return next
+}
 
 class SessionExpiredException : Exception("学校登录已过期，请重新登录")
 class ApiException(message: String) : Exception(message)
@@ -82,7 +97,7 @@ class TronClassApi(private val store: Store) {
             conn.readTimeout = readTimeoutMs
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", UA)
-            standardHeaders().forEach(conn::setRequestProperty)
+            standardHeaders(site, url, firstParty).forEach(conn::setRequestProperty)
             conn.setRequestProperty("Accept", imageAccept ?: "application/json, text/plain, */*")
             if (imageAccept != null && firstParty) conn.setRequestProperty("Referer", "$site/")
             if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
@@ -94,9 +109,7 @@ class TronClassApi(private val store: Store) {
             try {
                 if (conn.responseCode !in listOf(301, 302, 303, 307, 308)) return conn
                 val location = conn.getHeaderField("Location") ?: return conn
-                val next = URL(url, location)
-                if (next.protocol != "https" || next.userInfo != null) throw ApiException("不安全的跳转地址")
-                url = next
+                url = checkedRedirect(url, conn.responseCode, location, firstParty)
             } catch (e: Exception) {
                 conn.disconnect()
                 throw e
@@ -1048,14 +1061,7 @@ class TronClassApi(private val store: Store) {
             val source = if (converted) resolveDocument(file, referId, referType)
                 else AttachmentSource(attachmentBlobUrl(file), followRedirects = true)
             store.sessionEpoch.requireCurrent(ticket)
-            downloadToCacheFile(source.url, dest, source.followRedirects, onProgress)
-            if (converted) {
-                val header = dest.inputStream().use { input ->
-                    val bytes = ByteArray(1024)
-                    String(bytes, 0, input.read(bytes).coerceAtLeast(0), Charsets.ISO_8859_1)
-                }
-                if ("%PDF-" !in header) throw ApiException("学校未返回有效的 PDF 文档")
-            }
+            downloadToCacheFile(source.url, dest, source.followRedirects, onProgress, file.name, converted)
             store.sessionEpoch.requireCurrent(ticket)
         }
     }
@@ -1212,8 +1218,10 @@ class TronClassApi(private val store: Store) {
     private suspend fun downloadToCacheFile(
         urlStr: String,
         destFile: File,
-        followRedirects: Boolean = true,
-        onProgress: (Float) -> Unit = {},
+        followRedirects: Boolean,
+        onProgress: (Float) -> Unit,
+        name: String,
+        converted: Boolean,
     ): File = store.sessionEpoch.io { ticket ->
         val conn = open(ticket, urlStr, method = "GET", followRedirects = followRedirects, readTimeoutMs = 120_000)
         try {
@@ -1230,6 +1238,7 @@ class TronClassApi(private val store: Store) {
                 }
             }
             if (total > 0 && total != destFile.length()) throw ApiException("附件下载不完整")
+            validateAttachment(destFile, name, conn.contentType, converted, SchoolSession.sameOrigin(store.baseUrl, conn.url.toString()))
             destFile
         } finally {
             conn.disconnect()

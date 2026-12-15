@@ -18,6 +18,27 @@ class AttachmentCacheTest {
     private fun cache(account: String) = AttachmentCache(temp.root, account, 8) { time += 2000; time }
     private fun file(id: Long) = UploadFile(id = id, name = "../课件.pptx")
 
+    @Test fun loginOrErrorHtmlCannotBecomeLongLivedOriginals() = runTest {
+        val cache = cache("a")
+        for ((body, failure) in listOf(
+            """<html><form action="/login"><input type="password"></form>""" to SessionExpiredException::class.java,
+            "<!DOCTYPE html><title>Gateway Error</title>" to ApiException::class.java,
+        )) {
+            val error = runCatching {
+                cache.obtain(file(1)) {
+                    it.writeText(body)
+                    validateAttachment(it, "file.pptx", "application/octet-stream", false, true)
+                }
+            }.exceptionOrNull()
+            assertEquals(failure, error?.javaClass)
+            assertEquals(0L, cache.bytes())
+        }
+        val web = temp.newFile()
+        web.writeText("<html>课程练习</html>")
+        validateAttachment(web, "practice.html", "text/html", false, true)
+        assertTrue(runCatching { validateAttachment(web, "paper.pdf", "text/html", true, true) }.isFailure)
+    }
+
     @Test fun hitsRefreshRecencyAndEvictGlobally() = runTest {
         val cache = cache("a")
         val first = cache.obtain(file(1)) { it.writeText("1111") }

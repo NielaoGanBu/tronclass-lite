@@ -88,6 +88,8 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -99,6 +101,23 @@ import top.nyqking.tronclasslite.data.previewKind
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import kotlinx.coroutines.CancellationException
 import top.nyqking.tronclasslite.data.UploadFile
+
+private suspend fun <T> AppState.attachmentRequest(
+    onFailure: (String) -> Unit = ::showNotice,
+    block: suspend () -> T,
+): T? = try {
+    block()
+} catch (cancel: CancellationException) {
+    throw cancel
+} catch (_: SessionExpiredException) {
+    currentCoroutineContext().ensureActive()
+    handleExpired()
+    null
+} catch (failure: Exception) {
+    currentCoroutineContext().ensureActive()
+    onFailure(failure.message ?: "附件加载失败")
+    null
+}
 
 /**
  * 通用附件行：图片附件自带内联缩略图预览，全部附件均支持「在线预览」与「下载并打开」。
@@ -124,7 +143,7 @@ fun AttachmentRow(
 
     LaunchedEffect(isImage, file.id, file.referenceId) {
         if (isImage) {
-            thumbBitmap = try {
+            thumbBitmap = app.attachmentRequest(onFailure = {}) {
                 withContext(Dispatchers.IO) {
                     val local = app.api.cachedAttachment(file, referId, referType, preview = true)
                     try {
@@ -133,13 +152,6 @@ fun AttachmentRow(
                         AttachmentCache.release(local)
                     }
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: SessionExpiredException) {
-                app.handleExpired()
-                null
-            } catch (_: Exception) {
-                null
             }
             loadingThumb = false
         }
@@ -232,14 +244,15 @@ fun AttachmentRow(
                             downloading = true
                             progress = 0f
                             scope.launch {
-                                runCatching {
-                                    val uri = app.api.downloadToDownloads(context, file) { progress = it }
-                                    app.showNotice("已保存到 下载/TronClassLite/${file.name}")
-                                    openUriExternally(context, uri, file.name)
-                                }.onFailure {
-                                    app.showNotice(it.message ?: "下载失败")
+                                try {
+                                    app.attachmentRequest {
+                                        val uri = app.api.downloadToDownloads(context, file) { progress = it }
+                                        app.showNotice("已保存到 下载/TronClassLite/${file.name}")
+                                        openUriExternally(context, uri, file.name)
+                                    }
+                                } finally {
+                                    downloading = false
                                 }
-                                downloading = false
                             }
                         }
                         .padding(vertical = 8.dp),
@@ -354,11 +367,11 @@ fun AttachmentPreviewDialog(
                         icon = LiteIcon.Download,
                         onClick = {
                             scope.launch {
-                                runCatching {
+                                app.attachmentRequest {
                                     val uri = app.api.downloadToDownloads(context, file) {}
                                     app.showNotice("已保存到 下载/TronClassLite/${file.name}")
                                     openUriExternally(context, uri, file.name)
-                                }.onFailure { app.showNotice(it.message ?: "下载失败") }
+                                }
                             }
                         },
                     )
@@ -405,10 +418,10 @@ fun AttachmentPreviewDialog(
                             actionLabel = "下载并用其他应用打开",
                             onAction = {
                                 scope.launch {
-                                    runCatching {
+                                    app.attachmentRequest {
                                         val uri = app.api.downloadToDownloads(context, file) {}
                                         openUriExternally(context, uri, file.name)
-                                    }.onFailure { app.showNotice(it.message ?: "下载失败") }
+                                    }
                                 }
                             },
                         )
@@ -1018,7 +1031,7 @@ private fun InlineRichImage(
     LaunchedEffect(url, retryTick) {
         loading = true
         failed = false
-        val bmp = app.api.fetchBitmap(url)
+        val bmp = app.attachmentRequest(onFailure = {}) { app.api.fetchBitmap(url) }
         if (bmp != null) {
             bitmap = bmp
         } else {
@@ -1098,7 +1111,7 @@ fun InlineImageViewerDialog(
 
     LaunchedEffect(url) {
         if (bmp == null) {
-            bmp = app.api.fetchBitmap(url)
+            bmp = app.attachmentRequest(onFailure = {}) { app.api.fetchBitmap(url) }
         }
     }
 
@@ -1121,7 +1134,7 @@ fun InlineImageViewerDialog(
                         icon = LiteIcon.Download,
                         onClick = {
                             scope.launch {
-                                runCatching {
+                                app.attachmentRequest {
                                     val uri = app.api.saveImageToDownloads(
                                         context,
                                         url,
@@ -1129,8 +1142,6 @@ fun InlineImageViewerDialog(
                                     )
                                     app.showNotice("图片已保存到 下载/TronClassLite/")
                                     openUriExternally(context, uri, "image.png")
-                                }.onFailure {
-                                    app.showNotice(it.message ?: "保存图片失败")
                                 }
                             }
                         },
