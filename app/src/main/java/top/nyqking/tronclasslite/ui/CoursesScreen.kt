@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -52,16 +51,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +79,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.CourseHubData
@@ -93,15 +89,24 @@ import top.nyqking.tronclasslite.data.InteractionItem
 import top.nyqking.tronclasslite.data.QuestionnaireItem
 import top.nyqking.tronclasslite.data.RollcallItem
 
+@Composable
+internal fun rememberHomeBrowseState(): HomeBrowseState {
+    val context = LocalContext.current
+    return remember(context) {
+        val prefs = context.getSharedPreferences("course_view", Context.MODE_PRIVATE)
+        HomeBrowseState(prefs.getBoolean("grid", false)) { next ->
+            prefs.edit { putBoolean("grid", next) }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CoursesScreen(app: AppState, state: LazyGridState) {
+internal fun CoursesScreen(app: AppState, browse: HomeBrowseState) {
     val p = LocalLiteColors.current
     var showSemMenu by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val prefs = remember(context) { context.getSharedPreferences("course_view", Context.MODE_PRIVATE) }
-    var grid by remember(prefs) { mutableStateOf(prefs.getBoolean("grid", false)) }
-    var query by remember { mutableStateOf("") }
+    val grid = browse.grid
+    var query by browse::courseQuery
     val all = app.courses
     val courses = remember(all, query) {
         val term = query.trim()
@@ -135,7 +140,7 @@ fun CoursesScreen(app: AppState, state: LazyGridState) {
                 val columns = if (!tiles) 1 else ((maxWidth - LiteSize.page * 2 + spacing) / (minCover + spacing))
                     .toInt().coerceAtLeast(1)
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns), state = state, modifier = Modifier.fillMaxSize(),
+                    columns = GridCells.Fixed(columns), state = browse.courses(tiles), modifier = Modifier.fillMaxSize(),
                     contentPadding = padding, horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
                 ) {
@@ -197,10 +202,7 @@ fun CoursesScreen(app: AppState, state: LazyGridState) {
                                     }
                                 }
                             }
-                            CourseViewSwitch(grid) { next ->
-                                grid = next
-                                prefs.edit { putBoolean("grid", next) }
-                            }
+                            CourseViewSwitch(grid, browse::selectLayout)
                         }
 
                     }
@@ -275,15 +277,6 @@ private fun CourseRow(course: Course, query: String, onClick: () -> Unit) {
     }
 }
 
-private enum class CourseSection(val label: String) {
-    Chapters("章节课件"),
-    Exams("测试"),
-    Forum("讨论"),
-    Interact("问卷互动"),
-    Bulletins("公告"),
-    Rollcalls("点名记录"),
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CourseDetailScreen(
@@ -292,36 +285,21 @@ fun CourseDetailScreen(
     onBack: () -> Unit,
 ) {
     val p = LocalLiteColors.current
-    val scope = rememberCoroutineScope()
-
-    var section by remember { mutableStateOf(CourseSection.Chapters) }
-    var chapterFilter by remember { mutableIntStateOf(0) } // 0 全部, 1 作业, 2 课件, 3 其他
-    var interactFilter by remember { mutableIntStateOf(0) } // 0 全部, 1 问卷, 2 课堂互动
-    val collapsedModules = remember { mutableStateMapOf<Long, Boolean>() }
-
-    var hub by remember { mutableStateOf(CourseHubData()) }
-    var loading by remember { mutableStateOf(true) }
-    var errMsg by remember { mutableStateOf<String?>(null) }
+    val page = remember(app, course.id) { app.browsing.page(course) }
+    var section by page::section
+    var chapterFilter by page::chapterFilter
+    var interactFilter by page::interactFilter
+    val collapsedModules = page.collapsedModules
+    val cached = page.hub
+    val hub = cached ?: CourseHubData()
+    val loading = page.loading
+    val errMsg = page.error
 
     var activeExamSheet by remember { mutableStateOf<ExamItem?>(null) }
     var activeQuestSheet by remember { mutableStateOf<QuestionnaireItem?>(null) }
 
-    fun load() {
-        loading = true
-        errMsg = null
-        scope.launch {
-            runCatching {
-                app.api.loadCourseHub(course.id, course.name)
-            }.onSuccess {
-                hub = it
-            }.onFailure {
-                errMsg = it.message ?: "加载课程失败"
-            }
-            loading = false
-        }
-    }
-
-    LaunchedEffect(course.id) { load() }
+    fun refresh() = app.browsing.refresh(page)
+    LaunchedEffect(page) { app.browsing.enter(page) }
 
     val chapterActivities = remember(hub.activities) {
         val core = hub.activities.filter { it.type !in setOf("exam", "forum", "questionnaire") }
@@ -383,23 +361,23 @@ fun CourseDetailScreen(
                 GlassIconButton(
                     icon = LiteIcon.Refresh,
                     spinning = loading,
-                    onClick = { load() },
+                    onClick = ::refresh,
                 )
             },
         )
 
-        if (loading && hub == CourseHubData()) {
+        if (cached == null && errMsg == null) {
             Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 Box(Modifier.padding(horizontal = LiteSize.page)) { CourseHero(course, null) }
                 LoadingPaper()
             }
-        } else if (errMsg != null && hub.activities.isEmpty()) {
+        } else if (cached == null && errMsg != null) {
             EmptyPlaceholder(
                 icon = LiteIcon.Book,
                 title = "加载失败",
-                subtitle = errMsg ?: "",
+                subtitle = errMsg,
                 actionLabel = "重试",
-                onAction = { load() },
+                onAction = ::refresh,
             )
         } else {
             LiteElasticOverscrollBox(
@@ -407,8 +385,12 @@ fun CourseDetailScreen(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
+                val pull = rememberPullToRefreshState()
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    state = page.list,
+                    modifier = Modifier.fillMaxSize().pullToRefresh(
+                        isRefreshing = loading, state = pull, onRefresh = ::refresh,
+                    ),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
                 ) {
@@ -877,6 +859,10 @@ fun CourseDetailScreen(
                         }
                     }
                 }
+                PullToRefreshDefaults.Indicator(
+                    state = pull, isRefreshing = loading, modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = p.raised, color = p.primary,
+                )
             }
         }
     }

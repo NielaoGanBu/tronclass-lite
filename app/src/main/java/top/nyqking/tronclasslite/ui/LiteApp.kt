@@ -37,8 +37,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -62,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -146,6 +145,9 @@ sealed interface ScanTarget {
 class AppState(val store: Store) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val api = TronClassApi(store)
+    internal val browsing = CourseBrowsing(
+        scope, store.sessionEpoch, api::loadCourseHub, ::handleExpired, ::showNotice,
+    )
 
     var booting by mutableStateOf(true)
     var user by mutableStateOf<UserInfo?>(null)
@@ -569,7 +571,9 @@ fun TronClassLiteRoot(store: Store) {
                     LoginScreen(app)
                 }
 
-                else -> {
+                // 会话更新时连同转场中的旧页面、首页滚动位置和搜索条件一起丢弃。
+                else -> key(app.browsing.session, app.user?.id) {
+                    val browse = rememberHomeBrowseState()
                     val pagerState = rememberPagerState(
                         initialPage = app.tab.ordinal,
                         pageCount = { LiteTab.entries.size },
@@ -638,15 +642,12 @@ fun TronClassLiteRoot(store: Store) {
                                             Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS
                                         }
                                         HomeSurface { capture ->
-                                            val attendance = rememberLazyListState()
-                                            val tasks = rememberLazyListState()
-                                            val courses = rememberLazyGridState()
-                                            val scrolled by remember(app) {
+                                            val scrolled by remember(browse) {
                                                 derivedStateOf {
                                                     when (app.tab) {
-                                                        LiteTab.Rollcall -> attendance.canScrollBackward
-                                                        LiteTab.Tasks -> tasks.canScrollBackward
-                                                        LiteTab.Courses -> courses.canScrollBackward
+                                                        LiteTab.Rollcall -> browse.attendance.canScrollBackward
+                                                        LiteTab.Tasks -> browse.tasks.canScrollBackward
+                                                        LiteTab.Courses -> browse.courses(browse.grid).canScrollBackward
                                                     }
                                                 }
                                             }
@@ -670,9 +671,9 @@ fun TronClassLiteRoot(store: Store) {
                                                         },
                                                 ) {
                                                     when (LiteTab.entries[page]) {
-                                                        LiteTab.Rollcall -> RollcallScreen(app, attendance)
-                                                        LiteTab.Tasks -> TasksScreen(app, tasks)
-                                                        LiteTab.Courses -> CoursesScreen(app, courses)
+                                                        LiteTab.Rollcall -> RollcallScreen(app, browse.attendance)
+                                                        LiteTab.Tasks -> TasksScreen(app, browse)
+                                                        LiteTab.Courses -> CoursesScreen(app, browse)
                                                     }
                                                 }
                                             }

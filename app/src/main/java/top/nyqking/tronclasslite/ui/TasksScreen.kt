@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -130,8 +129,8 @@ internal fun deadlineGroup(endTime: String?, now: Long): DeadlineGroup {
 }
 
 @Composable
-fun TasksScreen(app: AppState, state: LazyListState) {
-    var query by remember { mutableStateOf("") }
+internal fun TasksScreen(app: AppState, browse: HomeBrowseState) {
+    var query by browse::taskQuery
     val now = minuteClock()
     val todos = app.todos
     val filtered = remember(todos, query) {
@@ -146,7 +145,7 @@ fun TasksScreen(app: AppState, state: LazyListState) {
     }
     LiteElasticOverscrollBox(Modifier.fillMaxSize()) {
         LazyColumn(
-            state = state, modifier = Modifier.fillMaxSize(), contentPadding = homePadding(),
+            state = browse.tasks, modifier = Modifier.fillMaxSize(), contentPadding = homePadding(),
             verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
         ) {
             if (todos.isNotEmpty()) item("search") {

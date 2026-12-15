@@ -4,18 +4,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /** 只存进程内代次，不存任何账号数据。切换边界与短写入互斥，网络、读取和 flush 均在锁外。 */
 internal class SessionEpoch {
-    private var epoch = 0L
+    private val epoch = MutableStateFlow(0L)
+    val changes = epoch.asStateFlow()
 
     @Synchronized
-    fun capture(): Long = epoch
+    fun capture(): Long = epoch.value
 
     @Synchronized
     fun advance(clear: () -> Unit = {}) {
-        epoch++
+        epoch.value++
         clear()
     }
 

@@ -339,6 +339,7 @@ fun ActivityDetailScreen(
                 onDone = { msg ->
                     showSubmitSheet = false
                     app.showNotice(msg)
+                    app.browsing.changed(courseId)
                     load()
                     app.refreshAll()
                 },
@@ -362,6 +363,7 @@ fun ActivityDetailScreen(
                                 .onSuccess { msg ->
                                     retractTarget = null
                                     app.showNotice(msg)
+                                    app.browsing.changed(courseId)
                                     load()
                                 }
                                 .onFailure { app.showNotice(it.message ?: "撤回失败") }
