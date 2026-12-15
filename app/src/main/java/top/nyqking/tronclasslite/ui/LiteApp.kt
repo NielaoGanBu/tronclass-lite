@@ -92,9 +92,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.BuildConfig
+import top.nyqking.tronclasslite.data.AccountPreferences
+import top.nyqking.tronclasslite.data.CourseDisplay
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.AppUpdater
+import top.nyqking.tronclasslite.data.BulletinHistory
 import top.nyqking.tronclasslite.data.BulletinItem
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.CourseTonePreferences
@@ -105,13 +108,26 @@ import top.nyqking.tronclasslite.data.ForumTopicItem
 import top.nyqking.tronclasslite.data.HomeRefresh
 import top.nyqking.tronclasslite.data.HomeSnapshot
 import top.nyqking.tronclasslite.data.RollcallItem
-import top.nyqking.tronclasslite.data.RollcallProtocol
+import top.nyqking.tronclasslite.RollcallWatch
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
+import top.nyqking.tronclasslite.data.ShareCopies
+import java.io.File
 import top.nyqking.tronclasslite.data.TronClassApi
 import top.nyqking.tronclasslite.data.UpdateCheckResult
 import top.nyqking.tronclasslite.data.UserInfo
 import top.nyqking.tronclasslite.data.refreshError
+
+/** Re-evaluate the latest notification after session verification or update dismissal. */
+internal class RollcallNavigation {
+    private var consumed = 0
+
+    fun consume(request: Int, signedIn: Boolean, updateVisible: Boolean): Boolean {
+        if (request <= consumed || !signedIn || updateVisible) return false
+        consumed = request
+        return true
+    }
+}
 
 sealed interface Route {
     data object Home : Route
@@ -149,9 +165,44 @@ sealed interface ScanTarget {
 class AppState(val store: Store) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val api = TronClassApi(store)
+    private val shares = ShareCopies(File(store.application.cacheDir, "shares"))
+    private var shareCleanup: Job? = null
+
+    private fun scheduleShareCleanup() {
+        shareCleanup?.cancel()
+        shareCleanup = scope.launch(Dispatchers.IO) {
+            while (isActive) delay(shares.cleanup() ?: break)
+        }
+    }
+
+    internal suspend fun externalCopy(source: File, name: String): File = try {
+        store.sessionEpoch.io { ticket -> shares.create(source, name, store.sessionEpoch, ticket) }
+    } finally {
+        scheduleShareCleanup()
+    }
+
+    internal var watch: RollcallWatch? = null
+        private set
+    private var foreground = true
     internal val browsing = CourseBrowsing(
         scope, store.sessionEpoch, api::loadCourseHub, ::handleExpired, ::showNotice,
     )
+
+    private var account: AccountPreferences? = null
+    internal var readBulletins by mutableStateOf(BulletinHistory())
+        private set
+
+    internal fun markCourseRead(courseId: Long, items: List<BulletinItem>) {
+        readBulletins = account?.markCourseRead(readBulletins, courseId, items) ?: return
+    }
+
+    internal var display by mutableStateOf(CourseDisplay())
+        private set
+
+    internal fun updateDisplay(next: CourseDisplay) {
+        account?.save(next) ?: return
+        display = next
+    }
 
     private var tonePreferences: CourseTonePreferences? = null
     // Map.equals 忽略顺序，切换学期时也要保留自动色缓存的新访问顺序。
@@ -189,6 +240,7 @@ class AppState(val store: Store) {
         todos = api::todos,
         onState = { home = it },
         onCoursesReady = { changed, manual ->
+            watch?.courses = courses
             tonePreferences?.let { courseTones = it.assign(courseTones, courses.map(Course::id)) }
             if (changed) resetRollcalls()
             loadRollcalls(quiet = !manual, forceScan = manual)
@@ -216,6 +268,7 @@ class AppState(val store: Store) {
     val currentRoute: Route get() = backStack.lastOrNull() ?: Route.Home
 
     fun start() {
+        scheduleShareCleanup()
         val ticket = store.sessionEpoch.capture()
         scope.launch {
             booting = true
@@ -241,6 +294,14 @@ class AppState(val store: Store) {
 
     private fun activateAccount(ticket: Long, info: UserInfo, sealed: String?) {
         store.activate(ticket, info.id, sealed)
+        watch = RollcallWatch.attach(store).also {
+            it.onExpired = ::handleExpired
+            it.foreground = foreground
+        }
+        account = store.accountPreferences().also {
+            display = it.courses()
+            readBulletins = it.history()
+        }
         val prefs = store.courseTonePreferences()
         tonePreferences = prefs
         courseTones = prefs.load()
@@ -259,9 +320,15 @@ class AppState(val store: Store) {
     fun logout() = clearAccount(expired = false)
 
     private fun clearAccount(expired: Boolean) {
+        RollcallWatch.clear(store.application)
+        watch?.onExpired = null
+        watch = null
         homeRefresh.clear()
         resetRollcalls()
         store.clearSession()
+        readBulletins = BulletinHistory()
+        account = null
+        display = CourseDisplay()
         tonePreferences = null
         courseTones = CourseTones()
         user = null
@@ -356,7 +423,13 @@ class AppState(val store: Store) {
     fun openActivity(activityId: Long, courseId: Long, courseName: String, initial: ActivityItem? = null) =
         push(Route.ActivityPage(activityId, courseId, courseName, initial))
 
-    fun openBulletin(bulletin: BulletinItem) = push(Route.BulletinPage(bulletin))
+    fun openBulletin(bulletin: BulletinItem) {
+        if (bulletin.id > (readBulletins.through[bulletin.courseId] ?: 0L)) {
+            val recent = account?.markRead(readBulletins.recent, listOf(bulletin.id)) ?: return
+            readBulletins = readBulletins.copy(recent = recent)
+        }
+        push(Route.BulletinPage(bulletin))
+    }
 
     fun openForumCategory(courseId: Long, courseName: String, category: ForumCategoryItem) =
         push(Route.ForumCategoryPage(courseId, courseName, category))
@@ -405,11 +478,8 @@ class AppState(val store: Store) {
         val gen = ++rollcallGeneration
         val visible = !quiet || (!hasLoadedRollcalls && rollcallError == null)
         loadingRollcalls = visible
-        // 本轮通知基线：只对本轮开始前不在进行中、且本轮尚未提示过的点名弹「新点名」
         val baseline = rollcalls
-        val baselineLiveIds = RollcallProtocol.liveIds(baseline)
-        val wasLoadedBeforeRound = rollcallsLoadedOnce
-        val notifiedInRound = mutableSetOf<Long>()
+        val baselineOnly = !rollcallsLoadedOnce && RollcallWatch.running.value?.watch !== watch
         rollcallJob = scope.launch {
             try {
                 val next = api.todayRollcalls(
@@ -421,14 +491,14 @@ class AppState(val store: Store) {
                     },
                 ) { partial ->
                     if (gen == rollcallGeneration) {
-                        applyRollcalls(partial, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
+                        applyRollcalls(partial, baselineOnly)
                         // 主列表已展示，辅助接口 / 逐课兜底在后台继续合并
                         hasLoadedRollcalls = true
                         loadingRollcalls = false
                     }
                 }
                 if (gen == rollcallGeneration) {
-                    applyRollcalls(next, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
+                    applyRollcalls(next, baselineOnly)
                 }
             } catch (_: SessionExpiredException) {
                 if (gen == rollcallGeneration) handleExpired()
@@ -450,17 +520,8 @@ class AppState(val store: Store) {
         }
     }
 
-    private fun applyRollcalls(
-        next: List<RollcallItem>,
-        wasLoadedBeforeRound: Boolean,
-        baselineLiveIds: Set<Long>,
-        notifiedInRound: MutableSet<Long>,
-    ) {
-        val fresh = RollcallProtocol.rollcallNotices(next, wasLoadedBeforeRound, baselineLiveIds, notifiedInRound)
-        notifiedInRound += fresh.map { it.id }
-        if (fresh.isNotEmpty()) {
-            showNotice("新点名：${fresh.first().courseName}")
-        }
+    private fun applyRollcalls(next: List<RollcallItem>, baselineOnly: Boolean) {
+        watch?.observe(next, baselineOnly)?.let { showNotice("新点名：${it.courseName}") }
         rollcallsLoadedOnce = true
         if (rollcalls != next) {
             rollcalls = next
@@ -481,12 +542,21 @@ class AppState(val store: Store) {
 
     fun handleExpired() = clearAccount(expired = true)
 
-    fun dispose() = scope.cancel()
+    fun setVisible(visible: Boolean) {
+        foreground = visible
+        watch?.foreground = visible
+    }
+
+    fun dispose() {
+        setVisible(false)
+        watch?.onExpired = null
+        scope.cancel()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
-fun TronClassLiteRoot(store: Store) {
+fun TronClassLiteRoot(store: Store, rollcallRequest: Int = 0) {
     val app = remember { AppState(store) }
     val rootScope = rememberCoroutineScope()
 
@@ -502,6 +572,7 @@ fun TronClassLiteRoot(store: Store) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
     DisposableEffect(lifecycleOwner) {
+        app.setVisible(inForeground)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> inForeground = true
@@ -512,6 +583,7 @@ fun TronClassLiteRoot(store: Store) {
                 Lifecycle.Event.ON_STOP -> inForeground = false
                 else -> Unit
             }
+            app.setVisible(inForeground)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -547,6 +619,16 @@ fun TronClassLiteRoot(store: Store) {
         }
         var showSettings by remember(app.user) { mutableStateOf(false) }
         var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
+
+        val navigation = remember { RollcallNavigation() }
+        val updateVisible = app.showUpdateSheet && app.availableUpdate != null
+        LaunchedEffect(rollcallRequest, app.user, updateVisible) {
+            if (navigation.consume(rollcallRequest, app.user != null, updateVisible)) {
+                showSettings = false
+                showUpdateSourceDialog = false
+                app.jumpToRollcallTab()
+            }
+        }
 
         BackHandler(enabled = app.backStack.size > 1) {
             app.pop()
@@ -898,6 +980,9 @@ fun TronClassLiteRoot(store: Store) {
                         }
                     }
 
+                    app.watch?.let { AttendanceSettings(it) }
+                    AccountDiagnostics(app)
+
                     Text("外观主题", style = MaterialTheme.typography.titleSmall, color = p.ink)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -939,13 +1024,13 @@ fun TronClassLiteRoot(store: Store) {
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "畅课 Lite v${BuildConfig.VERSION_NAME}",
+                                        text = "畅课 Lite v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = p.ink,
                                     )
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = app.lastUpdateStatus ?: "Build ${BuildConfig.VERSION_CODE} · 点击检查最新版",
+                                        text = app.lastUpdateStatus ?: "点击检查最新版",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (app.availableUpdate != null) p.accent else p.ink3,
                                     )

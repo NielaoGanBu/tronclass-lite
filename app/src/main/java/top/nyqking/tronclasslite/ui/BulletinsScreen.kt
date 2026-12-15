@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,13 +29,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import top.nyqking.tronclasslite.data.BulletinItem
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.UploadFile
 
 @Composable
-fun BulletinCard(bulletin: BulletinItem, onClick: () -> Unit) {
+internal fun BulletinActions(unread: Int, markAll: () -> Unit) {
+    val p = LocalLiteColors.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (unread > 0) "$unread 条未读" else "已全部阅读", Modifier.weight(1f),
+            style = MaterialTheme.typography.labelMedium, color = p.ink2)
+        TextButton(enabled = unread > 0, onClick = markAll) { Text("全部标为已读") }
+    }
+}
+
+@Composable
+fun BulletinCard(bulletin: BulletinItem, unread: Boolean, onClick: () -> Unit) {
     val p = LocalLiteColors.current
     val excerpt = remember(bulletin.content) { Fmt.stripHtmlExcerpt(bulletin.content) }
     val hasImg = remember(bulletin.content) { Fmt.hasInlineImages(bulletin.content) }
@@ -76,11 +90,19 @@ fun BulletinCard(bulletin: BulletinItem, onClick: () -> Unit) {
             }
 
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = bulletin.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = p.ink,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (unread) {
+                    Box(Modifier.size(7.dp).background(p.accent, CircleShape)
+                        .semantics { contentDescription = "未读" })
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = bulletin.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
+                    color = if (unread) p.ink else p.ink2,
+                )
+            }
             if (excerpt.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(

@@ -16,6 +16,16 @@ import javax.crypto.SecretKey
  * 全程不保存学校密码，也不连接任何第三方中转服务器。
  */
 class Store(context: Context) {
+    internal val application = context.applicationContext
+
+    var vibrateOnRollcall: Boolean
+        get() = prefs.getBoolean("vibrate_rollcall", true)
+        set(value) { prefs.edit { putBoolean("vibrate_rollcall", value) } }
+
+    private val attachmentRoot = java.io.File(context.cacheDir, "attachments")
+
+    internal fun attachmentCache() = AttachmentCache(attachmentRoot, accountKey(baseUrl, userId))
+
     private val prefs = context.getSharedPreferences("tronclass_lite_store", Context.MODE_PRIVATE)
 
     val baseUrl: String
@@ -54,7 +64,7 @@ class Store(context: Context) {
         )
         if (pending?.ciphertext != stored || KEY_COOKIE in old || KEY_USER_ID in old || KEY_USER_NAME in old) {
             sessionEpoch.write(ticket) {
-                prefs.edit().forgetLegacy().putString(KEY_BINDING, pending?.ciphertext).apply()
+                prefs.edit { forgetLegacy().putString(KEY_BINDING, pending?.ciphertext) }
             }
         }
         pending?.uid
@@ -71,10 +81,16 @@ class Store(context: Context) {
     internal fun activate(ticket: Long, id: Long, sealed: String? = null) = synchronized(sessionEpoch) {
         sessionEpoch.requireCurrent(ticket)
         sessionEpoch.advance {
-            if (sealed != null) prefs.edit().forgetLegacy().putString(KEY_BINDING, sealed).apply()
+            if (sealed != null) prefs.edit { forgetLegacy().putString(KEY_BINDING, sealed) }
             userId = id
         }
     }
+
+    internal fun accountPreferences() = AccountPreferences(
+        accountKey(baseUrl, userId),
+        read = { prefs.getString(it, null) },
+        write = { key, value -> prefs.edit { putString(key, value) } },
+    )
 
     private val tonePrefs = context.getSharedPreferences("course_tone", Context.MODE_PRIVATE)
 
@@ -90,7 +106,7 @@ class Store(context: Context) {
     var themeMode: String
         get() = prefs.getString(KEY_THEME, "auto").orEmpty().ifBlank { "auto" }
         set(value) {
-            prefs.edit().putString(KEY_THEME, value).apply()
+            prefs.edit { putString(KEY_THEME, value) }
         }
 
     var updateUrl: String
@@ -99,13 +115,13 @@ class Store(context: Context) {
             .ifBlank { DEFAULT_UPDATE_URL }
         set(value) {
             val cleaned = value.trim().ifBlank { DEFAULT_UPDATE_URL }
-            prefs.edit().putString(KEY_UPDATE_URL, normalizeUrlKeepPath(cleaned)).apply()
+            prefs.edit { putString(KEY_UPDATE_URL, normalizeUrlKeepPath(cleaned)) }
         }
 
     var ignoredUpdateVersion: String
         get() = prefs.getString(KEY_IGNORED_UPDATE_VER, "").orEmpty()
         set(value) {
-            prefs.edit().putString(KEY_IGNORED_UPDATE_VER, value.trim()).apply()
+            prefs.edit { putString(KEY_IGNORED_UPDATE_VER, value.trim()) }
         }
 
     val deviceId: String
@@ -113,13 +129,13 @@ class Store(context: Context) {
             val saved = prefs.getString(KEY_DEVICE_ID, null)
             if (!saved.isNullOrBlank()) return saved
             val fresh = UUID.randomUUID().toString()
-            prefs.edit().putString(KEY_DEVICE_ID, fresh).apply()
+            prefs.edit { putString(KEY_DEVICE_ID, fresh) }
             return fresh
         }
 
     internal fun clearSession(site: String = baseUrl) = sessionEpoch.advance {
         userId = 0
-        prefs.edit().forgetLegacy().remove(KEY_BINDING).putString(KEY_BASE_URL, site).apply()
+        prefs.edit { forgetLegacy().remove(KEY_BINDING).putString(KEY_BASE_URL, site) }
     }
 
     // Activity 重建后不同 Store 实例仍共享同一个偏好文件及 WebView，写入门禁也必须共用。

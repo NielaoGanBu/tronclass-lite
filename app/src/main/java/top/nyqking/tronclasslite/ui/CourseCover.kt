@@ -175,7 +175,7 @@ internal fun Modifier.courseCover(id: Long, tone: CourseTone, dark: Boolean, kin
 }
 
 @Composable
-internal fun CourseCover(course: Course, onChooseTone: () -> Unit, onClick: () -> Unit) {
+internal fun CourseCover(course: Course, pinned: Boolean, onChooseTone: () -> Unit, onClick: () -> Unit) {
     val title = remember(course) { course.coverTitle() }
     val full = course.fullName.ifBlank { course.name }.ifBlank { title }
     val byline = course.instructors.joinToString("、").ifBlank { course.department }
@@ -185,7 +185,7 @@ internal fun CourseCover(course: Course, onChooseTone: () -> Unit, onClick: () -
             .clip(RoundedCornerShape(LiteSize.hero))
             .springClickable(
                 scaleTarget = .97f, pressedColor = tone.ink.copy(alpha = .06f),
-                onLongClick = onChooseTone, onLongClickLabel = "课程配色", onClick = onClick,
+                onLongClick = onChooseTone, onLongClickLabel = "课程管理与配色", onClick = onClick,
             )
             .semantics { role = Role.Button }
             .courseCover(course.id, tone, LocalLiteColors.current.dark, CoverKind.Tile, LiteSize.hero)
@@ -217,9 +217,15 @@ internal fun CourseCover(course: Course, onChooseTone: () -> Unit, onClick: () -
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            LiteIconView(LiteIcon.ChevronRight, tint = tone.inkSoft, size = 14.dp)
+            if (pinned) PinnedMark(tone.ink)
+            else LiteIconView(LiteIcon.ChevronRight, tint = tone.inkSoft, size = 14.dp)
         }
     }
+}
+
+@Composable
+internal fun PinnedMark(tint: Color) {
+    LiteIconView(LiteIcon.Thumbtack, tint, Modifier.semantics { contentDescription = "已置顶" }, size = 16.dp)
 }
 
 /** 先按真实字形试排，尽量避免末行落单；极长标题在 14sp 时由 BasicText 截断。 */

@@ -1,6 +1,13 @@
 package top.nyqking.tronclasslite.ui
 
+import android.Manifest
+import android.content.ClipData
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -88,13 +95,63 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.nyqking.tronclasslite.data.Fmt
-import top.nyqking.tronclasslite.data.PreviewSource
+import kotlinx.coroutines.awaitCancellation
+import top.nyqking.tronclasslite.data.PreviewKind
+import top.nyqking.tronclasslite.data.previewKind
+import top.nyqking.tronclasslite.data.SessionExpiredException
+import kotlinx.coroutines.CancellationException
 import top.nyqking.tronclasslite.data.UploadFile
+
+private suspend fun <T> AppState.attachmentRequest(
+    onFailure: (String) -> Unit = ::showNotice,
+    block: suspend () -> T,
+): T? = try {
+    block()
+} catch (cancel: CancellationException) {
+    throw cancel
+} catch (_: SessionExpiredException) {
+    currentCoroutineContext().ensureActive()
+    handleExpired()
+    null
+} catch (failure: Exception) {
+    currentCoroutineContext().ensureActive()
+    onFailure(failure.message ?: "附件加载失败")
+    null
+}
+
+@Composable
+private fun rememberDownloadAction(app: AppState, action: suspend () -> Unit): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val ticket = remember(app) { app.store.sessionEpoch.capture() }
+    val start: () -> Unit = {
+        if (ticket == app.store.sessionEpoch.capture()) scope.launch { action() }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return start
+    val context = LocalContext.current
+    val permission = Manifest.permission.WRITE_EXTERNAL_STORAGE
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) start() else app.showNotice("保存到下载目录需要存储权限")
+    }
+    return {
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) start()
+        else request.launch(permission)
+    }
+}
+
+private suspend fun AppState.downloadAndOpen(context: Context, file: UploadFile, progress: (Float) -> Unit = {}) {
+    attachmentRequest {
+        val uri = api.downloadToDownloads(context, file, progress)
+        showNotice("已保存到 下载/TronClassLite/")
+        openUriExternally(context, uri, file.name)
+    }
+}
 
 /**
  * 通用附件行：图片附件自带内联缩略图预览，全部附件均支持「在线预览」与「下载并打开」。
@@ -109,19 +166,30 @@ fun AttachmentRow(
 ) {
     val p = LocalLiteColors.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
+    val download = rememberDownloadAction(app) {
+        downloading = true
+        progress = 0f
+        try {
+            app.downloadAndOpen(context, file) { progress = it }
+        } finally {
+            downloading = false
+        }
+    }
 
     val ext = remember(file.name) { file.name.substringAfterLast('.', "").lowercase() }
-    val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp") ||
-        file.type.equals("image", ignoreCase = true)
+    val isImage = file.previewKind() == PreviewKind.Image
     var loadingThumb by remember(file.id, file.referenceId) { mutableStateOf(isImage) }
     var thumbBitmap by remember(file.id, file.referenceId) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(isImage, file.id, file.referenceId) {
         if (isImage) {
-            thumbBitmap = app.api.fetchBitmap(app.api.attachmentBlobUrl(file))
+            thumbBitmap = app.attachmentRequest(onFailure = {}) {
+                app.api.withAttachment(file, referId, referType, preview = true) { local ->
+                    decodeAttachmentImage(local, 1024)
+                }
+            }
             loadingThumb = false
         }
     }
@@ -209,20 +277,7 @@ fun AttachmentRow(
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(p.primarySoft)
-                        .springClickable(enabled = !downloading) {
-                            downloading = true
-                            progress = 0f
-                            scope.launch {
-                                runCatching {
-                                    val uri = app.api.downloadToDownloads(context, file) { progress = it }
-                                    app.showNotice("已保存到 下载/TronClassLite/${file.name}")
-                                    openUriExternally(context, uri, file.name)
-                                }.onFailure {
-                                    app.showNotice(it.message ?: "下载失败")
-                                }
-                                downloading = false
-                            }
-                        }
+                        .springClickable(enabled = !downloading, onClick = download)
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -268,49 +323,42 @@ fun AttachmentPreviewDialog(
 ) {
     val p = LocalLiteColors.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val download = rememberDownloadAction(app) { app.downloadAndOpen(context, file) }
 
-    var source by remember { mutableStateOf<PreviewSource?>(null) }
+    val kind = file.previewKind()
     var loading by remember { mutableStateOf(true) }
     var progress by remember { mutableFloatStateOf(0f) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    var cachedFile by remember { mutableStateOf<File?>(null) }
-    var imageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var textContent by remember { mutableStateOf<String?>(null) }
+    var cachedFile by remember(file, referId, referType) { mutableStateOf<File?>(null) }
+    var imageBitmap by remember(file) { mutableStateOf<Bitmap?>(null) }
+    var textContent by remember(file) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(file.id, file.referenceId, referId) {
+    LaunchedEffect(file, referId, referType) {
         loading = true
         errorMsg = null
-        runCatching {
-            val resolved = app.api.resolvePreviewSource(file, referId, referType)
-            source = resolved
-            when (resolved) {
-                is PreviewSource.PdfUrl -> {
-                    val f = File(context.cacheDir, "preview_${file.id}_${file.referenceId ?: 0}.pdf")
-                    app.api.downloadToCacheFile(resolved.url, f, resolved.followRedirects) { progress = it }
-                    cachedFile = f
-                }
-                is PreviewSource.ImageUrl -> {
-                    val f = File(context.cacheDir, "preview_${file.id}_${file.referenceId ?: 0}.img")
-                    app.api.downloadToCacheFile(resolved.url, f, true) { progress = it }
-                    imageBitmap = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(f.absolutePath) }
-                    cachedFile = f
-                }
-                is PreviewSource.TextUrl -> {
-                    val f = File(context.cacheDir, "preview_${file.id}_${file.referenceId ?: 0}.txt")
-                    app.api.downloadToCacheFile(resolved.url, f, true) { progress = it }
-                    textContent = withContext(Dispatchers.IO) {
-                        f.readText(Charsets.UTF_8).take(120_000)
+        app.attachmentRequest(onFailure = { errorMsg = it }) {
+            app.api.withAttachment<Unit>(file, referId, referType, preview = true, onProgress = { progress = it }) { local ->
+                val image = if (kind == PreviewKind.Image) decodeAttachmentImage(local, 4096) ?: error("无法读取图片") else null
+                val text = if (kind == PreviewKind.Text) local.bufferedReader().use { reader ->
+                    val buffer = CharArray(120_000)
+                    var count = 0
+                    while (count < buffer.size) {
+                        val read = reader.read(buffer, count, buffer.size - count)
+                        if (read < 0) break
+                        count += read
                     }
-                    cachedFile = f
+                    String(buffer, 0, count)
+                } else null
+                withContext(Dispatchers.Main.immediate) {
+                    imageBitmap = image
+                    textContent = text
+                    cachedFile = local
+                    loading = false
                 }
-                is PreviewSource.Unsupported -> {
-                    errorMsg = resolved.reason
-                }
+                // Keep the file leased while PdfRenderer or the external-open button can use it.
+                awaitCancellation()
             }
-        }.onFailure {
-            errorMsg = it.message ?: "无法预览此附件"
         }
         loading = false
     }
@@ -332,28 +380,13 @@ fun AttachmentPreviewDialog(
                 actions = {
                     GlassIconButton(
                         icon = LiteIcon.Download,
-                        onClick = {
-                            scope.launch {
-                                runCatching {
-                                    val uri = app.api.downloadToDownloads(context, file) {}
-                                    app.showNotice("已保存到 下载/TronClassLite/${file.name}")
-                                    openUriExternally(context, uri, file.name)
-                                }.onFailure { app.showNotice(it.message ?: "下载失败") }
-                            }
-                        },
+                        onClick = download,
                     )
-                    cachedFile?.let { f ->
-                        GlassIconButton(
-                            icon = LiteIcon.External,
-                            onClick = {
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    f,
-                                )
-                                openUriExternally(context, uri, file.name)
-                            },
-                        )
+                    cachedFile?.let { local ->
+                        val name = File(file.name).name.let {
+                            if (kind == PreviewKind.Pdf) it.substringBeforeLast('.') + ".pdf" else it
+                        }
+                        ExternalFileActions(app, local, name)
                     }
                 },
             )
@@ -381,26 +414,19 @@ fun AttachmentPreviewDialog(
                             title = "暂不支持直接预览",
                             subtitle = errorMsg ?: "",
                             actionLabel = "下载并用其他应用打开",
-                            onAction = {
-                                scope.launch {
-                                    runCatching {
-                                        val uri = app.api.downloadToDownloads(context, file) {}
-                                        openUriExternally(context, uri, file.name)
-                                    }.onFailure { app.showNotice(it.message ?: "下载失败") }
-                                }
-                            },
+                            onAction = download,
                         )
                     }
 
-                    source is PreviewSource.PdfUrl && cachedFile != null -> {
+                    kind == PreviewKind.Pdf && cachedFile != null -> {
                         NativePdfViewer(pdfFile = cachedFile!!)
                     }
 
-                    source is PreviewSource.ImageUrl && imageBitmap != null -> {
+                    kind == PreviewKind.Image && imageBitmap != null -> {
                         ZoomableImageViewer(bitmap = imageBitmap!!)
                     }
 
-                    source is PreviewSource.TextUrl && textContent != null -> {
+                    kind == PreviewKind.Text && textContent != null -> {
                         Text(
                             text = textContent!!,
                             color = p.ink,
@@ -417,6 +443,17 @@ fun AttachmentPreviewDialog(
             }
         }
     }
+}
+
+private fun decodeAttachmentImage(file: File, maxEdge: Int): Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, options)
+    options.inJustDecodeBounds = false
+    options.inSampleSize = 1
+    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > maxEdge) {
+        options.inSampleSize *= 2
+    }
+    return BitmapFactory.decodeFile(file.absolutePath, options)
 }
 
 @Composable
@@ -914,14 +951,57 @@ private fun ZoomableImageViewer(bitmap: Bitmap) {
     }
 }
 
-fun openUriExternally(context: Context, uri: android.net.Uri, fileName: String) {
-    val ext = fileName.substringAfterLast('.', "").lowercase()
-    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+@Composable
+private fun ExternalFileActions(app: AppState, local: File, name: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preparing by remember(local) { mutableStateOf(false) }
+
+    fun handoff(share: Boolean) {
+        if (preparing) return
+        preparing = true
+        scope.launch {
+            try {
+                app.attachmentRequest {
+                    val copy = app.externalCopy(local, name)
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy, name)
+                    if (share) {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = mimeFor(name)
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = ClipData.newRawUri(name, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(send, "分享 $name"))
+                    } else {
+                        openUriExternally(context, uri, name)
+                    }
+                }
+            } finally {
+                preparing = false
+            }
+        }
+    }
+
+    if (preparing) {
+        CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+    } else {
+        GlassIconButton(LiteIcon.External, onClick = { handoff(false) }, label = "用其他应用打开")
+        GlassIconButton(LiteIcon.Share, onClick = { handoff(true) })
+    }
+}
+
+private fun mimeFor(name: String): String =
+    android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+        ?: "*/*"
+
+private fun openUriExternally(context: Context, uri: android.net.Uri, fileName: String, mimeType: String? = null) {
+    val mime = mimeType ?: mimeFor(fileName)
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, mime)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    runCatching { context.startActivity(Intent.createChooser(intent, "打开 $fileName")) }
+    context.startActivity(Intent.createChooser(intent, "打开 $fileName"))
 }
 
 /**
@@ -985,7 +1065,7 @@ private fun InlineRichImage(
     LaunchedEffect(url, retryTick) {
         loading = true
         failed = false
-        val bmp = app.api.fetchBitmap(url)
+        val bmp = app.attachmentRequest(onFailure = {}) { app.api.fetchBitmap(url) }
         if (bmp != null) {
             bitmap = bmp
         } else {
@@ -1060,12 +1140,19 @@ fun InlineImageViewerDialog(
 ) {
     val p = LocalLiteColors.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val download = rememberDownloadAction(app) {
+        app.attachmentRequest {
+            val image = app.api.saveImageToDownloads(context, url, "TronClass_${System.currentTimeMillis()}")
+            app.showNotice("图片已保存到 下载/TronClassLite/")
+            openUriExternally(context, image.uri, image.name, image.mime)
+        }
+    }
     var bmp by remember(url) { mutableStateOf(initialBitmap) }
+    var loadError by remember(url) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(url) {
         if (bmp == null) {
-            bmp = app.api.fetchBitmap(url)
+            bmp = app.attachmentRequest(onFailure = { loadError = it }) { app.api.fetchBitmap(url) }
         }
     }
 
@@ -1086,21 +1173,7 @@ fun InlineImageViewerDialog(
                 actions = {
                     GlassIconButton(
                         icon = LiteIcon.Download,
-                        onClick = {
-                            scope.launch {
-                                runCatching {
-                                    val uri = app.api.saveImageToDownloads(
-                                        context,
-                                        url,
-                                        "TronClass_${System.currentTimeMillis()}",
-                                    )
-                                    app.showNotice("图片已保存到 下载/TronClassLite/")
-                                    openUriExternally(context, uri, "image.png")
-                                }.onFailure {
-                                    app.showNotice(it.message ?: "保存图片失败")
-                                }
-                            }
-                        },
+                        onClick = download,
                     )
                 },
             )
@@ -1108,6 +1181,8 @@ fun InlineImageViewerDialog(
                 val loaded = bmp
                 if (loaded != null) {
                     ZoomableImageViewer(bitmap = loaded)
+                } else if (loadError != null) {
+                    Text(loadError.orEmpty(), Modifier.align(Alignment.Center).padding(24.dp), color = p.ink2)
                 } else {
                     CircularProgressIndicator(
                         color = p.primary,
