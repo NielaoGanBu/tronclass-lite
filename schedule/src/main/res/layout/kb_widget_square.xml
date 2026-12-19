@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2×2 极简方块小组件：状态胶囊 → 超大教室 → 课名 → 底部时间与节次 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/kb_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/kb_widget_bg"
+    android:orientation="vertical"
+    android:paddingStart="14dp"
+    android:paddingTop="14dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="13dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/kb_sq_state"
+            style="@style/kb_W.State"
+            android:background="@drawable/kb_widget_pill_accent"
+            android:paddingStart="8dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp"
+            android:text="@string/kb_preview_square_sq_state"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/kb_sq_badge"
+            style="@style/kb_W.Date"
+            android:text="@string/kb_preview_square_sq_badge"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <TextView
+        android:id="@+id/kb_sq_room"
+        style="@style/kb_W.Room"
+        android:maxLines="2"
+        android:text="@string/kb_preview_square_sq_room"
+        android:textSize="25sp" />
+
+    <TextView
+        android:id="@+id/kb_sq_name"
+        style="@style/kb_W.Course"
+        android:layout_marginTop="4dp"
+        android:maxLines="2"
+        android:text="@string/kb_preview_square_sq_name"
+        android:textSize="12.5sp" />
+
+    <TextView
+        android:id="@+id/kb_sq_must"
+        style="@style/kb_W.Must"
+        android:layout_marginTop="5dp"
+        android:text="@string/kb_preview_square_sq_must"
+        android:visibility="gone" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/kb_sq_time"
+            style="@style/kb_W"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/kb_preview_square_sq_time"
+            android:textColor="@color/kb_muted"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/kb_sq_sec"
+            style="@style/kb_W"
+            android:layout_width="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="@string/kb_preview_square_sq_sec"
+            android:textColor="@color/kb_muted"
+            android:textSize="11sp" />
+    </LinearLayout>
+</LinearLayout>

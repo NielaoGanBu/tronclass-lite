@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 9. 待办与日程（4×2 ~ 4×3）：一周内要交的作业和今天的日程；点左边的圆圈直接打勾完成 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/kb_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/kb_widget_bg"
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingTop="13dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingEnd="0dp"
+        android:paddingStart="2dp">
+
+        <ImageView
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_widget_dot" />
+
+        <TextView
+            android:id="@+id/kb_tk_title"
+            style="@style/kb_W.Header"
+            android:text="@string/kb_preview_tasks_tk_title" />
+
+        <TextView
+            android:id="@+id/kb_tk_badge"
+            style="@style/kb_W.Chip"
+            android:text="@string/kb_preview_tasks_tk_badge" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/kb_tk_empty"
+        style="@style/kb_W"
+        android:layout_marginTop="14dp"
+        android:paddingEnd="0dp"
+        android:paddingStart="2dp"
+        android:maxLines="2"
+        android:text="@string/kb_widget_tasks_empty"
+        android:textColor="@color/kb_muted"
+        android:textSize="12.5sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/kb_tk_row1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/kb_tk_check1"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@string/kb_widget_tasks_mark_done"
+            android:padding="5dp"
+            android:src="@drawable/kb_widget_check" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_tk_name1"
+                style="@style/kb_W.Course"
+                android:text="@string/kb_preview_tasks_tk_name1"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_tk_sub1"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text="@string/kb_preview_tasks_tk_sub1"
+                android:textColor="@color/kb_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/kb_tk_row2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/kb_tk_check2"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@string/kb_widget_tasks_mark_done"
+            android:padding="5dp"
+            android:src="@drawable/kb_widget_check" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_tk_name2"
+                style="@style/kb_W.Course"
+                android:text="@string/kb_preview_tasks_tk_name2"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_tk_sub2"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text="@string/kb_preview_tasks_tk_sub2"
+                android:textColor="@color/kb_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/kb_tk_row3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/kb_tk_check3"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@string/kb_widget_tasks_mark_done"
+            android:padding="5dp"
+            android:src="@drawable/kb_widget_check" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_tk_name3"
+                style="@style/kb_W.Course"
+                android:text="@string/kb_preview_tasks_tk_name3"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_tk_sub3"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text="@string/kb_preview_tasks_tk_sub3"
+                android:textColor="@color/kb_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/kb_tk_row4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/kb_tk_check4"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@string/kb_widget_tasks_mark_done"
+            android:padding="5dp"
+            android:src="@drawable/kb_widget_check" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_tk_name4"
+                style="@style/kb_W.Course"
+                android:text=""
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_tk_sub4"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text=""
+                android:textColor="@color/kb_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/kb_tk_more"
+        style="@style/kb_W"
+        android:layout_marginTop="6dp"
+        android:paddingEnd="0dp"
+        android:paddingStart="2dp"
+        android:text="@string/kb_preview_tasks_tk_more"
+        android:textColor="@color/kb_muted"
+        android:textSize="11sp"
+        android:visibility="gone" />
+</LinearLayout>

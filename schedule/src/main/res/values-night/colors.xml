@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kb_ground">#0B0F17</color>
+    <color name="kb_surface">#131926</color>
+    <color name="kb_surface_subtle">#1B2436</color>
+    <color name="kb_rule">#1FFFFFFF</color>
+    <color name="kb_widget_border">#24FFFFFF</color>
+    <color name="kb_text">#F1F5F9</color>
+    <color name="kb_muted">#8B97AD</color>
+    <color name="kb_hue">#5B8FFF</color>
+    <color name="kb_hue_soft">#295B8FFF</color>
+    <color name="kb_negative_pale">#2DF43F5E</color>
+    <color name="kb_negative_ink">#FDA4AF</color>
+    <color name="kb_negative">#F43F5E</color>
+    <color name="kb_ruler_empty">#1BFFFFFF</color>
+    <color name="kb_ruler_has">#64748B</color>
+    <color name="kb_ruler_done">#33FFFFFF</color>
+
+    <color name="kb_widget_surface_top">#171E2D</color>
+    <color name="kb_widget_surface_bottom">#111724</color>
+    <color name="kb_widget_glow">#2E5B8FFF</color>
+    <color name="kb_widget_glow_must">#33F43F5E</color>
+    <color name="kb_widget_border_must">#66F43F5E</color>
+    <color name="kb_widget_check_ring">#5C6880</color>
+
+    <color name="kb_app_background">#0B0F17</color>
+    <color name="kb_app_surface">#131926</color>
+    <color name="kb_app_text">#F1F5F9</color>
+    <color name="kb_app_muted">#8B97AD</color>
+    <color name="kb_app_divider">#1FFFFFFF</color>
+    <color name="kb_app_outline">#29FFFFFF</color>
+    <color name="kb_app_surface_variant">#1B2436</color>
+    <color name="kb_app_primary">#5B8FFF</color>
+    <color name="kb_app_accent">#5B8FFF</color>
+    <color name="kb_app_on_primary">#FFFFFF</color>
+    <color name="kb_app_primary_container">#295B8FFF</color>
+    <color name="kb_app_error">#FDA4AF</color>
+    <color name="kb_app_error_container">#2DF43F5E</color>
+
+    <!-- 双栏普通课条，与 ruler_has 搭配；正在上课和不得翘课沿用 hue / negative。 -->
+    <color name="kb_twoday_slate">#89A8CE</color>
+    <color name="kb_twoday_indigo">#9CA5CB</color>
+</resources>

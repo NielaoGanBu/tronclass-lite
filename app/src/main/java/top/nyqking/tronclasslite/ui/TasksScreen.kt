@@ -29,9 +29,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,20 +47,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import top.nyqking.tronclasslite.data.Fmt
 import top.nyqking.tronclasslite.data.TodoItem
 
+internal val LocalCampusTimeMillis = compositionLocalOf { System.currentTimeMillis() }
+
 @Composable
-internal fun minuteClock(): Long {
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(60_000L - System.currentTimeMillis() % 60_000L)
-            value = System.currentTimeMillis()
-        }
-    }
-    return now
-}
+internal fun minuteClock(): Long = LocalCampusTimeMillis.current
 
 @Composable
 internal fun PaperSearch(query: String, hint: String, onChange: (String) -> Unit) {

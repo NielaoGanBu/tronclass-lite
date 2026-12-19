@@ -69,6 +69,10 @@ internal class AccountPreferences(
         return current.copy(through = through)
     }
 
+    fun sectionOrder() = read("sectionOrder.$key").orEmpty().split(',')
+
+    fun saveSectionOrder(ids: List<String>) = write("sectionOrder.$key", ids.joinToString(","))
+
     fun courses() = CourseDisplay(ids("pinned"), ids("hidden"))
 
     fun save(display: CourseDisplay) {

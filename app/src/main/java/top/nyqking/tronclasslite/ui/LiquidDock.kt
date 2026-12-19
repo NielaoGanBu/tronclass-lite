@@ -69,13 +69,18 @@ import kotlin.math.sin
 import kotlinx.coroutines.launch
 
 enum class LiteTab(val label: String, val icon: LiteIcon) {
+    Today("今天", LiteIcon.Today),
+    Schedule("课表", LiteIcon.Calendar),
     Rollcall("签到", LiteIcon.Radar),
     Tasks("作业", LiteIcon.Task),
     Courses("课程", LiteIcon.Book),
+    Tools("工具", LiteIcon.Tools);
+
+    val academic get() = this == Today || this == Schedule || this == Tools
 }
 
 /**
- * 课表同款跟手 iOS 26 液态玻璃悬浮 Dock：
+ * 全应用共用的悬浮底栏。
  * - 支持直接点击、沿底栏横向跟手拖拽、以及与全屏 HorizontalPager 1:1 实时联动；
  * - 滑动过程产生果冻弹性拉伸形变，切格时触发轻触觉刻度反馈。
  */
@@ -87,13 +92,13 @@ fun LiquidGlassDock(
     onSelect: (LiteTab) -> Unit,
     modifier: Modifier = Modifier,
     externalProgress: Float? = null,
+    tabs: List<LiteTab> = LiteTab.entries,
 ) {
     val p = LocalLiteColors.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val tabs = LiteTab.entries
     val select by rememberUpdatedState(onSelect)
-    val selectedIndex by rememberUpdatedState(selected.ordinal)
+    val selectedIndex by rememberUpdatedState(tabs.indexOf(selected))
     val count = tabs.size
     val selectedIdx = tabs.indexOf(selected).coerceAtLeast(0)
     val shape = RoundedCornerShape(999.dp)
@@ -140,9 +145,10 @@ fun LiquidGlassDock(
 
     Box(
         modifier = modifier
+            .widthIn(max = 640.dp)
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 28.dp, vertical = 10.dp),
+            .padding(horizontal = if (count > 3) 12.dp else 28.dp, vertical = 10.dp),
     ) {
         Surface(
             modifier = Modifier
@@ -282,7 +288,7 @@ fun LiquidGlassDock(
                                         LiteIconView(
                                             icon = tab.icon,
                                             tint = tint,
-                                            size = 22.dp,
+                                            size = if (count > 3) 20.dp else 22.dp,
                                             strokeWidthDp = if (proximity > 0.5f) 2.0f else 1.7f,
                                         )
                                         if (badgeCount > 0) {

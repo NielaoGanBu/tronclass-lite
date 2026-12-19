@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="kb_widget_radius">20dp</dimen>
+    <dimen name="kb_widget_pad">16dp</dimen>
+</resources>

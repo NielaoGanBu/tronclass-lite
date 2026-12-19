@@ -464,517 +464,501 @@ fun CourseDetailScreen(
             },
         )
 
-        if (cached == null && errMsg == null) {
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                Box(Modifier.padding(horizontal = LiteSize.page)) { CourseHero(course, null) }
-                LoadingPaper()
-            }
-        } else if (cached == null && errMsg != null) {
-            EmptyPlaceholder(
-                icon = LiteIcon.Book,
-                title = "加载失败",
-                subtitle = errMsg,
-                actionLabel = "重试",
-                onAction = ::refresh,
-            )
-        } else {
-            LiteElasticOverscrollBox(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+        // 头图从首帧到重试、刷新始终是同一个列表项，网络回包只替换它下方的内容。
+        val refreshing = cached != null && loading
+        LiteElasticOverscrollBox(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            val pull = rememberPullToRefreshState()
+            LazyColumn(
+                state = page.list,
+                modifier = Modifier.fillMaxSize().pullToRefresh(
+                    isRefreshing = refreshing, state = pull, onRefresh = ::refresh,
+                ),
+                contentPadding = PaddingValues(start = LiteSize.page, end = LiteSize.page, top = 12.dp, bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
             ) {
-                val pull = rememberPullToRefreshState()
-                LazyColumn(
-                    state = page.list,
-                    modifier = Modifier.fillMaxSize().pullToRefresh(
-                        isRefreshing = loading, state = pull, onRefresh = ::refresh,
-                    ),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
-                    verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
-                ) {
-                    item(key = "course_hero") {
-                        // 详情页会保留滚动位置，预组合的头图也可能已经滚出屏幕。
-                        val visible by remember(page) {
-                            derivedStateOf {
-                                val layout = page.list.layoutInfo
+                item(key = "course_hero") {
+                    // 详情页会保留滚动位置，预组合的头图也可能已经滚出屏幕。
+                    val visible by remember(page) {
+                        derivedStateOf {
+                            val layout = page.list.layoutInfo
+                            // 第一次测量前就注册共享目标，避免首帧错过匹配。恢复滚动位置时只共享完整可见的头图。
+                            if (layout.totalItemsCount == 0) {
+                                page.list.firstVisibleItemIndex == 0 && page.list.firstVisibleItemScrollOffset == 0
+                            } else {
                                 val viewport = CoverViewport(layout.viewportStartOffset, layout.viewportEndOffset)
                                 layout.visibleItemsInfo.any { it.key == "course_hero" && viewport.contains(it.offset, it.size) }
                             }
                         }
-                        CourseHero(course, hub.stats.completeness, visible)
                     }
-                    item(key = "course_stats") {
-                        GlassCard {
-                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    val completedLabel = if (hub.stats.totalActivities > 0) {
-                                        "${hub.stats.completedActivities}/${hub.stats.totalActivities}"
-                                    } else {
-                                        "${hub.activities.size}"
-                                    }
-                                    HeroStatColumn(
-                                        label = if (hub.stats.totalActivities > 0) "已完成活动" else "学习活动",
-                                        value = completedLabel,
-                                        valueColor = p.ink,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Box(Modifier.width(0.6.dp).height(26.dp).background(p.line))
-                                    HeroStatColumn(
-                                        label = "课堂出勤率",
-                                        value = if (attendancePct >= 0) "$attendancePct%" else "暂无",
-                                        valueColor = if (attendancePct >= 80 || attendancePct < 0) p.ok else p.amber,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Box(Modifier.width(0.6.dp).height(26.dp).background(p.line))
-                                    HeroStatColumn(
-                                        label = "测验与讨论",
-                                        value = "${hub.exams.size} / ${hub.forumCategories.size}",
-                                        valueColor = p.ink,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
+                    CourseHero(course, cached?.stats?.completeness, visible)
+                }
+                if (cached == null) {
+                    if (errMsg == null) {
+                        items(5) { i ->
+                            SkeletonBlock(Modifier.fillMaxWidth().height(if (i == 0) 68.dp else 80.dp))
+                        }
+                    } else {
+                        item(key = "course_retry") {
+                            EmptyPlaceholder(
+                                icon = LiteIcon.Book,
+                                title = "加载失败",
+                                subtitle = errMsg,
+                                actionLabel = "重试",
+                                onAction = ::refresh,
+                            )
                         }
                     }
-
-                    // 2. 克制统一的 2×3 Bento 功能矩阵
-                    item(key = "course_bento_grid") {
-                        val column by animateFloatAsState((section.ordinal % 3).toFloat(), spring(.74f, 360f), label = "tile_x")
-                        val row by animateFloatAsState((section.ordinal / 3).toFloat(), spring(.74f, 360f), label = "tile_y")
-                        Column(
-                            modifier = Modifier.drawBehind {
-                                val gap = LiteSize.gap.toPx()
-                                val tile = Size((size.width - gap * 2) / 3f, (size.height - gap) / 2f)
-                                val radius = CornerRadius(LiteSize.card.toPx())
-                                fun origin(x: Float, y: Float) = Offset(x * (tile.width + gap), y * (tile.height + gap))
-                                repeat(CourseSection.entries.size) {
-                                    drawRoundRect(p.card, origin((it % 3).toFloat(), (it / 3).toFloat()), tile, radius)
-                                }
-                                val point = origin(column, row)
-                                drawRoundRect(p.primarySoft, point, tile, radius)
-                                drawRoundRect(p.primary.copy(alpha = if (p.dark) .35f else .28f), point, tile, radius,
-                                    style = Stroke(1.5.dp.toPx()))
-                            },
-                            verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
-                        ) {
+                    return@LazyColumn
+                }
+                item(key = "course_stats") {
+                    GlassCard {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                BentoNavTile(
-                                    title = "章节课件",
-                                    countText = "${chapterActivities.size} 项",
-                                    icon = LiteIcon.Folder,
-                                    selected = section == CourseSection.Chapters,
+                                val completedLabel = if (hub.stats.totalActivities > 0) {
+                                    "${hub.stats.completedActivities}/${hub.stats.totalActivities}"
+                                } else {
+                                    "${hub.activities.size}"
+                                }
+                                HeroStatColumn(
+                                    label = if (hub.stats.totalActivities > 0) "已完成活动" else "学习活动",
+                                    value = completedLabel,
+                                    valueColor = p.ink,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { section = CourseSection.Chapters },
                                 )
-                                BentoNavTile(
-                                    title = "测试",
-                                    countText = "${hub.exams.size} 场",
-                                    icon = LiteIcon.Exam,
-                                    selected = section == CourseSection.Exams,
+                                Box(Modifier.width(0.6.dp).height(26.dp).background(p.line))
+                                HeroStatColumn(
+                                    label = "课堂出勤率",
+                                    value = if (attendancePct >= 0) "$attendancePct%" else "暂无",
+                                    valueColor = if (attendancePct >= 80 || attendancePct < 0) p.ok else p.amber,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { section = CourseSection.Exams },
                                 )
-                                BentoNavTile(
-                                    title = "讨论",
-                                    countText = "${hub.forumCategories.size} 板块",
-                                    icon = LiteIcon.Forum,
-                                    selected = section == CourseSection.Forum,
+                                Box(Modifier.width(0.6.dp).height(26.dp).background(p.line))
+                                HeroStatColumn(
+                                    label = "测验与讨论",
+                                    value = "${hub.exams.size} / ${hub.forumCategories.size}",
+                                    valueColor = p.ink,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { section = CourseSection.Forum },
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                BentoNavTile(
-                                    title = "问卷互动",
-                                    countText = "${hub.questionnaires.size + hub.interactions.size} 项",
-                                    icon = LiteIcon.Poll,
-                                    selected = section == CourseSection.Interact,
-                                    hasLiveDot = liveInteractions.isNotEmpty(),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { section = CourseSection.Interact },
-                                )
-                                BentoNavTile(
-                                    title = "公告",
-                                    countText = "${hub.bulletins.size} 条",
-                                    icon = LiteIcon.Bell,
-                                    selected = section == CourseSection.Bulletins,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { section = CourseSection.Bulletins },
-                                )
-                                BentoNavTile(
-                                    title = "点名记录",
-                                    countText = if (attendancePct >= 0) "$attendancePct% · ${hub.rollcalls.size}次" else "${hub.rollcalls.size} 次",
-                                    icon = LiteIcon.Attendance,
-                                    selected = section == CourseSection.Rollcalls,
-                                    hasLiveDot = liveRollcalls.isNotEmpty(),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { section = CourseSection.Rollcalls },
                                 )
                             }
                         }
                     }
+                }
 
-                    // 3. 当前选中板块内容
-                    when (section) {
-                        CourseSection.Chapters -> {
-                            item(key = "chapters_filter") {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
-                                ) {
-                                    listOf("全部", "作业", "课件", "其他").forEachIndexed { idx, label ->
-                                        FilterChipPill(
-                                            label = label,
-                                            selected = chapterFilter == idx,
-                                            onClick = { chapterFilter = idx },
-                                        )
-                                    }
-                                }
+                // 2. 克制统一的 2×3 Bento 功能矩阵
+                item(key = "course_bento_grid") {
+                    val order = app.sectionOrder
+                    val selectedIndex = order.indexOf(section)
+                    val column by animateFloatAsState((selectedIndex % 3).toFloat(), spring(.74f, 360f), label = "tile_x")
+                    val row by animateFloatAsState((selectedIndex / 3).toFloat(), spring(.74f, 360f), label = "tile_y")
+                    Column(
+                        modifier = Modifier.drawBehind {
+                            val gap = LiteSize.gap.toPx()
+                            val tile = Size((size.width - gap * 2) / 3f, (size.height - gap) / 2f)
+                            val radius = CornerRadius(LiteSize.card.toPx())
+                            fun origin(x: Float, y: Float) = Offset(x * (tile.width + gap), y * (tile.height + gap))
+                            repeat(order.size) {
+                                drawRoundRect(p.card, origin((it % 3).toFloat(), (it / 3).toFloat()), tile, radius)
                             }
-
-                            val filtered = chapterActivities.filter { act ->
-                                when (chapterFilter) {
-                                    1 -> act.type == "homework"
-                                    2 -> act.type == "material"
-                                    3 -> act.type != "homework" && act.type != "material"
-                                    else -> true
-                                }
-                            }
-                            val grouped = filtered.groupBy { it.moduleId }
-                            val orderedModules = hub.modules.filter { !it.isHidden && grouped[it.id]?.isNotEmpty() == true }
-
-                            if (filtered.isEmpty()) {
-                                item(key = "chapters_empty") {
-                                    SectionEmptyBox(icon = LiteIcon.Folder, text = "该分类下暂无章节内容")
-                                }
-                            } else if (orderedModules.isNotEmpty()) {
-                                orderedModules.forEach { mod ->
-                                    val modActs = grouped[mod.id].orEmpty()
-                                    val collapsed = collapsedModules[mod.id] == true
-                                    item(key = "mod_${mod.id}") {
-                                        GlassCard(
-                                            onClick = { collapsedModules[mod.id] = !collapsed },
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(28.dp)
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(p.cardAlt),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    LiteIconView(LiteIcon.Folder, tint = p.ink2, size = 15.dp)
-                                                }
-                                                Spacer(Modifier.width(10.dp))
-                                                Text(
-                                                    text = mod.name,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = p.ink,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                GlassBadge("${modActs.size} 项", p.ink2, p.cardAlt)
-                                                Spacer(Modifier.width(8.dp))
-                                                val rotation by animateFloatAsState(
-                                                    if (collapsed) -90f else 0f, tween(200), label = "module",
-                                                )
-                                                LiteIconView(
-                                                    icon = LiteIcon.ChevronDown,
-                                                    tint = p.ink3,
-                                                    size = 15.dp,
-                                                    modifier = Modifier.graphicsLayer {
-                                                        rotationZ = rotation
-                                                    },
-                                                )
-                                            }
-                                        }
+                            val point = origin(column, row)
+                            drawRoundRect(p.primarySoft, point, tile, radius)
+                            drawRoundRect(p.primary.copy(alpha = if (p.dark) .35f else .28f), point, tile, radius,
+                                style = Stroke(1.5.dp.toPx()))
+                        },
+                        verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
+                    ) {
+                        order.chunked(3).forEach { tiles ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(LiteSize.gap),
+                            ) {
+                                tiles.forEach { tile ->
+                                    val count = when (tile) {
+                                        CourseSection.Chapters -> "${chapterActivities.size} 项"
+                                        CourseSection.Exams -> "${hub.exams.size} 场"
+                                        CourseSection.Forum -> "${hub.forumCategories.size} 板块"
+                                        CourseSection.Interact -> "${hub.questionnaires.size + hub.interactions.size} 项"
+                                        CourseSection.Bulletins -> "${hub.bulletins.size} 条"
+                                        CourseSection.Rollcalls -> if (attendancePct >= 0) {
+                                            "$attendancePct% · ${hub.rollcalls.size}次"
+                                        } else "${hub.rollcalls.size} 次"
                                     }
-                                    item(key = "mod_list_${mod.id}") {
-                                        androidx.compose.animation.AnimatedVisibility(
-                                            visible = !collapsed,
-                                            enter = expandVertically() + fadeIn(),
-                                            exit = shrinkVertically() + fadeOut(),
-                                        ) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                modActs.forEach { act ->
-                                                    ActivityRowCard(act) {
-                                                        app.openActivity(act.id, course.id, course.name, act)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                val ungrouped = grouped[null].orEmpty() +
-                                    filtered.filter { act ->
-                                        act.moduleId != null && orderedModules.none { it.id == act.moduleId }
-                                    }
-                                if (ungrouped.isNotEmpty()) {
-                                    items(ungrouped, key = { "ungrouped_${it.id}" }) { act ->
-                                        ActivityRowCard(act) { app.openActivity(act.id, course.id, course.name, act) }
-                                    }
-                                }
-                            } else {
-                                items(filtered, key = { "act_${it.id}" }) { act ->
-                                    ActivityRowCard(act) { app.openActivity(act.id, course.id, course.name, act) }
-                                }
-                            }
-                        }
-
-                        CourseSection.Exams -> {
-                            if (hub.exams.isEmpty()) {
-                                item(key = "exams_empty") {
-                                    SectionEmptyBox(icon = LiteIcon.Exam, text = "该课程暂无测验或随堂测试")
-                                }
-                            } else {
-                                item(key = "exams_summary") {
-                                    val doneCount = hub.exams.count { it.submitted || !it.score.isNullOrBlank() }
-                                    SectionLabel(
-                                        title = "课程测验",
-                                        trailing = "共 ${hub.exams.size} 场 · 已交 $doneCount",
-                                    )
-                                }
-                                items(hub.exams, key = { "exam_${it.kind}_${it.id}" }) { exam ->
-                                    ExamRowCard(exam = exam, onClick = { activeExamSheet = exam })
-                                }
-                            }
-                        }
-
-                        CourseSection.Forum -> {
-                            if (hub.forumCategories.isEmpty()) {
-                                item(key = "forum_empty") {
-                                    SectionEmptyBox(icon = LiteIcon.Forum, text = "该课程暂无讨论区板块")
-                                }
-                            } else {
-                                item(key = "forum_summary") {
-                                    SectionLabel(
-                                        title = "讨论板块",
-                                        trailing = "${hub.forumCategories.size} 个板块",
-                                    )
-                                }
-                                items(hub.forumCategories, key = { "forum_${it.id}" }) { cat ->
-                                    ForumCategoryCard(
-                                        category = cat,
-                                        onClick = { app.openForumCategory(course.id, course.name, cat) },
-                                    )
-                                }
-                            }
-                        }
-
-                        CourseSection.Interact -> {
-                            item(key = "interact_filter") {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
-                                ) {
-                                    listOf(
-                                        "全部 (${hub.questionnaires.size + hub.interactions.size})",
-                                        "问卷 (${hub.questionnaires.size})",
-                                        "课堂互动 (${hub.interactions.size})",
-                                    ).forEachIndexed { idx, label ->
-                                        FilterChipPill(
-                                            label = label,
-                                            selected = interactFilter == idx,
-                                            onClick = { interactFilter = idx },
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (liveInteractions.isNotEmpty() && interactFilter != 1) {
-                                item(key = "live_interact_banner") {
-                                    GlassCard(
-                                        onClick = {
-                                            app.openWebPortal(
-                                                title = "${course.name} · 课堂互动",
-                                                subtitle = "实时参与投票 / 提问 / 抢答",
-                                                url = app.api.courseWebUrl(course.id),
-                                            )
+                                    BentoNavTile(
+                                        title = tile.label,
+                                        countText = count,
+                                        icon = tile.icon,
+                                        selected = section == tile,
+                                        hasLiveDot = when (tile) {
+                                            CourseSection.Interact -> liveInteractions.isNotEmpty()
+                                            CourseSection.Rollcalls -> liveRollcalls.isNotEmpty()
+                                            else -> false
                                         },
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(p.accentSoft)
-                                                .padding(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(p.accent),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                LiteIconView(LiteIcon.Poll, tint = p.card, size = 18.dp)
-                                            }
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "课堂互动正在进行 (${liveInteractions.size})",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = p.accent,
-                                                )
-                                                Text(
-                                                    text = liveInteractions.first().title + " · 点击立即参与",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = p.ink2,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            LiteIconView(LiteIcon.ChevronRight, tint = p.accent, size = 16.dp)
-                                        }
-                                    }
-                                }
-                            }
-
-                            val showQuests = interactFilter == 0 || interactFilter == 1
-                            val showInter = interactFilter == 0 || interactFilter == 2
-                            val visibleEmpty = (!showQuests || hub.questionnaires.isEmpty()) &&
-                                (!showInter || hub.interactions.isEmpty())
-
-                            if (visibleEmpty) {
-                                item(key = "interact_empty") {
-                                    SectionEmptyBox(icon = LiteIcon.Poll, text = "该课程暂无问卷或课堂互动记录")
-                                }
-                            } else {
-                                if (showQuests && hub.questionnaires.isNotEmpty()) {
-                                    if (interactFilter == 0) {
-                                        item(key = "hdr_quests") {
-                                            SectionLabel(title = "课程问卷", trailing = "${hub.questionnaires.size} 份")
-                                        }
-                                    }
-                                    items(hub.questionnaires, key = { "quest_${it.id}" }) { q ->
-                                        QuestionnaireRowCard(
-                                            questionnaire = q,
-                                            onClick = { activeQuestSheet = q },
-                                        )
-                                    }
-                                }
-                                if (showInter && hub.interactions.isNotEmpty()) {
-                                    if (interactFilter == 0) {
-                                        item(key = "hdr_interactions") {
-                                            SectionLabel(
-                                                title = "课堂互动历史",
-                                                trailing = "${hub.interactions.size} 次",
-                                                modifier = Modifier.padding(top = 4.dp),
-                                            )
-                                        }
-                                    }
-                                    items(hub.interactions, key = { "inter_${it.id}" }) { inter ->
-                                        InteractionRowCard(
-                                            interaction = inter,
-                                            onClick = {
-                                                app.openWebPortal(
-                                                    title = inter.title,
-                                                    subtitle = "${course.name} · 课堂互动",
-                                                    url = app.api.courseWebUrl(course.id),
-                                                )
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        CourseSection.Bulletins -> {
-                            if (hub.bulletins.isEmpty()) {
-                                item(key = "bulletins_empty") {
-                                    SectionEmptyBox(icon = LiteIcon.Bell, text = "该课程暂无公告")
-                                }
-                            } else {
-                                item("bulletin_actions") {
-                                    BulletinActions(hub.bulletins.count { it !in app.readBulletins }) {
-                                        app.markCourseRead(course.id, hub.bulletins)
-                                    }
-                                }
-                                items(hub.bulletins, key = { "b_${it.id}" }) { b ->
-                                    BulletinCard(b, unread = b !in app.readBulletins) { app.openBulletin(b) }
-                                }
-                            }
-                        }
-
-                        CourseSection.Rollcalls -> {
-                            if (liveRollcalls.isNotEmpty()) {
-                                item(key = "live_rollcall_jump") {
-                                    GlassCard(onClick = { app.jumpToRollcallTab() }) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(p.signalSoft)
-                                                .padding(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(p.signal),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                LiteIconView(LiteIcon.Radar, tint = p.onSignal, size = 18.dp)
-                                            }
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "当前有 ${liveRollcalls.size} 场正在进行的点名",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = p.signal,
-                                                )
-                                                Text(
-                                                    text = "点击跳转至「签到」页完成签到",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = p.ink2,
-                                                )
-                                            }
-                                            LiteIconView(LiteIcon.ChevronRight, tint = p.signal, size = 16.dp)
-                                        }
-                                    }
-                                }
-                            }
-
-                            item(key = "attendance_dashboard") {
-                                AttendanceStatsCard(
-                                    total = hub.rollcalls.size,
-                                    onCall = onCallCount,
-                                    late = lateCount,
-                                    leave = leaveCount,
-                                    absent = absentCount,
-                                    attendancePct = attendancePct,
-                                )
-                            }
-
-                            if (hub.rollcalls.isEmpty()) {
-                                item(key = "rollcalls_empty") {
-                                    SectionEmptyBox(icon = LiteIcon.Attendance, text = "本学期暂无该课程的点名记录")
-                                }
-                            } else {
-                                items(hub.rollcalls, key = { "r_${it.id}" }) { r ->
-                                    RollcallHistoryCard(r)
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { section = tile },
+                                    )
                                 }
                             }
                         }
                     }
                 }
-                PullToRefreshDefaults.Indicator(
-                    state = pull, isRefreshing = loading, modifier = Modifier.align(Alignment.TopCenter),
-                    containerColor = p.raised, color = p.primary,
-                )
+
+                // 3. 当前选中板块内容
+                when (section) {
+                    CourseSection.Chapters -> {
+                        item(key = "chapters_filter") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                            ) {
+                                listOf("全部", "作业", "课件", "其他").forEachIndexed { idx, label ->
+                                    FilterChipPill(
+                                        label = label,
+                                        selected = chapterFilter == idx,
+                                        onClick = { chapterFilter = idx },
+                                    )
+                                }
+                            }
+                        }
+
+                        val filtered = chapterActivities.filter { act ->
+                            when (chapterFilter) {
+                                1 -> act.type == "homework"
+                                2 -> act.type == "material"
+                                3 -> act.type != "homework" && act.type != "material"
+                                else -> true
+                            }
+                        }
+                        val grouped = filtered.groupBy { it.moduleId }
+                        val orderedModules = hub.modules.filter { !it.isHidden && grouped[it.id]?.isNotEmpty() == true }
+
+                        if (filtered.isEmpty()) {
+                            item(key = "chapters_empty") {
+                                SectionEmptyBox(icon = LiteIcon.Folder, text = "该分类下暂无章节内容")
+                            }
+                        } else if (orderedModules.isNotEmpty()) {
+                            orderedModules.forEach { mod ->
+                                val modActs = grouped[mod.id].orEmpty()
+                                val collapsed = collapsedModules[mod.id] == true
+                                item(key = "mod_${mod.id}") {
+                                    GlassCard(
+                                        onClick = { collapsedModules[mod.id] = !collapsed },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(p.cardAlt),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                LiteIconView(LiteIcon.Folder, tint = p.ink2, size = 15.dp)
+                                            }
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = mod.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = p.ink,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            GlassBadge("${modActs.size} 项", p.ink2, p.cardAlt)
+                                            Spacer(Modifier.width(8.dp))
+                                            val rotation by animateFloatAsState(
+                                                if (collapsed) -90f else 0f, tween(200), label = "module",
+                                            )
+                                            LiteIconView(
+                                                icon = LiteIcon.ChevronDown,
+                                                tint = p.ink3,
+                                                size = 15.dp,
+                                                modifier = Modifier.graphicsLayer {
+                                                    rotationZ = rotation
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                item(key = "mod_list_${mod.id}") {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = !collapsed,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut(),
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            modActs.forEach { act ->
+                                                ActivityRowCard(act) {
+                                                    app.openActivity(act.id, course.id, course.name, act)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            val ungrouped = grouped[null].orEmpty() +
+                                filtered.filter { act ->
+                                    act.moduleId != null && orderedModules.none { it.id == act.moduleId }
+                                }
+                            if (ungrouped.isNotEmpty()) {
+                                items(ungrouped, key = { "ungrouped_${it.id}" }) { act ->
+                                    ActivityRowCard(act) { app.openActivity(act.id, course.id, course.name, act) }
+                                }
+                            }
+                        } else {
+                            items(filtered, key = { "act_${it.id}" }) { act ->
+                                ActivityRowCard(act) { app.openActivity(act.id, course.id, course.name, act) }
+                            }
+                        }
+                    }
+
+                    CourseSection.Exams -> {
+                        if (hub.exams.isEmpty()) {
+                            item(key = "exams_empty") {
+                                SectionEmptyBox(icon = LiteIcon.Exam, text = "该课程暂无测验或随堂测试")
+                            }
+                        } else {
+                            item(key = "exams_summary") {
+                                val doneCount = hub.exams.count { it.submitted || !it.score.isNullOrBlank() }
+                                SectionLabel(
+                                    title = "课程测验",
+                                    trailing = "共 ${hub.exams.size} 场 · 已交 $doneCount",
+                                )
+                            }
+                            items(hub.exams, key = { "exam_${it.kind}_${it.id}" }) { exam ->
+                                ExamRowCard(exam = exam, onClick = { activeExamSheet = exam })
+                            }
+                        }
+                    }
+
+                    CourseSection.Forum -> {
+                        if (hub.forumCategories.isEmpty()) {
+                            item(key = "forum_empty") {
+                                SectionEmptyBox(icon = LiteIcon.Forum, text = "该课程暂无讨论区板块")
+                            }
+                        } else {
+                            item(key = "forum_summary") {
+                                SectionLabel(
+                                    title = "讨论板块",
+                                    trailing = "${hub.forumCategories.size} 个板块",
+                                )
+                            }
+                            items(hub.forumCategories, key = { "forum_${it.id}" }) { cat ->
+                                ForumCategoryCard(
+                                    category = cat,
+                                    onClick = { app.openForumCategory(course.id, course.name, cat) },
+                                )
+                            }
+                        }
+                    }
+
+                    CourseSection.Interact -> {
+                        item(key = "interact_filter") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                            ) {
+                                listOf(
+                                    "全部 (${hub.questionnaires.size + hub.interactions.size})",
+                                    "问卷 (${hub.questionnaires.size})",
+                                    "课堂互动 (${hub.interactions.size})",
+                                ).forEachIndexed { idx, label ->
+                                    FilterChipPill(
+                                        label = label,
+                                        selected = interactFilter == idx,
+                                        onClick = { interactFilter = idx },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (liveInteractions.isNotEmpty() && interactFilter != 1) {
+                            item(key = "live_interact_banner") {
+                                GlassCard(
+                                    onClick = {
+                                        app.openWebPortal(
+                                            title = "${course.name} · 课堂互动",
+                                            subtitle = "实时参与投票 / 提问 / 抢答",
+                                            url = app.api.courseWebUrl(course.id),
+                                        )
+                                    },
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(p.accentSoft)
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(p.accent),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            LiteIconView(LiteIcon.Poll, tint = p.card, size = 18.dp)
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "课堂互动正在进行 (${liveInteractions.size})",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = p.accent,
+                                            )
+                                            Text(
+                                                text = liveInteractions.first().title + " · 点击立即参与",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = p.ink2,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        LiteIconView(LiteIcon.ChevronRight, tint = p.accent, size = 16.dp)
+                                    }
+                                }
+                            }
+                        }
+
+                        val showQuests = interactFilter == 0 || interactFilter == 1
+                        val showInter = interactFilter == 0 || interactFilter == 2
+                        val visibleEmpty = (!showQuests || hub.questionnaires.isEmpty()) &&
+                            (!showInter || hub.interactions.isEmpty())
+
+                        if (visibleEmpty) {
+                            item(key = "interact_empty") {
+                                SectionEmptyBox(icon = LiteIcon.Poll, text = "该课程暂无问卷或课堂互动记录")
+                            }
+                        } else {
+                            if (showQuests && hub.questionnaires.isNotEmpty()) {
+                                if (interactFilter == 0) {
+                                    item(key = "hdr_quests") {
+                                        SectionLabel(title = "课程问卷", trailing = "${hub.questionnaires.size} 份")
+                                    }
+                                }
+                                items(hub.questionnaires, key = { "quest_${it.id}" }) { q ->
+                                    QuestionnaireRowCard(
+                                        questionnaire = q,
+                                        onClick = { activeQuestSheet = q },
+                                    )
+                                }
+                            }
+                            if (showInter && hub.interactions.isNotEmpty()) {
+                                if (interactFilter == 0) {
+                                    item(key = "hdr_interactions") {
+                                        SectionLabel(
+                                            title = "课堂互动历史",
+                                            trailing = "${hub.interactions.size} 次",
+                                            modifier = Modifier.padding(top = 4.dp),
+                                        )
+                                    }
+                                }
+                                items(hub.interactions, key = { "inter_${it.id}" }) { inter ->
+                                    InteractionRowCard(
+                                        interaction = inter,
+                                        onClick = {
+                                            app.openWebPortal(
+                                                title = inter.title,
+                                                subtitle = "${course.name} · 课堂互动",
+                                                url = app.api.courseWebUrl(course.id),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    CourseSection.Bulletins -> {
+                        if (hub.bulletins.isEmpty()) {
+                            item(key = "bulletins_empty") {
+                                SectionEmptyBox(icon = LiteIcon.Bell, text = "该课程暂无公告")
+                            }
+                        } else {
+                            item("bulletin_actions") {
+                                BulletinActions(hub.bulletins.count { it !in app.readBulletins }) {
+                                    app.markCourseRead(course.id, hub.bulletins)
+                                }
+                            }
+                            items(hub.bulletins, key = { "b_${it.id}" }) { b ->
+                                BulletinCard(b, unread = b !in app.readBulletins) { app.openBulletin(b) }
+                            }
+                        }
+                    }
+
+                    CourseSection.Rollcalls -> {
+                        if (liveRollcalls.isNotEmpty()) {
+                            item(key = "live_rollcall_jump") {
+                                GlassCard(onClick = { app.jumpToRollcallTab() }) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(p.signalSoft)
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(p.signal),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            LiteIconView(LiteIcon.Radar, tint = p.onSignal, size = 18.dp)
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "当前有 ${liveRollcalls.size} 场正在进行的点名",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = p.signal,
+                                            )
+                                            Text(
+                                                text = "点击跳转至「签到」页完成签到",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = p.ink2,
+                                            )
+                                        }
+                                        LiteIconView(LiteIcon.ChevronRight, tint = p.signal, size = 16.dp)
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "attendance_dashboard") {
+                            AttendanceStatsCard(
+                                total = hub.rollcalls.size,
+                                onCall = onCallCount,
+                                late = lateCount,
+                                leave = leaveCount,
+                                absent = absentCount,
+                                attendancePct = attendancePct,
+                            )
+                        }
+
+                        if (hub.rollcalls.isEmpty()) {
+                            item(key = "rollcalls_empty") {
+                                SectionEmptyBox(icon = LiteIcon.Attendance, text = "本学期暂无该课程的点名记录")
+                            }
+                        } else {
+                            items(hub.rollcalls, key = { "r_${it.id}" }) { r ->
+                                RollcallHistoryCard(r)
+                            }
+                        }
+                    }
+                }
             }
+            PullToRefreshDefaults.Indicator(
+                state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = p.raised, color = p.primary,
+            )
         }
     }
 
@@ -1157,7 +1141,7 @@ fun CourseDetailScreen(
 }
 
 @Composable
-private fun CourseHero(course: Course, progress: Int?, visible: Boolean = true) {
+private fun CourseHero(course: Course, progress: Int?, visible: Boolean) {
     val tone = courseToneOf(course.id)
     Column(
         (if (visible) Modifier.courseBounds(course.id) else Modifier)
@@ -1169,7 +1153,10 @@ private fun CourseHero(course: Course, progress: Int?, visible: Boolean = true) 
             Text(course.department.ifBlank { "课程空间" }, Modifier.weight(1f),
                 color = tone.inkSoft, style = MaterialTheme.typography.labelMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (progress != null) StudyProgressRing(progress, tone)
+            // 首屏为进度环保留相同的尺寸，避免数据返回时重排标题、改变共享边界。
+            Box(Modifier.size(56.dp)) {
+                if (progress != null) StudyProgressRing(progress, tone)
+            }
         }
         Text(course.fullName.ifBlank { course.name }, style = MaterialTheme.typography.titleLarge,
             color = tone.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1189,7 +1176,7 @@ private fun StudyProgressRing(
 ) {
     val pct = progress.coerceIn(0, 100)
     val fill = remember { Animatable(0f) }
-    LaunchedEffect(pct) { fill.animateTo(pct / 100f, tween(600)) }
+    LaunchedEffect(pct) { fill.animateTo(pct / 100f, tween(260)) }
     Box(
         modifier = Modifier.size(56.dp),
         contentAlignment = Alignment.Center,

@@ -180,11 +180,15 @@ internal fun TronClassLiteTheme(
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
-        "dark" -> true
+        "dark", "oled" -> true
         "light" -> false
         else -> isSystemInDarkTheme()
     }
-    val palette = if (dark) DarkPalette else LightPalette
+    val palette = when {
+        themeMode == "oled" -> DarkPalette.copy(canvas = Color.Black, card = Color(0xFF0E1219), raised = Color(0xFF141924))
+        dark -> DarkPalette
+        else -> LightPalette
+    }
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = palette.primary, onPrimary = palette.onPrimary,
         primaryContainer = palette.primarySoft, onPrimaryContainer = palette.primary,

@@ -1,40 +1,20 @@
-# 畅课 Lite（TronClass Lite）v2.0.1
+# 上理助手
 
-轻量、纯净、直连学校服务器的原生 Android **TronClass（一网畅学）** 客户端，使用 **Kotlin + Jetpack Compose** 从零构建，仅保留高频刚需的课堂功能，无广告与冗余模块，不经过任何自建中转服务器。
+面向上海理工大学的原生 Android 应用。学校统一身份认证后，默认打开「今天」，下一节课、正在进行的点名、待交作业和考试都在同一页。沿用畅课的悬浮底栏，点按、拖动或左右滑动即可切换 **今天、课表、签到、作业、课程、工具**。
 
-> **签到修复进度**：v2.0.1 已落地 Wave 1 签到修复（见下方「更新日志」），针对「无法秒刷新、有时刷不出来、刷出来也签不上」等问题；与原版 2.16.2 的差异分析与后续分级修复清单见 [亟需解决.md](./亟需解决.md)。
+当前开发版为 **2.3.0（230）**。沿用原包名和发布渠道，尚未发布正式安装包。查看[两轮开发与验证记录](docs/usst/README.md)、[统一界面预览](docs/usst/campus-preview.png)、[新图标](docs/usst/icon-preview.png)及[课程封面闪烁修复对比](docs/usst/cover-handoff.png)。
 
-## 安装包下载
-
-| 安装包 | 说明 | 位置 |
-| --- | --- | --- |
-| **畅课 Lite v2.0.2**（推荐） | 修复刷新、会话隔离与安装包校验，原证书签名、可覆盖 v2.0.1 | [GitHub Release v2.0.2](../../releases/tag/v2.0.2) |
-| **畅课 Lite v2.0.1**（历史版本） | 精简原生重构版，arm64-v8a，v2/v3 签名，可直接覆盖安装 v2.0.0 | [releases/TronClass-Lite-2.0.1.apk](releases/TronClass-Lite-2.0.1.apk) |
-| 畅课 Lite v2.0.0（历史版本） | 已归档至 GitHub Release | [GitHub Releases v2.0.0](../../releases/tag/v2.0.0) |
-| **原版未加密 TronClass 2.16.2**（34 MB） | Google Play 原版分包归档（未加壳），供参考与研究使用 | [original/TronClass-暢課-行動化數位學習互動平台_2.16.2_apkcube.apks](original/TronClass-暢課-行動化數位學習互動平台_2.16.2_apkcube.apks) |
-
-> GitHub 更新清单：[最新 Release 的 latest.json](../../releases/latest/download/latest.json)。仓库 [latest.json](latest.json) 为自托管渠道现有清单，未随 GitHub 发版自动切换。
->
-> v2.0.1 SHA-256：`b9d77beedcd8135c1e39e8c5ab6560a3abe9e409038e7d99655613ad2a67844a`
-
-## 更新日志
-
-### v2.0.1（2026-12-10）— Wave 1 签到修复
-
-- 数字口令与自主签到自动补齐 `deviceId`，修复部分课程签不上。
-- 二维码签到对齐原版紧凑编码解析，并支持对象形式的 `data` 字段。
-- 点名类型识别增加全局兜底，避免未知类型导致列表异常。
-- 蓝牙雷达签到直读 `/lite` 接口，三态 `useBeacon` 防误判，修复 Android 12+ 蓝牙权限与提交守卫。
-- 手动刷新不再丢弃结果，新增全学期逐课兜底扫描，解决「刷不出点名」。
-- 前台全页面轮询，切回应用（`ON_RESUME`）立即刷新。
-- 会话过期正确上抛并引导重新登录，签到错误码提示与原版对齐。
-
-### v2.0.0（2026-11-27）
-
-- 首个原生重构版本，详见 [GitHub Releases v2.0.0](../../releases/tag/v2.0.0)。
+- 使用学校 WebView 完成认证，畅课和教务分别直连学校。应用复用校方会话，无需在应用内另填教务账号密码。若学校要求验证码或会话已失效，再由校方页面确认。
+- 有本机缓存时可以离线查看课表、考试、成绩和个人待办。旧版上理课表备份可以从登录页右上角菜单恢复。导出的 JSON 可能含学号和成绩，请妥善保管。
+- 原生整合 [NielaoGanBu/course-schedule 上理版 2.7.2](https://github.com/NielaoGanBu/course-schedule/tree/b96fd934a60543f14a85ebb52361a64848003a69)，保留 [MIT 许可](schedule/src/main/assets/course-schedule-LICENSE.txt)。公共校历与分享网页沿用 `kb.nyqking.top`。
 
 ## 核心功能
 
+- **今天与周课表**
+  - 查看上课时间、教室、调休及考试安排，支持手动加课、单次调课、停课、备忘和个人待办。能明确匹配当前教学班时，可从课表直达畅课详情。
+  - 在工具页查询成绩、试算绩点、查空教室、与同学对比空闲时间，也可生成分享链接、二维码及课表壁纸。
+- **提醒与桌面**
+  - 可按需启用课前提醒、重要课程强提醒、上课勿扰和日历同步。提供 10 个桌面组件与下一节课快捷磁贴。
 - **实时点名与扫码签到**
   - 并行监测 `/api/radar/rollcalls?api_version=1.1.0`、课表点名 `/api/timetable_rollcalls` 与单课进行中点名，支持数字口令、二维码扫描（CameraX + ML Kit）、自主签到、GPS（WGS84 → GCJ-02）与教室蓝牙广播雷达签到。
   - 零闪烁刷新列表与悬浮覆盖式扫码转场（`TextureView` 合成层渲染，关闭不闪屏）。
@@ -42,9 +22,9 @@
   - 支持多文档选择器（SAF）上传附件、保存草稿、正式提交前二次确认弹窗，以及允许撤回范围内的提交撤回。
 - **原生附件预览与下载**
   - 内置原生 `PdfRenderer` 分页预览与高清图片预览，支持任意倍率放大后的二维自由拖拽、惯性滑动与双击缩放。
-  - 一键下载至系统 `Download/TronClassLite/` 并调起外部应用打开。
+  - 一键下载至系统 `Download/上理助手/` 并调起外部应用打开。
 - **课程全景空间**
-  - 按「温润纸感 × 液态玻璃（Warm Editorial Glass）」重构三栏悬浮 Dock（**签到 / 作业 / 课程**），支持与 `HorizontalPager` 1:1 跟手联动、级联果冻弹性滚动与左滑跟手返回。
+  - 在统一底栏中浏览课程，可切换列表和方块视图、调整卡片顺序和配色。点击封面放大进入详情，刷新、加载失败及重试时保持头图位置。
   - 课程内整合 2×3 Bento 模块矩阵：**章节课件**（可折叠分组与类型筛选）、**测试**（含随堂测试与免密内置网页作答）、**讨论**（发新帖、点赞、富文本图文、即时回复）、**问卷互动**、**公告**（支持富文本插图与图片附件缩略图）、**点名记录**（精准个人考勤统计：已签到 / 迟到 / 早退 / 请假 / 缺勤）。
 - **应用内版本检查与升级**
   - 启动静默检测或设置页手动检查 `latest.json` / GitHub Releases，支持下载进度条、SHA-256 校验与一键调起系统安装器。
@@ -53,17 +33,23 @@
 
 ## 本地构建
 
-开发前可查阅[开发规范与详细接口调用指南](docs/DEVELOPMENT_AND_API_GUIDE.md)，了解项目结构、会话管理、接口参数与验证流程。
+开发前可查阅[当前集成说明与验收记录](docs/usst/README.md)和[原畅课接口指南](docs/DEVELOPMENT_AND_API_GUIDE.md)。
 
 JDK 17，Android SDK Platform 37.0、Build Tools 37.0.0。Debug 使用独立包名，无需正式签名配置；PR 只读验证，不会发布。
 
 ```bash
 sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
-./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./gradlew --no-daemon -PcampusUiTests=true :app:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest'
+./gradlew --no-daemon :app:testDebugUnitTest :schedule:testDebugUnitTest :app:lintDebug :schedule:lintDebug :app:assembleDebug
+python3 scripts/verify_campus_apk.py
 python3 scripts/verify_release.py latest.json releases
 ```
 
+Debug APK 输出在 `app/build/outputs/apk/debug/app-debug.apk`。安装后可在登录页右上角选择「加载演示数据」查看离线教务功能。真实签到和作业仍需要学校会话。
+
 ## 正式发布
+
+历史安装包文件名、签名配置名和更新协议继续使用 Lite 标识，保证旧版本可识别后续更新。
 
 1. 在可信构建机配置**原 Lite 签名证书对应的私钥**。使用下表环境变量，或仅写入用户级 Gradle 属性（环境变量优先）。不要写入仓库、命令行、PR、日志或聊天。旧的隐式路径和内置签名值不再使用；移除源码常量不会改变历史记录或轮换凭据。
 
@@ -78,3 +64,34 @@ python3 scripts/verify_release.py latest.json releases
 3. 将签名包命名为 `releases/TronClass-Lite-<versionName>.apk`，更新 `latest.json` 的版本、HTTPS 地址、文件 SHA-256、日期、说明及 `force`；执行 `python3 scripts/verify_release.py latest.json releases --previous /path/to/previous.json`。脚本以 `ANDROID_HOME` 定位 Build Tools，也可传 `--tools`。它会验证版本递增、包名、ABI、签名方案及与 v2.0.1 的证书连续性，不执行签名或上传。
 4. 只发 GitHub 时，将 `downloadUrl` 指向该版本的 GitHub Release APK 附件固定链接，同时上传验过的 APK 与对应的 `latest.json`。更新本页下载链接、摘要和日志。发布后重新下载附件并复核 SHA-256，不动自托管站点；默认自托管源不会因此自动更新。自托管清单应在单独部署并验包后才切换。
 5. 设备测试：从旧版覆盖安装并检查启动；关闭未知来源安装权限后重试更新；拒绝或在请求过程中撤回定位权限，确认请求安全结束，不返回缓存位置。
+
+## 畅课 Lite 历史安装包
+
+下列版本只包含早期畅课功能。历史签到修复见[差异记录](./亟需解决.md)。
+
+| 安装包 | 说明 | 位置 |
+| --- | --- | --- |
+| **畅课 Lite v2.0.2**（历史版本） | 修复刷新、会话隔离与安装包校验，原证书签名、可覆盖 v2.0.1 | [GitHub Release v2.0.2](../../releases/tag/v2.0.2) |
+| **畅课 Lite v2.0.1**（历史版本） | 精简原生重构版，arm64-v8a，v2/v3 签名，可直接覆盖安装 v2.0.0 | [releases/TronClass-Lite-2.0.1.apk](releases/TronClass-Lite-2.0.1.apk) |
+| 畅课 Lite v2.0.0（历史版本） | 已归档至 GitHub Release | [GitHub Releases v2.0.0](../../releases/tag/v2.0.0) |
+| **原版未加密 TronClass 2.16.2**（34 MB） | Google Play 原版分包归档（未加壳），供参考与研究使用 | [original/TronClass-暢課-行動化數位學習互動平台_2.16.2_apkcube.apks](original/TronClass-暢課-行動化數位學習互動平台_2.16.2_apkcube.apks) |
+
+> GitHub 更新清单：[最新 Release 的 latest.json](../../releases/latest/download/latest.json)。仓库 [latest.json](latest.json) 为自托管渠道现有清单，未随 GitHub 发版自动切换。
+>
+> v2.0.1 SHA-256：`b9d77beedcd8135c1e39e8c5ab6560a3abe9e409038e7d99655613ad2a67844a`
+
+## 畅课 Lite 历史更新日志
+
+### v2.0.1（2026-12-10）— Wave 1 签到修复
+
+- 数字口令与自主签到自动补齐 `deviceId`，修复部分课程签不上。
+- 二维码签到对齐原版紧凑编码解析，并支持对象形式的 `data` 字段。
+- 点名类型识别增加全局兜底，避免未知类型导致列表异常。
+- 蓝牙雷达签到直读 `/lite` 接口，三态 `useBeacon` 防误判，修复 Android 12+ 蓝牙权限与提交守卫。
+- 手动刷新不再丢弃结果，新增全学期逐课兜底扫描，解决「刷不出点名」。
+- 前台全页面轮询，切回应用（`ON_RESUME`）立即刷新。
+- 会话过期正确上抛并引导重新登录，签到错误码提示与原版对齐。
+
+### v2.0.0（2026-11-27）
+
+- 首个原生重构版本，详见 [GitHub Releases v2.0.0](../../releases/tag/v2.0.0)。

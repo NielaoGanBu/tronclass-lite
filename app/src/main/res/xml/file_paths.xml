@@ -2,5 +2,5 @@
 <paths>
     <cache-path name="shares" path="shares/" />
     <cache-path name="updates" path="updates/" />
-    <external-path name="downloads" path="Download/TronClassLite/" />
+    <external-path name="downloads" path="Download/上理助手/" />
 </paths>

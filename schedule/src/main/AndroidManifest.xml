@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 小组件在上课、下课的那一分钟切换显示；不唤醒手机，亮屏时补上 -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 「不得翘课」闹钟级强提醒：前台服务响铃震动 + 锁屏全屏弹出 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 可选的“常驻通知”后台守护（用户在 App 里手动打开才会启动） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 后台运行体检里“允许后台运行”那一项：弹系统自带的确认框 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- 上课自动勿扰（用户在系统设置里单独授权后才生效） -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Android 16 上课实时动态 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- 同步到系统日历（用户点“同步”时才申请） -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+
+    <application android:supportsRtl="true">
+        <provider
+            android:name=".ScheduleExportProvider"
+            android:authorities="${applicationId}.schedule.exports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/kb_export_paths" />
+        </provider>
+
+        <!-- 1. 下一节课（全能 4×1 / 4×2 / 4×3） -->
+        <receiver
+            android:name=".NextClassWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_next" />
+        </receiver>
+
+        <!-- 2. 下一节课 · 极简方块 (2×2) -->
+        <receiver
+            android:name=".SquareNextWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_square_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_square" />
+        </receiver>
+
+        <!-- 3. 下一节课 · 曜石微光 (4×2) -->
+        <receiver
+            android:name=".ObsidianNextWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_obsidian_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_obsidian" />
+        </receiver>
+
+        <!-- 4. 今日日程 · 时间轴 -->
+        <receiver
+            android:name=".TodayAgendaWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_agenda_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_agenda" />
+        </receiver>
+
+        <!-- 5. 本周课表 · 迷你周视图 -->
+        <receiver
+            android:name=".WeekGridWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_week_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_week" />
+        </receiver>
+        <receiver
+            android:name=".CountdownWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_countdown_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_countdown" />
+        </receiver>
+        <receiver
+            android:name=".ProgressRingWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_ring_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_ring" />
+        </receiver>
+        <receiver
+            android:name=".ExamCountdownWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_exam_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_exam" />
+        </receiver>
+        <receiver
+            android:name=".TasksWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_tasks_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_tasks" />
+        </receiver>
+
+        <!-- 10. 今明课表 · 双栏 (4×2) -->
+        <receiver
+            android:name=".TwoDayWidget"
+            android:exported="false"
+            android:label="@string/kb_widget_two_day_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kb_widget_two_day" />
+        </receiver>
+        <!-- 待办小组件上的“打勾” -->
+        <receiver
+            android:name=".TaskToggleReceiver"
+            android:exported="false" />
+
+        <!-- 后台守护：可选的常驻通知 + 每半小时一次的兜底刷新 -->
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="用户手动开启的常驻通知：保证课表小组件和上课提醒在后台准时刷新" />
+        </service>
+
+        <service
+            android:name=".KeepAliveJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+
+        <!-- 上课前通知提醒接收器 -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false" />
+
+        <!-- 不得翘课：响铃服务、全屏闹钟页、通知按钮 -->
+        <service
+            android:name=".MustAlarmService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
+        <activity
+            android:name=".MustAlarmActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity="${applicationId}.alarm"
+            android:theme="@style/kb_Theme.Kb"
+            android:turnScreenOn="true" />
+
+        <receiver
+            android:name=".MustAlarmActionReceiver"
+            android:exported="false" />
+
+        <!-- 上课实时进度 / 自动勿扰的上下课边界 -->
+        <receiver
+            android:name=".ClassSessionReceiver"
+            android:exported="false" />
+
+        <!-- 下拉快捷开关：下一节课 -->
+        <service
+            android:name=".NextClassTile"
+            android:exported="true"
+            android:icon="@drawable/kb_ic_notif_class"
+            android:label="下一节课"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+        </service>
+
+        <!-- 开机、改时间、换时区、App 更新后重新排一次刷新 -->
+        <receiver
+            android:name=".WidgetRefresher"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

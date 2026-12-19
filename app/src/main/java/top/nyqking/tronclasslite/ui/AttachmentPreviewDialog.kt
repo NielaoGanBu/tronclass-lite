@@ -148,7 +148,7 @@ private fun rememberDownloadAction(app: AppState, action: suspend () -> Unit): (
 private suspend fun AppState.downloadAndOpen(context: Context, file: UploadFile, progress: (Float) -> Unit = {}) {
     attachmentRequest {
         val uri = api.downloadToDownloads(context, file, progress)
-        showNotice("已保存到 下载/TronClassLite/")
+        showNotice("已保存到 下载/上理助手/")
         openUriExternally(context, uri, file.name)
     }
 }
@@ -1143,7 +1143,7 @@ fun InlineImageViewerDialog(
     val download = rememberDownloadAction(app) {
         app.attachmentRequest {
             val image = app.api.saveImageToDownloads(context, url, "TronClass_${System.currentTimeMillis()}")
-            app.showNotice("图片已保存到 下载/TronClassLite/")
+            app.showNotice("图片已保存到 下载/上理助手/")
             openUriExternally(context, image.uri, image.name, image.mime)
         }
     }

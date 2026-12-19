@@ -4,6 +4,9 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,14 +51,40 @@ internal fun canShareCourseCover(
     coverGrid: Boolean?,
 ): Boolean = tab == LiteTab.Courses && pagerOnCourses && selectedGrid == coverGrid && courseId in visibleIds
 
-// 未放置、已卸载或上下栏重叠时保持空裁切，不能退回无限制的 Overlay。
+// 两页同时存在时，三条栏必须都已放置；不能将未测量或重叠的区域回退为无限制绘制。
 internal fun coverOverlayBounds(width: Int, home: Rect?, detail: Rect?, dock: Rect?): Rect? {
     if (home == null || detail == null || dock == null) return null
     val top = maxOf(home.bottom, detail.bottom)
     return if (top < dock.top) Rect(0f, top, width.toFloat(), dock.top) else null
 }
 
+/**
+ * AnimatedContent 可能先卸载离场页，共享层则在之后的绘制帧才撤掉。
+ * 交接期间只裁切仍在屏幕上的页面。此时共享内容已落在目标位置，额外限制在头图自身范围内。
+ */
+internal fun coverHandoffBounds(
+    width: Int,
+    height: Int,
+    bounds: Rect,
+    home: Rect?,
+    detail: Rect?,
+    dock: Rect?,
+    homeDisposed: Boolean,
+    detailDisposed: Boolean,
+): Rect? {
+    if (!homeDisposed && !detailDisposed) return coverOverlayBounds(width, home, detail, dock)
+    val viewport = when {
+        homeDisposed && !detailDisposed && detail != null && home == null && dock == null ->
+            Rect(0f, detail.bottom, width.toFloat(), height.toFloat())
+        detailDisposed && !homeDisposed && detail == null && home != null && dock != null ->
+            Rect(0f, home.bottom, width.toFloat(), dock.top)
+        else -> return null
+    }
+    return bounds.intersect(viewport).takeUnless { it.isEmpty }
+}
+
 internal class CoverBar {
+    var disposed = false
     var coordinates: LayoutCoordinates? = null
     var height by mutableIntStateOf(0)
 }
@@ -63,8 +92,14 @@ internal class CoverBar {
 @Composable
 internal fun Modifier.trackCoverBar(bar: CoverBar?): Modifier {
     if (bar == null) return this
-    // 首页离开组合后只保留上次测量的高度，供详情页返回前判断目标是否可见。
-    DisposableEffect(bar) { onDispose { bar.coordinates = null } }
+    // 保留最后一次高度供返回前判断；区分“尚未放置”和“已经离场”。
+    DisposableEffect(bar) {
+        bar.disposed = false
+        onDispose {
+            bar.disposed = true
+            bar.coordinates = null
+        }
+    }
     return onPlaced {
         bar.coordinates = it
         bar.height = it.size.height
@@ -91,8 +126,12 @@ internal class CourseCoverClip : SharedTransitionScope.OverlayClip {
         fun boundsOf(bar: CoverBar): Rect? =
             bar.coordinates?.takeIf { it.isAttached }?.let { scope.localBoundingBoxOf(it, clipBounds = false) }
 
-        coverOverlayBounds(scope.size.width, boundsOf(homeBar), boundsOf(detailBar), boundsOf(dock))
-            ?.let { path.addRect(it) }
+        coverHandoffBounds(
+            scope.size.width, scope.size.height, bounds,
+            boundsOf(homeBar), boundsOf(detailBar), boundsOf(dock),
+            homeDisposed = homeBar.disposed && dock.disposed,
+            detailDisposed = detailBar.disposed,
+        )?.let { path.addRect(it) }
         return path
     }
 }
@@ -142,7 +181,10 @@ internal fun Modifier.courseBounds(courseId: Long, tiles: Boolean? = null): Modi
         this@courseBounds.sharedBounds(
             sharedContentState = rememberSharedContentState("cover:$courseId"),
             animatedVisibilityScope = transition.visibility,
-            boundsTransform = { _, _ -> spring(.82f, 420f) },
+            // 缩略图的单字、方块标题和头图排版不同，缩放的前半程就交给目标绘制。
+            enter = fadeIn(tween(100)),
+            exit = fadeOut(tween(100, delayMillis = 30)),
+            boundsTransform = { _, _ -> spring(.9f, 480f) },
             clipInOverlayDuringTransition = transition.clip,
         )
     }

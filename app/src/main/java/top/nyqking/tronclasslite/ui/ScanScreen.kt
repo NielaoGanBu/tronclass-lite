@@ -81,6 +81,7 @@ import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
+import top.nyqking.kb.ShareCodec
 import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.QrRollcallParser
 import top.nyqking.tronclasslite.data.QrRollcallPayload
@@ -145,9 +146,16 @@ fun ScanScreen(
     }
 
     fun handleRawQr(raw: String) {
+        if (target == ScanTarget.Smart) {
+            ShareCodec.payloadFromText(raw)?.let { payload ->
+                app.pendingScheduleShare = payload
+                safeClose()
+                return
+            }
+        }
         val qr = QrRollcallParser.parse(raw)
         if (qr == null) {
-            errorMsg = "未识别为 TronClass 点名二维码"
+            errorMsg = if (target == ScanTarget.Smart) "请扫描签到或课表分享二维码" else "未识别为畅课点名二维码"
             handled.set(false)
             return
         }
@@ -269,7 +277,7 @@ fun ScanScreen(
             }
         }
         if (granted && errorMsg == null) Text(
-            "对准教室大屏上的签到二维码", modifier = Modifier.align(Alignment.BottomCenter)
+            if (target == ScanTarget.Smart) "对准签到或课表分享二维码" else "对准教室大屏上的签到二维码", modifier = Modifier.align(Alignment.BottomCenter)
                 .navigationBarsPadding().padding(bottom = 64.dp),
             color = Color.White.copy(alpha = .84f), style = MaterialTheme.typography.bodyMedium,
         )
@@ -293,7 +301,7 @@ fun ScanScreen(
             ) {
                 LiteIconView(LiteIcon.Close, tint = Color.White, size = 18.dp)
             }
-            Text("扫一扫点名二维码", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text(if (target == ScanTarget.Smart) "扫一扫" else "扫一扫点名二维码", color = Color.White, style = MaterialTheme.typography.titleMedium)
             Box(
                 modifier = Modifier
                     .size(44.dp)

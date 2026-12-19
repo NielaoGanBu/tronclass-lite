@@ -26,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import top.nyqking.kb.KeepAlive
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.RollcallAlerts
 import top.nyqking.tronclasslite.data.RollcallItem
@@ -130,7 +131,7 @@ internal class RollcallWatch private constructor(store: Store) {
         val notification = NotificationCompat.Builder(context, channel.id)
             .setSmallIcon(R.drawable.ic_attendance_notification)
             .setContentTitle(if (items.size > 1) "有 ${items.size} 个新点名" else "有新的点名")
-            .setContentText(items.joinToString("、") { it.courseName.ifBlank { "请打开畅课查看" } })
+            .setContentText(items.joinToString("、") { it.courseName.ifBlank { "请打开上理助手查看" } })
             .setContentIntent(context.rollcallIntent())
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -188,26 +189,32 @@ class RollcallMonitorService : Service() {
         notifications.createNotificationChannel(
             NotificationChannel(STATUS_CHANNEL, "上课防漏签", NotificationManager.IMPORTANCE_LOW),
         )
-        val stop = PendingIntent.getBroadcast(
-            this, 0, Intent(this, StopMonitorReceiver::class.java)
-                .setAction("stop.$generation").putExtra(GENERATION, generation),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val status = NotificationCompat.Builder(this, STATUS_CHANNEL)
-            .setSmallIcon(R.drawable.ic_attendance_notification)
-            .setContentTitle("上课防漏签已开启")
-            .setContentText("正在检查新点名，最长运行 2 小时")
-            .setContentIntent(rollcallIntent())
-            .setOngoing(true)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(R.drawable.ic_attendance_notification, "停止监控", stop)
-            .build()
+        val status = statusNotification(stopAction(generation), null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceCompat.startForeground(this, PERSISTENT, status, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(PERSISTENT, status)
         }
     }
+
+    private fun stopAction(generation: Long) = PendingIntent.getBroadcast(
+        this, 0, Intent(this, StopMonitorReceiver::class.java)
+            .setAction("stop.$generation").putExtra(GENERATION, generation),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun statusNotification(stop: PendingIntent, summary: String?) =
+        NotificationCompat.Builder(this, STATUS_CHANNEL)
+            .setSmallIcon(R.drawable.ic_attendance_notification)
+            .setContentTitle("上课防漏签已开启")
+            .setContentText(summary ?: "正在检查新点名，最长运行 2 小时")
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(rollcallIntent())
+            .setOngoing(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(R.drawable.ic_attendance_notification, "停止监控", stop)
+            .build()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val generation = intent?.getLongExtra(GENERATION, 0) ?: 0
@@ -229,6 +236,7 @@ class RollcallMonitorService : Service() {
         polling?.cancel()
         ownedGeneration = generation
         ownedStartId = startId
+        KeepAlive.monitorStarted(applicationContext, generation)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         polling = scope
         val deadline = SystemClock.elapsedRealtime() + TWO_HOURS
@@ -238,7 +246,21 @@ class RollcallMonitorService : Service() {
         }
         scope.launch {
             fun valid() = next.current && RollcallWatch.running.value?.generation == generation && SystemClock.elapsedRealtime() < deadline
+            var shown: String? = null
+            var checkedMinute = -1L
             while (isActive && valid() && next.notificationsEnabled()) {
+                // 沿用同一个监控循环更新常驻状态，不再同时运行第二个课表前台服务。
+                val minute = System.currentTimeMillis() / 60_000L
+                if (minute != checkedMinute) {
+                    checkedMinute = minute
+                    val summary = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        runCatching { KeepAlive.monitorSummary(applicationContext) }.getOrNull()
+                    }
+                    if (summary != shown && valid()) {
+                        shown = summary
+                        runCatching { notifications.notify(PERSISTENT, statusNotification(stopAction(generation), summary)) }
+                    }
+                }
                 // The existing four-second foreground feed already submits observations to this watch.
                 if (!next.foreground) {
                     try {
@@ -280,6 +302,7 @@ class RollcallMonitorService : Service() {
     override fun onDestroy() {
         polling?.cancel()
         RollcallWatch.runs.destroyed(ownedGeneration)
+        KeepAlive.monitorStopped(applicationContext, ownedGeneration)
         super.onDestroy()
     }
 }

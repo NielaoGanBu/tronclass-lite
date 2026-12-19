@@ -1257,7 +1257,7 @@ class TronClassApi(private val store: Store) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/TronClassLite")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/上理助手")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -1281,7 +1281,7 @@ class TronClassApi(private val store: Store) {
 
         // API 26–28 lack IS_PENDING. Stage on the same volume, outside the public downloads folder.
         @Suppress("DEPRECATION")
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TronClassLite")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "上理助手")
         val scratch = context.externalCacheDir ?: throw ApiException("外部存储不可用")
         val target = epoch.exportLegacy(ticket, scratch, dir, safeName, input, size)
         return androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)

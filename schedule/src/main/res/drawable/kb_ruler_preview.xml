@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只给“添加小组件”时的预览用；真正的节次尺由 Ruler.kt 按课表画 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="324dp" android:height="32dp"
+    android:viewportWidth="324" android:viewportHeight="32">
+    <path android:fillColor="#2453d0" android:pathData="M0.8,6h16.3v6h-16.3z" />
+    <path android:fillColor="#2453d0" android:pathData="M20.7,6h16.3v6h-16.3z" />
+    <path android:fillColor="#8c939e" android:pathData="M47.4,6h16.3v6h-16.3z" />
+    <path android:fillColor="#8c939e" android:pathData="M67.3,6h16.3v6h-16.3z" />
+    <path android:fillColor="#f0f2f5" android:pathData="M87.3,6h16.3v6h-16.3z" />
+    <path android:fillColor="#f0f2f5" android:pathData="M133.9,6h16.3v6h-16.3z" />
+    <path android:fillColor="#f0f2f5" android:pathData="M153.9,6h16.3v6h-16.3z" />
+    <path android:fillColor="#f0f2f5" android:pathData="M180.5,6h16.3v6h-16.3z" />
+    <path android:fillColor="#f0f2f5" android:pathData="M200.5,6h16.3v6h-16.3z" />
+    <path android:fillColor="#f0f2f5" android:pathData="M220.4,6h16.3v6h-16.3z" />
+    <path android:fillColor="#8c939e" android:pathData="M267.1,6h16.3v6h-16.3z" />
+    <path android:fillColor="#8c939e" android:pathData="M287.0,6h16.3v6h-16.3z" />
+    <path android:fillColor="#8c939e" android:pathData="M307.0,6h16.3v6h-16.3z" />
+    <path android:fillColor="#2453d0" android:pathData="M22.1,0h2v18h-2z" />
+</vector>
