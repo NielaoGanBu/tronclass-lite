@@ -61,10 +61,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +73,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -81,6 +83,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -91,15 +94,20 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import top.nyqking.kb.CampusSession
+import top.nyqking.kb.ui.ScheduleHost
+import top.nyqking.kb.ui.SchedulePages
 import top.nyqking.tronclasslite.BuildConfig
+import top.nyqking.tronclasslite.R
+import top.nyqking.tronclasslite.RollcallWatch
 import top.nyqking.tronclasslite.data.AccountPreferences
-import top.nyqking.tronclasslite.data.CourseDisplay
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.AppUpdater
 import top.nyqking.tronclasslite.data.BulletinHistory
 import top.nyqking.tronclasslite.data.BulletinItem
 import top.nyqking.tronclasslite.data.Course
+import top.nyqking.tronclasslite.data.CourseDisplay
 import top.nyqking.tronclasslite.data.CourseTonePreferences
 import top.nyqking.tronclasslite.data.CourseTones
 import top.nyqking.tronclasslite.data.Fmt
@@ -108,14 +116,13 @@ import top.nyqking.tronclasslite.data.ForumTopicItem
 import top.nyqking.tronclasslite.data.HomeRefresh
 import top.nyqking.tronclasslite.data.HomeSnapshot
 import top.nyqking.tronclasslite.data.RollcallItem
-import top.nyqking.tronclasslite.RollcallWatch
 import top.nyqking.tronclasslite.data.SessionExpiredException
-import top.nyqking.tronclasslite.data.Store
 import top.nyqking.tronclasslite.data.ShareCopies
-import java.io.File
+import top.nyqking.tronclasslite.data.Store
 import top.nyqking.tronclasslite.data.TronClassApi
 import top.nyqking.tronclasslite.data.UpdateCheckResult
 import top.nyqking.tronclasslite.data.UserInfo
+import top.nyqking.tronclasslite.data.accountKey
 import top.nyqking.tronclasslite.data.refreshError
 
 /** Re-evaluate the latest notification after session verification or update dismissal. */
@@ -162,7 +169,7 @@ sealed interface ScanTarget {
     data class RollcallQr(val rollcallId: Long, val courseName: String) : ScanTarget
 }
 
-class AppState(val store: Store) {
+class AppState internal constructor(val store: Store, initialHome: HomeSnapshot = HomeSnapshot()) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val api = TronClassApi(store)
     private val shares = ShareCopies(File(store.application.cacheDir, "shares"))
@@ -196,6 +203,14 @@ class AppState(val store: Store) {
         readBulletins = account?.markCourseRead(readBulletins, courseId, items) ?: return
     }
 
+    internal var sectionOrder by mutableStateOf<List<CourseSection>>(CourseSection.entries)
+        private set
+
+    internal fun updateSectionOrder(next: List<CourseSection>) {
+        account?.saveSectionOrder(next.map { it.id }) ?: return
+        sectionOrder = next
+    }
+
     internal var display by mutableStateOf(CourseDisplay())
         private set
 
@@ -218,12 +233,25 @@ class AppState(val store: Store) {
     var sessionExpired by mutableStateOf(false)
     var restoreFailed by mutableStateOf(false)
     var themeMode by mutableStateOf(store.themeMode)
+    var site by mutableStateOf(store.baseUrl)
+        private set
 
-    var tab by mutableStateOf(LiteTab.Rollcall)
+    internal fun changeSite(normalized: String) {
+        if (normalized == site) return
+        CampusSession.clearBrowserSession(store.application)
+        store.clearSession(normalized)
+        site = normalized
+        tab = if (CampusSession.isUsst(site)) LiteTab.Today else LiteTab.Rollcall
+    }
+
+    var tab by mutableStateOf(if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall)
+    var pendingScheduleShare by mutableStateOf<String?>(null)
+    var resumeCount by mutableIntStateOf(0)
+        private set
     var backStack by mutableStateOf<List<Route>>(listOf(Route.Home))
     var navigatingBack by mutableStateOf(false)
 
-    private var home by mutableStateOf(HomeSnapshot())
+    private var home by mutableStateOf(initialHome)
     val semesters get() = home.semesters
     val selectedSemesterId get() = home.selectedSemesterId
     val courses get() = home.courses
@@ -279,6 +307,7 @@ class AppState(val store: Store) {
                 val verified = api.verifySession(expected)
                 activateAccount(ticket, verified, null)
                 refreshAll()
+                linkSchedule(fresh = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: SessionExpiredException) {
@@ -292,7 +321,12 @@ class AppState(val store: Store) {
         }
     }
 
+    internal fun compatibleProfile(info: UserInfo): Boolean =
+        !CampusSession.isUsst(store.baseUrl) ||
+            CampusSession.acceptsProfile(store.application, accountKey(store.baseUrl, info.id))
+
     private fun activateAccount(ticket: Long, info: UserInfo, sealed: String?) {
+        if (!compatibleProfile(info)) throw SessionExpiredException()
         store.activate(ticket, info.id, sealed)
         watch = RollcallWatch.attach(store).also {
             it.onExpired = ::handleExpired
@@ -300,6 +334,7 @@ class AppState(val store: Store) {
         }
         account = store.accountPreferences().also {
             display = it.courses()
+            sectionOrder = CourseSection.restoreOrder(it.sectionOrder())
             readBulletins = it.history()
         }
         val prefs = store.courseTonePreferences()
@@ -308,13 +343,27 @@ class AppState(val store: Store) {
         user = info
     }
 
+    private fun linkSchedule(fresh: Boolean) {
+        if (!CampusSession.isUsst(store.baseUrl)) return
+        val ticket = store.sessionEpoch.capture()
+        scope.launch {
+            val profile = account?.key ?: return@launch
+            val feedback = CampusSession.linkClassroom(store.application, profile, fresh) {
+                store.sessionEpoch.capture() == ticket
+            }
+            if (feedback != null && store.sessionEpoch.capture() == ticket) showNotice(feedback)
+        }
+    }
+
     fun onAuthenticated(ticket: Long, info: UserInfo, sealed: String?) {
         activateAccount(ticket, info, sealed)
         sessionExpired = false
+        restoreFailed = false
         backStack = listOf(Route.Home)
-        tab = LiteTab.Rollcall
+        tab = if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall
         showNotice(if (sealed == null) "设备安全存储不可用，下次需重新登录" else "欢迎回来，${info.name}")
         refreshAll()
+        linkSchedule(fresh = true)
     }
 
     fun logout() = clearAccount(expired = false)
@@ -325,13 +374,17 @@ class AppState(val store: Store) {
         watch = null
         homeRefresh.clear()
         resetRollcalls()
+        if (expired) CampusSession.expireOnlineSession() else CampusSession.clearBrowserSession(store.application)
         store.clearSession()
         readBulletins = BulletinHistory()
         account = null
         display = CourseDisplay()
+        sectionOrder = CourseSection.entries
         tonePreferences = null
         courseTones = CourseTones()
         user = null
+        pendingScheduleShare = null
+        tab = if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall
         notice = null
         backStack = listOf(Route.Home)
         sessionExpired = expired
@@ -537,6 +590,7 @@ class AppState(val store: Store) {
 
     /** App 回到前台：立即静默刷新一次点名。 */
     fun onForeground() {
+        resumeCount++
         if (user != null) loadRollcalls(quiet = true)
     }
 
@@ -556,9 +610,15 @@ class AppState(val store: Store) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
-fun TronClassLiteRoot(store: Store, rollcallRequest: Int = 0) {
+fun TronClassLiteRoot(
+    store: Store,
+    rollcallRequest: Int = 0,
+    requestedPage: LiteTab? = null,
+    onPageHandled: () -> Unit = {},
+    sharedSchedule: String? = null,
+    onShareHandled: () -> Unit = {},
+) {
     val app = remember { AppState(store) }
-    val rootScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { app.start() }
     LaunchedEffect(app.booting) {
@@ -606,538 +666,676 @@ fun TronClassLiteRoot(store: Store, rollcallRequest: Int = 0) {
         }
     }
 
+    LaunchedEffect(sharedSchedule) {
+        if (sharedSchedule != null) {
+            app.pendingScheduleShare = sharedSchedule
+            onShareHandled()
+        }
+    }
+    ClassroomContent(app, rollcallRequest, requestedPage, onPageHandled, inForeground)
+}
+
+/** 将渲染和生命周期分开，避免页面预览、转场测试触发账号校验和点名轮询。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun ClassroomContent(
+    app: AppState,
+    rollcallRequest: Int = 0,
+    requestedPage: LiteTab? = null,
+    onPageHandled: () -> Unit = {},
+    foreground: Boolean = true,
+) {
     TronClassLiteTheme(themeMode = app.themeMode, courseTones = app.courseTones) {
-        val p = LocalLiteColors.current
-        val view = LocalView.current
-        val window = LocalActivity.current?.window
-        DisposableEffect(window, p.dark) {
-            if (window != null) WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !p.dark
-                isAppearanceLightNavigationBars = !p.dark
+        val usst = CampusSession.isUsst(app.site)
+        ScheduleHost(
+            enabled = usst,
+            dark = LocalLiteColors.current.dark,
+            themeMode = app.themeMode,
+            onTheme = app::updateTheme,
+            requestedShare = app.pendingScheduleShare,
+            onConsumeShare = { app.pendingScheduleShare = null },
+            appVersion = BuildConfig.VERSION_NAME,
+            onShowToast = app::showNotice,
+            onLogout = app::logout,
+            onNavigateWeek = { app.tab = LiteTab.Schedule },
+            resumeCount = app.resumeCount,
+            foreground = foreground,
+            classroomSummary = { ClassroomSummary(app) },
+            classroomCourse = { slot ->
+                val current = app.semesters.firstOrNull { it.isActive }?.id
+                if (app.user == null || (current != null && current != app.selectedSemesterId)) null
+                else findClassroomCourse(slot, app.courses)?.let { course -> { app.openCourse(course) } }
+            },
+        ) { campus ->
+            CompositionLocalProvider(LocalCampusTimeMillis provides campus.timeMillis) {
+                CampusContent(app, campus, usst, rollcallRequest, requestedPage, onPageHandled)
             }
-            onDispose { }
         }
-        var showSettings by remember(app.user) { mutableStateOf(false) }
-        var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
+    }
+}
 
-        val navigation = remember { RollcallNavigation() }
-        val updateVisible = app.showUpdateSheet && app.availableUpdate != null
-        LaunchedEffect(rollcallRequest, app.user, updateVisible) {
-            if (navigation.consume(rollcallRequest, app.user != null, updateVisible)) {
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@Composable
+private fun CampusContent(
+    app: AppState,
+    campus: SchedulePages,
+    usst: Boolean,
+    rollcallRequest: Int,
+    requestedPage: LiteTab?,
+    onPageHandled: () -> Unit,
+) {
+    val p = LocalLiteColors.current
+    val tabs = remember(usst) { LiteTab.entries.filter { usst || !it.academic } }
+    var reauth by remember(app.user, campus.cached) { mutableStateOf(false) }
+    val offline = app.user == null && campus.cached && usst
+    val showHome = app.user != null || offline
+    LaunchedEffect(tabs, app.user, campus.cached) {
+        if (app.tab !in tabs) app.tab = LiteTab.Rollcall
+        if (offline && !app.tab.academic) app.tab = LiteTab.Today
+    }
+    val view = LocalView.current
+    val window = LocalActivity.current?.window
+    DisposableEffect(window, p.dark) {
+        if (window != null) WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !p.dark
+            isAppearanceLightNavigationBars = !p.dark
+        }
+        onDispose { }
+    }
+    var showSettings by remember(app.user) { mutableStateOf(false) }
+    var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
+
+    LaunchedEffect(requestedPage, showHome) {
+        if (requestedPage != null && showHome) {
+            if (requestedPage in tabs) {
+                app.backStack = listOf(Route.Home)
                 showSettings = false
-                showUpdateSourceDialog = false
-                app.jumpToRollcallTab()
+                reauth = false
+                app.tab = requestedPage
             }
+            onPageHandled()
         }
+    }
 
-        BackHandler(enabled = app.backStack.size > 1) {
-            app.pop()
+    val navigation = remember { RollcallNavigation() }
+    val updateVisible = app.showUpdateSheet && app.availableUpdate != null
+    LaunchedEffect(rollcallRequest, app.user, updateVisible) {
+        if (navigation.consume(rollcallRequest, app.user != null, updateVisible)) {
+            showSettings = false
+            showUpdateSourceDialog = false
+            app.jumpToRollcallTab()
         }
+    }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(p.canvas)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-        ) {
-            when {
-                app.booting -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.size(56.dp).background(Color(0xFF1F3B6E), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-                                LiteIconView(LiteIcon.Book, Color.White, size = 28.dp)
+    BackHandler(enabled = app.backStack.size > 1) {
+        app.pop()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.canvas)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+    ) {
+        when {
+            (app.booting && !offline) || (!campus.ready && app.user == null) -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CampusMark(64.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Text(stringResource(R.string.app_name), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                        Spacer(Modifier.height(6.dp))
+                        Text("正在校验学校会话…", style = MaterialTheme.typography.bodyMedium, color = p.ink3)
+                        Spacer(Modifier.height(18.dp))
+                        LinearProgressIndicator(Modifier.width(64.dp).height(3.dp), color = p.primary, trackColor = p.cardAlt)
+                    }
+                }
+            }
+
+            app.restoreFailed && !offline -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        LiteIconView(LiteIcon.School, p.ink2, size = 36.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Text("暂时无法验证学校会话", style = MaterialTheme.typography.titleMedium, color = p.ink)
+                        Text("已保留登录信息，请检查网络后重试。", color = p.ink3)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = app::start, modifier = Modifier.width(240.dp).height(44.dp)) { Text("重试") }
+                        TextButton(onClick = app::logout) { Text("清除畅课会话并重新登录") }
+                    }
+                }
+            }
+
+            !showHome || reauth -> {
+                LoginScreen(app, campus, reauth, onCancel = { reauth = false })
+            }
+
+            // 会话更新时连同转场中的旧页面、首页滚动位置和搜索条件一起丢弃。
+            else -> key(app.browsing.session, app.user?.id, usst) {
+                val browse = rememberHomeBrowseState()
+                val pagerState = rememberPagerState(
+                    initialPage = tabs.indexOf(app.tab).coerceAtLeast(0),
+                    pageCount = { tabs.size },
+                )
+                // 点击、拖动和外部通知共用同一个 Pager 时钟，连续点按只保留最后一次目标。
+                LaunchedEffect(app.tab) {
+                    val target = tabs.indexOf(app.tab)
+                    if (target >= 0 && target != pagerState.settledPage) {
+                        pagerState.animateScrollToPage(
+                            page = target,
+                            animationSpec = spring(dampingRatio = .92f, stiffness = 520f),
+                        )
+                    }
+                }
+                LaunchedEffect(pagerState.settledPage) {
+                    if (!pagerState.isScrollInProgress) app.tab = tabs[pagerState.settledPage]
+                }
+
+                val activeScan = app.currentRoute as? Route.ScanPage
+                val baseRoute = if (activeScan != null) {
+                    app.backStack.dropLast(1).lastOrNull() ?: Route.Home
+                } else {
+                    app.currentRoute
+                }
+                var lastScanTarget by remember { mutableStateOf<ScanTarget>(ScanTarget.Smart) }
+                if (activeScan != null) {
+                    lastScanTarget = activeScan.target
+                }
+
+                // 全页面弹簧视差前进/返回转场动画（扫码页以叠加浮层切换，避免底层首页卸载重建闪烁）
+                val clip = remember { CourseCoverClip() }
+                val visibleCourses = rememberVisibleCourses(browse.courses(browse.grid), clip)
+                val pagerOnCourses by remember(pagerState, tabs) {
+                    derivedStateOf {
+                        !pagerState.isScrollInProgress && pagerState.settledPage == tabs.indexOf(LiteTab.Courses) &&
+                            pagerState.currentPage == tabs.indexOf(LiteTab.Courses) && pagerState.currentPageOffsetFraction == 0f
+                    }
+                }
+                SharedTransitionLayout(Modifier.onPlaced { clip.root = it }) {
+                    val sharedScope = this
+                    AnimatedContent(
+                        targetState = baseRoute,
+                        transitionSpec = {
+                            val slideSpec = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 420f)
+                            if (app.navigatingBack) {
+                                (slideInHorizontally(slideSpec) { -it / 6 } +
+                                    scaleIn(initialScale = 0.96f, animationSpec = spring(0.86f, 420f)) +
+                                    fadeIn(tween(200)))
+                                    .togetherWith(
+                                        slideOutHorizontally(tween(220)) { it / 3 } +
+                                            scaleOut(targetScale = 0.97f, animationSpec = tween(200)) +
+                                            fadeOut(tween(170)),
+                                    )
+                            } else {
+                                (slideInHorizontally(slideSpec) { it / 3 } +
+                                    scaleIn(initialScale = 0.97f, animationSpec = spring(0.86f, 420f)) +
+                                    fadeIn(tween(200)))
+                                    .togetherWith(
+                                        slideOutHorizontally(tween(220)) { -it / 6 } +
+                                            scaleOut(targetScale = 0.96f, animationSpec = tween(200)) +
+                                            fadeOut(tween(170)),
+                                    )
                             }
-                            Spacer(Modifier.height(16.dp))
-                            Text("畅课 Lite", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.ink)
-                            Spacer(Modifier.height(6.dp))
-                            Text("正在校验学校会话…", style = MaterialTheme.typography.bodyMedium, color = p.ink3)
-                            Spacer(Modifier.height(18.dp))
-                            LinearProgressIndicator(Modifier.width(64.dp).height(3.dp), color = p.primary, trackColor = p.cardAlt)
-                        }
-                    }
-                }
-
-                app.restoreFailed -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            LiteIconView(LiteIcon.School, p.ink2, size = 36.dp)
-                            Spacer(Modifier.height(16.dp))
-                            Text("暂时无法验证学校会话", style = MaterialTheme.typography.titleMedium, color = p.ink)
-                            Text("已保留登录信息，请检查网络后重试。", color = p.ink3)
-                            Spacer(Modifier.height(16.dp))
-                            Button(onClick = app::start, modifier = Modifier.width(240.dp).height(44.dp)) { Text("重试") }
-                            TextButton(onClick = app::logout) { Text("清除并重新登录") }
-                        }
-                    }
-                }
-
-                app.user == null -> {
-                    LoginScreen(app)
-                }
-
-                // 会话更新时连同转场中的旧页面、首页滚动位置和搜索条件一起丢弃。
-                else -> key(app.browsing.session, app.user?.id) {
-                    val browse = rememberHomeBrowseState()
-                    val pagerState = rememberPagerState(
-                        initialPage = app.tab.ordinal,
-                        pageCount = { LiteTab.entries.size },
-                    )
-
-                    LaunchedEffect(app.tab) {
-                        if (pagerState.currentPage != app.tab.ordinal && !pagerState.isScrollInProgress) {
-                            pagerState.animateScrollToPage(
-                                page = app.tab.ordinal,
-                                animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f),
-                            )
-                        }
-                    }
-
-                    LaunchedEffect(pagerState.settledPage) {
-                        val settled = LiteTab.entries.getOrNull(pagerState.settledPage)
-                        if (settled != null && app.tab != settled) {
-                            app.tab = settled
-                        }
-                    }
-
-                    val activeScan = app.currentRoute as? Route.ScanPage
-                    val baseRoute = if (activeScan != null) {
-                        app.backStack.dropLast(1).lastOrNull() ?: Route.Home
-                    } else {
-                        app.currentRoute
-                    }
-                    var lastScanTarget by remember { mutableStateOf<ScanTarget>(ScanTarget.Smart) }
-                    if (activeScan != null) {
-                        lastScanTarget = activeScan.target
-                    }
-
-                    // 全页面弹簧视差前进/返回转场动画（扫码页以叠加浮层切换，避免底层首页卸载重建闪烁）
-                    val clip = remember { CourseCoverClip() }
-                    val visibleCourses = rememberVisibleCourses(browse.courses(browse.grid), clip)
-                    val pagerOnCourses by remember(pagerState) {
-                        derivedStateOf {
-                            !pagerState.isScrollInProgress && pagerState.settledPage == LiteTab.Courses.ordinal &&
-                                pagerState.currentPage == LiteTab.Courses.ordinal && pagerState.currentPageOffsetFraction == 0f
-                        }
-                    }
-                    SharedTransitionLayout(Modifier.onPlaced { clip.root = it }) {
-                        val sharedScope = this
-                        AnimatedContent(
-                            targetState = baseRoute,
-                            transitionSpec = {
-                                val slideSpec = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 420f)
-                                if (app.navigatingBack) {
-                                    (slideInHorizontally(slideSpec) { -it / 6 } +
-                                        scaleIn(initialScale = 0.96f, animationSpec = spring(0.86f, 420f)) +
-                                        fadeIn(tween(200)))
-                                        .togetherWith(
-                                            slideOutHorizontally(tween(220)) { it / 3 } +
-                                                scaleOut(targetScale = 0.97f, animationSpec = tween(200)) +
-                                                fadeOut(tween(170)),
-                                        )
-                                } else {
-                                    (slideInHorizontally(slideSpec) { it / 3 } +
-                                        scaleIn(initialScale = 0.97f, animationSpec = spring(0.86f, 420f)) +
-                                        fadeIn(tween(200)))
-                                        .togetherWith(
-                                            slideOutHorizontally(tween(220)) { -it / 6 } +
-                                                scaleOut(targetScale = 0.96f, animationSpec = tween(200)) +
-                                                fadeOut(tween(170)),
-                                        )
-                                }
-                            },
-                            label = "route_transition",
-                        ) { route ->
-                            val coverTransition = CourseCoverTransition(
-                                sharedScope, this, clip, visibleCourses, app.tab, pagerOnCourses,
-                                browse.grid, (route as? Route.CoursePage)?.originGrid,
-                            )
-                            CompositionLocalProvider(LocalCoverTransition provides coverTransition) {
-                                when (route) {
-                                    Route.Home -> {
-                                        val liveCount = app.rollcalls.count {
-                                            Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS
+                        },
+                        label = "route_transition",
+                    ) { route ->
+                        val coverTransition = CourseCoverTransition(
+                            sharedScope, this, clip, visibleCourses, app.tab, pagerOnCourses,
+                            browse.grid, (route as? Route.CoursePage)?.originGrid,
+                        )
+                        CompositionLocalProvider(LocalCoverTransition provides coverTransition) {
+                            when (route) {
+                                Route.Home -> {
+                                    val liveCount = app.rollcalls.count {
+                                        Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS
+                                    }
+                                    HomeSurface { capture ->
+                                        val scrolled by remember(browse) {
+                                            derivedStateOf {
+                                                when (app.tab) {
+                                                    LiteTab.Rollcall -> browse.attendance.canScrollBackward
+                                                    LiteTab.Tasks -> browse.tasks.canScrollBackward
+                                                    LiteTab.Courses -> browse.courses(browse.grid).canScrollBackward
+                                                    else -> false
+                                                }
+                                            }
                                         }
-                                        HomeSurface { capture ->
-                                            val scrolled by remember(browse) {
-                                                derivedStateOf {
-                                                    when (app.tab) {
-                                                        LiteTab.Rollcall -> browse.attendance.canScrollBackward
-                                                        LiteTab.Tasks -> browse.tasks.canScrollBackward
-                                                        LiteTab.Courses -> browse.courses(browse.grid).canScrollBackward
-                                                    }
-                                                }
-                                            }
-                                            // 全屏左右跟手滑动切页 + 景深微缩放，与底部悬浮 Dock 1:1 联动
-                                            HorizontalPager(
-                                                state = pagerState,
-                                                beyondViewportPageCount = 1,
-                                                modifier = capture.fillMaxSize(),
-                                            ) { page ->
-                                                val pageOffset = abs(
-                                                    (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction,
-                                                ).coerceIn(0f, 1f)
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .graphicsLayer {
-                                                            val s = 1f - 0.032f * pageOffset
-                                                            scaleX = s
-                                                            scaleY = s
-                                                            alpha = 1f - 0.14f * pageOffset
-                                                        },
-                                                ) {
-                                                    when (LiteTab.entries[page]) {
-                                                        LiteTab.Rollcall -> RollcallScreen(app, browse.attendance)
-                                                        LiteTab.Tasks -> TasksScreen(app, browse)
-                                                        LiteTab.Courses -> CoursesScreen(app, browse)
-                                                    }
-                                                }
-                                            }
-                                            GlassTopBar(
-                                                modifier = Modifier.trackCoverBar(clip.homeBar),
-                                                title = app.tab.label,
-                                                scrolled = scrolled,
-                                                status = when {
-                                                    app.rollcallError != null -> p.amberFill
-                                                    app.loadingCore || app.loadingRollcalls -> p.amberFill
-                                                    else -> p.ok
-                                                },
-                                                subtitle = "${app.user?.name.orEmpty()} · 直连学校",
-                                                actions = {
-                                                    GlassIconButton(
-                                                        icon = LiteIcon.Scan,
-                                                        onClick = { app.openScan(ScanTarget.Smart) },
-                                                    )
-                                                    GlassIconButton(
-                                                        icon = LiteIcon.Refresh,
-                                                        spinning = app.loadingCore || app.loadingRollcalls,
-                                                        onClick = { app.refreshAll(userInitiated = true) },
-                                                    )
-                                                    Box(contentAlignment = Alignment.TopEnd) {
-                                                        GlassIconButton(
-                                                            icon = LiteIcon.Settings,
-                                                            onClick = { showSettings = true },
-                                                        )
-                                                        if (app.availableUpdate != null) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .offset(x = (-6).dp, y = 6.dp)
-                                                                    .size(8.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(p.accent),
-                                                            )
+                                        // 全屏左右跟手滑动切页 + 景深微缩放，与底部悬浮 Dock 1:1 联动
+                                        HorizontalPager(
+                                            state = pagerState,
+                                            beyondViewportPageCount = 1,
+                                            userScrollEnabled = !campus.editing,
+                                            key = { tabs[it].name },
+                                            modifier = capture.fillMaxSize(),
+                                        ) { page ->
+                                            val tab = tabs[page]
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .then(if (pagerState.settledPage == page) Modifier else Modifier.clearAndSetSemantics {})
+                                                    .graphicsLayer {
+                                                        val distance = abs(pagerState.currentPage - page + pagerState.currentPageOffsetFraction)
+                                                            .coerceIn(0f, 1f)
+                                                        val s = 1f - 0.025f * distance
+                                                        scaleX = s
+                                                        scaleY = s
+                                                        alpha = 1f - 0.14f * distance
+                                                    },
+                                            ) {
+                                                when {
+                                                    tab.academic -> {
+                                                        Box(
+                                                            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                                                                .padding(top = LiteSize.bar, bottom = LiteSize.dock + 20.dp),
+                                                        ) {
+                                                            when (tab) {
+                                                                LiteTab.Today -> campus.today()
+                                                                LiteTab.Schedule -> campus.week()
+                                                                else -> campus.tools()
+                                                            }
                                                         }
                                                     }
-                                                },
-                                            )
-
-                                            val pagerProgress = pagerState.currentPage + pagerState.currentPageOffsetFraction
-                                            LiquidGlassDock(
-                                                selected = app.tab,
-                                                liveRollcallCount = liveCount,
-                                                todoCount = app.todos.size,
-                                                externalProgress = pagerProgress,
-                                                onSelect = { nextTab ->
-                                                    app.tab = nextTab
-                                                    rootScope.launch {
-                                                        pagerState.animateScrollToPage(
-                                                            page = nextTab.ordinal,
-                                                            animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f),
-                                                        )
-                                                    }
-                                                },
-                                                modifier = Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock),
-                                            )
-                                        }
-                                    }
-
-                                    is Route.CoursePage -> {
-                                        InteractiveSwipeBackContainer(onBack = { app.pop() }) {
-                                            CourseDetailScreen(app, route.course) { app.pop() }
-                                        }
-                                    }
-
-                                    is Route.ActivityPage -> {
-                                        InteractiveSwipeBackContainer(onBack = { app.pop() }) {
-                                            ActivityDetailScreen(
-                                                app = app,
-                                                activityId = route.activityId,
-                                                courseId = route.courseId,
-                                                courseName = route.courseName,
-                                                initialActivity = route.initial,
-                                                onBack = { app.pop() },
-                                            )
-                                        }
-                                    }
-
-                                    is Route.BulletinPage -> {
-                                        InteractiveSwipeBackContainer(onBack = { app.pop() }) {
-                                            BulletinDetailScreen(app, route.bulletin) { app.pop() }
-                                        }
-                                    }
-
-                                    is Route.ForumCategoryPage -> {
-                                        InteractiveSwipeBackContainer(onBack = { app.pop() }) {
-                                            ForumCategoryScreen(
-                                                app = app,
-                                                courseId = route.courseId,
-                                                courseName = route.courseName,
-                                                category = route.category,
-                                                onBack = { app.pop() },
-                                            )
-                                        }
-                                    }
-
-                                    is Route.TopicDetailPage -> {
-                                        InteractiveSwipeBackContainer(onBack = { app.pop() }) {
-                                            TopicDetailScreen(
-                                                app = app,
-                                                courseId = route.courseId,
-                                                courseName = route.courseName,
-                                                initialTopic = route.topic,
-                                                onBack = { app.pop() },
-                                            )
-                                        }
-                                    }
-
-                                    is Route.WebPortalPage -> {
-                                        InteractiveSwipeBackContainer(onBack = { app.pop() }) {
-                                            WebPortalScreen(
-                                                app = app,
-                                                title = route.title,
-                                                subtitle = route.subtitle,
-                                                url = route.url,
-                                                onBack = { app.pop() },
-                                            )
-                                        }
-                                    }
-
-                                    is Route.ScanPage -> Unit
-                                }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = activeScan != null,
-                        enter = fadeIn(tween(200)) + slideInVertically(
-                            spring(dampingRatio = 0.88f, stiffness = 420f),
-                        ) { it / 10 },
-                        exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 10 },
-                    ) {
-                        ScanScreen(app, lastScanTarget) { app.pop() }
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = app.notice != null,
-                enter = slideInVertically { -it } + fadeIn(),
-                exit = slideOutVertically { -it } + fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 64.dp, start = 20.dp, end = 20.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xE0111827),
-                    shadowElevation = 6.dp,
-                ) {
-                    Text(
-                        text = app.notice.orEmpty(),
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                    )
-                }
-            }
-        }
-
-        if (showSettings) {
-            ModalBottomSheet(
-                onDismissRequest = { showSettings = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = p.raised,
-                scrimColor = p.scrim,
-                shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Text("设置与账号", style = MaterialTheme.typography.titleLarge, color = p.ink)
-                    Surface(shape = RoundedCornerShape(14.dp), color = p.cardAlt) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-                            Text("当前用户：${app.user?.name.orEmpty()}（ID ${app.user?.id ?: 0}）", color = p.ink, style = MaterialTheme.typography.bodyMedium)
-                            Spacer(Modifier.height(4.dp))
-                            Text("直连地址：${app.store.baseUrl}", color = p.ink3, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-
-                    app.watch?.let { AttendanceSettings(it) }
-                    AccountDiagnostics(app)
-
-                    Text("外观主题", style = MaterialTheme.typography.titleSmall, color = p.ink)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf("auto" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (mode, label) ->
-                            val selected = app.themeMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) p.primary else p.cardAlt)
-                                    .springClickable { app.updateTheme(mode) }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) p.onPrimary else p.ink2,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = p.cardAlt,
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "畅课 Lite v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = p.ink,
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = app.lastUpdateStatus ?: "点击检查最新版",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (app.availableUpdate != null) p.accent else p.ink3,
-                                    )
-                                }
-                                if (app.availableUpdate != null) {
-                                    GlassBadge("有新版", p.accent, p.accentSoft)
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1.3f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(p.primary)
-                                        .springClickable(enabled = !app.checkingUpdate) {
-                                            if (app.availableUpdate != null) {
-                                                showSettings = false
-                                                app.showUpdateSheet = true
-                                            } else {
-                                                app.checkUpdate(silent = false)
+                                                    offline -> OfflineClassroom(tab, app.restoreFailed, onSignIn = {
+                                                        if (app.restoreFailed) app.start() else reauth = true
+                                                    })
+                                                    tab == LiteTab.Rollcall -> RollcallScreen(app, browse.attendance)
+                                                    tab == LiteTab.Tasks -> TasksScreen(app, browse)
+                                                    else -> CoursesScreen(app, browse)
+                                                }
                                             }
                                         }
-                                        .padding(vertical = 9.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (app.checkingUpdate) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(13.dp),
-                                                strokeWidth = 1.7.dp,
-                                                color = p.onPrimary,
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                        }
-                                        Text(
-                                            text = when {
-                                                app.checkingUpdate -> "检查中…"
-                                                app.availableUpdate != null -> "升级 v${app.availableUpdate!!.versionName}"
-                                                else -> "检查最新版"
+                                        val shownTab = if (pagerState.isScrollInProgress && pagerState.targetPage == tabs.indexOf(app.tab)) {
+                                            app.tab
+                                        } else tabs[pagerState.currentPage]
+                                        GlassTopBar(
+                                            modifier = Modifier.trackCoverBar(clip.homeBar),
+                                            title = shownTab.label,
+                                            animateHeading = true,
+                                            scrolled = scrolled,
+                                            status = when {
+                                                offline -> null
+                                                shownTab.academic -> if (campus.syncing || campus.error != null) p.amberFill else p.ok
+                                                app.rollcallError != null || app.loadingCore || app.loadingRollcalls -> p.amberFill
+                                                else -> p.ok
                                             },
-                                            color = p.onPrimary,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
+                                            subtitle = when {
+                                                shownTab == LiteTab.Today -> "${campus.date} · ${campus.summary.substringBefore(" · ")}"
+                                                shownTab == LiteTab.Schedule -> when {
+                                                    campus.syncing -> "正在同步教务数据"
+                                                    campus.demo -> "本机演示"
+                                                    campus.error != null -> "同步未完成"
+                                                    campus.cached -> "周课表 · 已缓存"
+                                                    else -> "教务数据待同步"
+                                                }
+                                                shownTab.academic -> campus.summary
+                                                offline -> "离线模式"
+                                                else -> "${app.user?.name.orEmpty()} · 直连学校"
+                                            },
+                                            actions = {
+                                                if (shownTab == LiteTab.Today && campus.cached) {
+                                                    GlassIconButton(
+                                                        icon = LiteIcon.Bell,
+                                                        label = if (campus.remindersEnabled) "上课提醒已开启" else "上课提醒未开启",
+                                                        tint = if (campus.remindersEnabled) p.accent else p.ink,
+                                                        onClick = campus.reminders,
+                                                    )
+                                                }
+                                                if (!offline && !shownTab.academic) {
+                                                    GlassIconButton(icon = LiteIcon.Scan, onClick = { app.openScan(ScanTarget.Smart) })
+                                                }
+                                                if (!offline && !campus.editing) {
+                                                    GlassIconButton(
+                                                        icon = LiteIcon.Refresh,
+                                                        spinning = if (shownTab.academic) campus.syncing else app.loadingCore || app.loadingRollcalls,
+                                                        onClick = {
+                                                            if (shownTab.academic) campus.refresh()
+                                                            if (!shownTab.academic || shownTab == LiteTab.Today) {
+                                                                app.refreshAll(userInitiated = true)
+                                                            }
+                                                        },
+                                                    )
+                                                }
+                                                if (!campus.editing) Box(contentAlignment = Alignment.TopEnd) {
+                                                    GlassIconButton(
+                                                        icon = LiteIcon.Settings,
+                                                        onClick = { showSettings = true },
+                                                    )
+                                                    if (app.availableUpdate != null) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .offset(x = (-6).dp, y = 6.dp)
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(p.accent),
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                        )
+
+                                        val pagerProgress = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                        if (!campus.editing) LiquidGlassDock(
+                                            selected = shownTab,
+                                            tabs = tabs,
+                                            liveRollcallCount = liveCount,
+                                            todoCount = app.todos.size,
+                                            externalProgress = pagerProgress,
+                                            onSelect = { app.tab = it },
+                                            modifier = Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock),
                                         )
                                     }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = p.card,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .springClickable { showUpdateSourceDialog = true },
-                                ) {
-                                    Box(
-                                        modifier = Modifier.padding(vertical = 9.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = "更新源设置",
-                                            color = p.ink2,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Medium,
+
+                                is Route.CoursePage -> {
+                                    InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                        CourseDetailScreen(app, route.course) { app.pop() }
+                                    }
+                                }
+
+                                is Route.ActivityPage -> {
+                                    InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                        ActivityDetailScreen(
+                                            app = app,
+                                            activityId = route.activityId,
+                                            courseId = route.courseId,
+                                            courseName = route.courseName,
+                                            initialActivity = route.initial,
+                                            onBack = { app.pop() },
                                         )
                                     }
                                 }
+
+                                is Route.BulletinPage -> {
+                                    InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                        BulletinDetailScreen(app, route.bulletin) { app.pop() }
+                                    }
+                                }
+
+                                is Route.ForumCategoryPage -> {
+                                    InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                        ForumCategoryScreen(
+                                            app = app,
+                                            courseId = route.courseId,
+                                            courseName = route.courseName,
+                                            category = route.category,
+                                            onBack = { app.pop() },
+                                        )
+                                    }
+                                }
+
+                                is Route.TopicDetailPage -> {
+                                    InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                        TopicDetailScreen(
+                                            app = app,
+                                            courseId = route.courseId,
+                                            courseName = route.courseName,
+                                            initialTopic = route.topic,
+                                            onBack = { app.pop() },
+                                        )
+                                    }
+                                }
+
+                                is Route.WebPortalPage -> {
+                                    InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                        WebPortalScreen(
+                                            app = app,
+                                            title = route.title,
+                                            subtitle = route.subtitle,
+                                            url = route.url,
+                                            onBack = { app.pop() },
+                                        )
+                                    }
+                                }
+
+                                is Route.ScanPage -> Unit
                             }
                         }
                     }
+                }
 
-                    OutlinedButton(
-                        onClick = {
-                            showSettings = false
-                            app.logout()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                    ) {
-                        Text("退出当前学校账号", color = p.amber, fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(Modifier.height(6.dp))
+                AnimatedVisibility(
+                    visible = activeScan != null,
+                    enter = fadeIn(tween(200)) + slideInVertically(
+                        spring(dampingRatio = 0.88f, stiffness = 420f),
+                    ) { it / 10 },
+                    exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 10 },
+                ) {
+                    ScanScreen(app, lastScanTarget) { app.pop() }
                 }
             }
         }
 
-        if (showUpdateSourceDialog) {
-            UpdateSourceDialog(
-                currentUrl = app.updateUrl,
-                onDismiss = { showUpdateSourceDialog = false },
-                onSave = { nextUrl ->
-                    app.updateSourceUrl(nextUrl)
-                    showUpdateSourceDialog = false
-                    app.checkUpdate(silent = false)
-                },
-            )
+        AnimatedVisibility(
+            visible = app.notice != null,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp, start = 20.dp, end = 20.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xE0111827),
+                shadowElevation = 6.dp,
+            ) {
+                Text(
+                    text = app.notice.orEmpty(),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                )
+            }
         }
+    }
 
-        val pendingUpdate = app.availableUpdate
-        if (app.showUpdateSheet && pendingUpdate != null) {
-            UpdateModalSheet(
-                app = app,
-                info = pendingUpdate,
-                onDismiss = { app.showUpdateSheet = false },
-            )
+    if (showSettings) {
+        ModalBottomSheet(
+            onDismissRequest = { showSettings = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = p.raised,
+            scrimColor = p.scrim,
+            shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("设置与账号", style = MaterialTheme.typography.titleLarge, color = p.ink)
+                Surface(shape = RoundedCornerShape(16.dp), color = p.cardAlt) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CampusMark(44.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                when {
+                                    campus.demo -> "演示数据"
+                                    offline -> "离线模式"
+                                    else -> app.user?.name.orEmpty()
+                                },
+                                color = p.ink, style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                if (usst) "上海理工大学 · ${campus.summary}" else app.store.baseUrl,
+                                color = p.ink3, style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+                if (offline && !campus.demo) {
+                    Button(onClick = { showSettings = false; reauth = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("学校统一登录")
+                    }
+                }
+                if (usst) campus.settings { showSettings = false }
+                app.watch?.let {
+                    Text("签到提醒", style = MaterialTheme.typography.titleSmall, color = p.ink)
+                    AttendanceSettings(it)
+                }
+                if (!offline) AccountDiagnostics(app)
+
+                Text("外观主题", style = MaterialTheme.typography.titleSmall, color = p.ink)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("auto" to "系统", "light" to "浅色", "dark" to "深色", "oled" to "纯黑").forEach { (mode, label) ->
+                        val selected = app.themeMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) p.primary else p.cardAlt)
+                                .springClickable { app.updateTheme(mode) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) p.onPrimary else p.ink2,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = p.cardAlt,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = p.ink,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = app.lastUpdateStatus ?: "点击检查最新版",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (app.availableUpdate != null) p.accent else p.ink3,
+                                )
+                            }
+                            if (app.availableUpdate != null) {
+                                GlassBadge("有新版", p.accent, p.accentSoft)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(p.primary)
+                                    .springClickable(enabled = !app.checkingUpdate) {
+                                        if (app.availableUpdate != null) {
+                                            showSettings = false
+                                            app.showUpdateSheet = true
+                                        } else {
+                                            app.checkUpdate(silent = false)
+                                        }
+                                    }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (app.checkingUpdate) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(13.dp),
+                                            strokeWidth = 1.7.dp,
+                                            color = p.onPrimary,
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(
+                                        text = when {
+                                            app.checkingUpdate -> "检查中…"
+                                            app.availableUpdate != null -> "升级 v${app.availableUpdate!!.versionName}"
+                                            else -> "检查最新版"
+                                        },
+                                        color = p.onPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = p.card,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .springClickable { showUpdateSourceDialog = true },
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "更新源设置",
+                                        color = p.ink2,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        showSettings = false
+                        if (usst) campus.confirmLogout() else app.logout()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text(if (campus.demo) "退出演示" else "退出学校账号", color = p.amber, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(6.dp))
+            }
         }
+    }
+
+    if (showUpdateSourceDialog) {
+        UpdateSourceDialog(
+            currentUrl = app.updateUrl,
+            onDismiss = { showUpdateSourceDialog = false },
+            onSave = { nextUrl ->
+                app.updateSourceUrl(nextUrl)
+                showUpdateSourceDialog = false
+                app.checkUpdate(silent = false)
+            },
+        )
+    }
+
+    val pendingUpdate = app.availableUpdate
+    if (app.showUpdateSheet && pendingUpdate != null) {
+        UpdateModalSheet(
+            app = app,
+            info = pendingUpdate,
+            onDismiss = { app.showUpdateSheet = false },
+        )
     }
 }
 

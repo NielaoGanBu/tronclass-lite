@@ -37,6 +37,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             app
+            schedule
             gradle
             scripts
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -53,7 +54,7 @@ jobs:
       - name: Verify policy, tests, lint and debug build without signing access
         run: |
           python3 -m unittest discover -s scripts -p 'test_github_release.py' -v
-          ./gradlew --no-daemon --continue :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          ./gradlew --no-daemon --continue :app:testDebugUnitTest :schedule:testDebugUnitTest :app:lintDebug :schedule:lintDebug :app:assembleDebug
 
   sign:
     needs: verify
@@ -72,6 +73,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             app
+            schedule
             gradle
             scripts
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -137,6 +139,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             app
+            schedule
             gradle
             scripts
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5

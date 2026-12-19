@@ -22,6 +22,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             app
+            schedule
             gradle
             scripts
             releases
@@ -36,11 +37,19 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Check published manifest and signed APK (no signing credentials)
         run: python3 scripts/verify_release.py latest.json releases
+      - name: Check unified navigation, widgets and file exports on API 35
+        run: >-
+          ./gradlew --no-daemon -PcampusUiTests=true :app:testDebugUnitTest
+          --tests '*CampusUiTest' --tests '*CampusIntegrationTest'
       - name: Test, lint and assemble debug
-        run: ./gradlew --no-daemon --continue :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon --continue :app:testDebugUnitTest :schedule:testDebugUnitTest :app:lintDebug :schedule:lintDebug :app:assembleDebug
+      - name: Check launcher, widgets, providers, icons and USST assets in the packaged APK
+        run: python3 scripts/verify_campus_apk.py
       - name: List all lint errors on failure
         if: failure()
         run: |
-          if test -d app/build; then
-            find app/build -name lint-results-debug.txt -exec grep -E ': (Error|Fatal):' {} +
-          fi
+          for module in app schedule; do
+            if test -d "$module/build"; then
+              find "$module/build" -name lint-results-debug.txt -exec grep -E ': (Error|Fatal):' {} +
+            fi
+          done

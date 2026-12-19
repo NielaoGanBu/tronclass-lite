@@ -1,0 +1,30 @@
+{
+  "courses": [
+    {"name":"高等数学","teacher":"陈老师","room":"第一教学楼 302","day":1,"startSection":1,"endSection":2},
+    {"name":"机械制图","teacher":"赵老师","room":"综合楼 205","day":1,"startSection":6,"endSection":7},
+    {"name":"大学英语","teacher":"林老师","room":"第二教学楼 308","day":2,"startSection":3,"endSection":4},
+    {"name":"工程训练","teacher":"王老师","room":"实验中心 102","day":2,"startSection":8,"endSection":9},
+    {"name":"大学物理","teacher":"许老师","room":"第一教学楼 101","day":3,"startSection":1,"endSection":2},
+    {"name":"程序设计基础","teacher":"张老师","room":"基础楼 306","day":3,"startSection":6,"endSection":7},
+    {"name":"机械制图","teacher":"赵老师","room":"综合楼 205","day":4,"startSection":3,"endSection":4},
+    {"name":"大学体育","teacher":"刘老师","room":"体育馆","day":4,"startSection":8,"endSection":9},
+    {"name":"高等数学","teacher":"陈老师","room":"第一教学楼 302","day":5,"startSection":1,"endSection":2},
+    {"name":"程序设计基础","teacher":"张老师","room":"基础楼 306","day":5,"startSection":6,"endSection":7},
+    {"name":"创新实践","teacher":"唐老师","room":"综合楼 108","day":5,"startSection":10,"endSection":11}
+  ],
+  "exams": [
+    {"name":"高等数学","exam":"期末考试","start":"09:00","end":"11:00","room":"第一教学楼 102","seat":"17"},
+    {"name":"大学物理","exam":"期末考试","start":"13:30","end":"15:30","room":"综合楼 202","seat":"06"}
+  ],
+  "grades": {
+    "items":[
+      {"name":"高等数学","termKey":"A","termLabel":"示例学期","credit":4.0,"scoreText":"91","scoreNum":91,"gpa":4.0},
+      {"name":"机械制图","termKey":"A","termLabel":"示例学期","credit":3.0,"scoreText":"88","scoreNum":88,"gpa":3.5},
+      {"name":"大学英语","termKey":"A","termLabel":"示例学期","credit":2.0,"scoreText":"96","scoreNum":96,"gpa":4.5}
+    ]
+  },
+  "rooms": [
+    {"name":"第一教学楼 102","building":"第一教学楼","seats":88,"type":"多媒体教室"},
+    {"name":"第二教学楼 208","building":"第二教学楼","seats":52,"type":"普通教室"}
+  ]
+}

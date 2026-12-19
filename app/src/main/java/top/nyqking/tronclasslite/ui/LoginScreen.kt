@@ -3,12 +3,13 @@ package top.nyqking.tronclasslite.ui
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +32,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -54,8 +58,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -66,6 +74,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import top.nyqking.kb.CampusSession
+import top.nyqking.kb.ui.SchedulePages
+import top.nyqking.tronclasslite.R
 import top.nyqking.tronclasslite.data.SchoolSession
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.Store
@@ -77,13 +88,19 @@ import top.nyqking.tronclasslite.data.Store
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun LoginScreen(app: AppState) {
+internal fun LoginScreen(
+    app: AppState,
+    campus: SchedulePages,
+    reauth: Boolean = false,
+    onCancel: () -> Unit = {},
+) {
     val p = LocalLiteColors.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var baseUrl by remember { mutableStateOf(app.store.baseUrl) }
     var showSiteDialog by remember { mutableStateOf(!SchoolSession.validSite(baseUrl)) }
-    var showWebLogin by remember { mutableStateOf(app.sessionExpired) }
+    var showWebLogin by remember { mutableStateOf(app.sessionExpired || reauth) }
     var webProgress by remember(baseUrl) { mutableIntStateOf(0) }
     val ticket = remember(baseUrl) { app.store.sessionEpoch.capture() }
     var checking by remember(baseUrl) { mutableStateOf(false) }
@@ -93,8 +110,12 @@ fun LoginScreen(app: AppState) {
     var cleanupFailed by remember(baseUrl) { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
 
-    // 只有无绑定、退出、失效或明确换校才会进入此页。等待异步删除结束后再创建登录 WebView。
+    // 课表先登录时必须保留同一所学校的 CAS 会话。退出、换站和未验证的历史 Cookie 仍先清理。
     LaunchedEffect(baseUrl, attempt) {
+        if (CampusSession.isUsst(baseUrl) && CampusSession.hasVerifiedSession(context)) {
+            cleaned = true
+            return@LaunchedEffect
+        }
         cleanupFailed = false
         try {
             val cm = CookieManager.getInstance()
@@ -111,12 +132,24 @@ fun LoginScreen(app: AppState) {
         }
     }
 
-    if (!cleaned) {
+    fun leaveLogin() {
+        if (reauth) onCancel()
+        showWebLogin = false
+        statusText = null
+    }
+    BackHandler(enabled = showWebLogin && !showSiteDialog, onBack = ::leaveLogin)
+
+    // 清理 WebView 失败或仍在进行时，只阻止创建新的校方登录页。
+    if (showWebLogin && !cleaned) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (cleanupFailed) {
-                Button(onClick = { attempt++ }) { Text("清除旧会话失败，点击重试") }
-            } else {
-                LinearProgressIndicator()
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (cleanupFailed) {
+                    Button(onClick = { attempt++ }) { Text("清除旧会话失败，点击重试") }
+                } else {
+                    LinearProgressIndicator()
+                }
+                Spacer(Modifier.height(24.dp))
+                TextButton(onClick = ::leaveLogin) { Text("返回") }
             }
         }
         return
@@ -133,6 +166,10 @@ fun LoginScreen(app: AppState) {
                 if (!current()) return@launch
                 val info = app.api.verifySession()
                 if (!current()) return@launch
+                if (!app.compatibleProfile(info)) {
+                    statusText = "本机课表属于其他账号，请返回设置备份并退出原账号"
+                    return@launch
+                }
                 val sealed = app.store.prepareBinding(info.id)
                 if (current()) app.onAuthenticated(ticket, info, sealed)
             } catch (e: CancellationException) {
@@ -149,150 +186,16 @@ fun LoginScreen(app: AppState) {
 
     if (!showWebLogin) {
         ImmersiveBars()
-        val entrance = remember { Animatable(0f) }
-        LaunchedEffect(entrance) { entrance.animateTo(1f, tween(520)) }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        if (p.dark) {
-                            listOf(Color(0xFF0E1A33), Color(0xFF070C18))
-                        } else {
-                            listOf(Color(0xFF1B3260), Color(0xFF13244A), Color(0xFF0B1630))
-                        },
-                    ),
-                )
-                .drawBehind {
-                    val light = Color(0xFF8FB3FF).copy(alpha = if (p.dark) .22f else .32f)
-                    drawRect(Brush.radialGradient(listOf(light, Color.Transparent),
-                        Offset(size.width * .82f, size.height * .12f), 260.dp.toPx()))
-                    repeat(5) {
-                        drawCircle(p.ivory.copy(alpha = .06f), size.width * (.5f + it * .15f),
-                            Offset(-size.width * .2f, size.height * 1.12f), style = Stroke(1.dp.toPx()))
-                    }
-                }
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 22.dp),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .springClickable { showSiteDialog = true }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LiteIconView(LiteIcon.School, tint = Color.White, size = 15.dp)
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = runCatching { URL(baseUrl).host }.getOrDefault(baseUrl),
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp).graphicsLayer {
-                        alpha = entrance.value
-                        translationY = (1f - entrance.value) * 12.dp.toPx()
-                    },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.10f)),
-                                ),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        LiteIconView(LiteIcon.Book, tint = Color.White, size = 38.dp, strokeWidthDp = 1.9f)
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    Text(
-                        text = "畅课 Lite",
-                        color = Color.White,
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "精简直连版 · 仅保留最核心的课堂功能",
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 14.sp,
-                    )
-                    Spacer(Modifier.height(26.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = Color.White.copy(alpha = 0.10f),
-                        border = BorderStroke(.5.dp, Color.White.copy(alpha = .16f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            FeatureBullet(LiteIcon.Radar, "课堂签到", "数字、二维码、自主、GPS 与蓝牙雷达")
-                            FeatureBullet(LiteIcon.Task, "作业与附件", "上传草稿、正式提交及文档图片高清预览")
-                            FeatureBullet(LiteIcon.Exam, "测验与讨论", "随堂测试成绩、讨论区发帖与即时回复")
-                            FeatureBullet(LiteIcon.Poll, "问卷与点名记录", "课堂投票互动、课程公告及出勤统计")
-                        }
-                    }
-                }
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    if (app.sessionExpired) {
-                        Text(
-                            text = "登录会话已失效，请重新验证统一身份认证",
-                            color = Color(0xFFFDE68A),
-                            fontSize = 12.5.sp,
-                            modifier = Modifier.padding(bottom = 10.dp),
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            if (SchoolSession.validSite(baseUrl)) showWebLogin = true else showSiteDialog = true
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color(0xFF1F3B6E),
-                        ),
-                    ) {
-                        Text("登录学校一网畅学", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "直连 $baseUrl，账号密码仅提交给学校认证页",
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 11.5.sp,
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
+        CampusWelcome(
+            host = runCatching { URL(baseUrl).host }.getOrDefault(baseUrl),
+            expired = app.sessionExpired,
+            usst = CampusSession.isUsst(baseUrl),
+            onChooseSite = { showSiteDialog = true },
+            onClassroom = {
+                if (SchoolSession.validSite(baseUrl)) showWebLogin = true else showSiteDialog = true
+            },
+            campus = campus,
+        )
     } else {
         // 学校认证 WebView 页
         val targetHost = remember(baseUrl) { runCatching { URL(baseUrl).host }.getOrDefault("") }
@@ -306,9 +209,9 @@ fun LoginScreen(app: AppState) {
             GlassTopBar(
                 title = "学校统一身份认证",
                 subtitle = statusText ?: targetHost,
-                onBack = { showWebLogin = false; statusText = null },
+                onBack = ::leaveLogin,
                 actions = {
-                    GlassIconButton(
+                    if (!reauth) GlassIconButton(
                         icon = LiteIcon.School,
                         onClick = { showSiteDialog = true },
                     )
@@ -338,6 +241,8 @@ fun LoginScreen(app: AppState) {
                             cm.setAcceptThirdPartyCookies(this, true)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
                             webChromeClient = object : WebChromeClient() {
@@ -346,6 +251,16 @@ fun LoginScreen(app: AppState) {
                                 }
                             }
                             webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    if (!request.isForMainFrame || !CampusSession.isUsst(baseUrl)) return false
+                                    val original = request.url.toString()
+                                    val target = CampusSession.loginDestination(original)
+                                    if (target == original) return false
+                                    if (target != null && request.method == "GET") view.loadUrl(target)
+                                    else statusText = "学校认证跳转异常，请重试"
+                                    return true
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     val u = url.orEmpty()
@@ -382,7 +297,7 @@ fun LoginScreen(app: AppState) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "登录完成后会自动跳转，若未跳转请点右侧按钮",
+                        text = statusText?.takeIf { "其他账号" in it } ?: "登录后自动跳转，若未跳转请点右侧按钮",
                         style = MaterialTheme.typography.bodySmall,
                         color = p.ink3,
                         modifier = Modifier.weight(1f),
@@ -436,7 +351,9 @@ fun LoginScreen(app: AppState) {
                     enabled = SchoolSession.validSite(Store.normalizeUrl(input)),
                     onClick = {
                         val normalized = Store.normalizeUrl(input)
-                        if (normalized != baseUrl) app.store.clearSession(normalized)
+                        if (normalized != baseUrl) {
+                            app.changeSite(normalized)
+                        }
                         baseUrl = normalized
                         showSiteDialog = false
                     },
@@ -450,21 +367,97 @@ fun LoginScreen(app: AppState) {
 }
 
 @Composable
-private fun FeatureBullet(icon: LiteIcon, title: String, desc: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center,
+private fun CampusWelcome(
+    host: String,
+    expired: Boolean,
+    usst: Boolean,
+    onChooseSite: () -> Unit,
+    onClassroom: () -> Unit,
+    campus: SchedulePages,
+) {
+    val dark = LocalLiteColors.current.dark
+    var more by remember { mutableStateOf(false) }
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(entrance) { entrance.animateTo(1f, tween(240)) }
+    Box(
+        Modifier.fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    if (dark) listOf(Color(0xFF102657), Color(0xFF050D24))
+                    else listOf(Color(0xFF1946A3), Color(0xFF112E75), Color(0xFF0C1D45)),
+                )
+            )
+            .drawBehind {
+                val light = Color(0xFF5AABFF).copy(alpha = if (dark) .18f else .32f)
+                drawRect(Brush.radialGradient(listOf(light, Color.Transparent),
+                    Offset(size.width * .82f, size.height * .08f), 320.dp.toPx()))
+                val center = Offset(size.width * .5f, size.height * .36f)
+                repeat(4) { i ->
+                    drawCircle(Color.White.copy(.065f - .01f * i), (124 + i * 56).dp.toPx(),
+                        center, style = Stroke(1.dp.toPx()))
+                }
+            }.statusBarsPadding().navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            Modifier.widthIn(max = 500.dp).fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            LiteIconView(icon, tint = Color.White, size = 16.dp)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(desc, color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp, lineHeight = 18.sp)
+            Box(Modifier.align(Alignment.End)) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(.12f))
+                        .springClickable { more = true }
+                        .semantics { contentDescription = "更多选项" },
+                    contentAlignment = Alignment.Center,
+                ) { LiteIconView(LiteIcon.More, Color.White, size = 22.dp) }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    DropdownMenuItem(text = { Text("畅课站点设置") }, onClick = { more = false; onChooseSite() })
+                    if (usst) {
+                        DropdownMenuItem(text = { Text("从本地备份恢复") }, onClick = { more = false; campus.restore() })
+                        DropdownMenuItem(text = { Text("打开课表分享链接") }, onClick = { more = false; campus.importLink() })
+                        campus.loadDemo?.let { demo ->
+                            DropdownMenuItem(text = { Text("加载演示数据") }, onClick = { more = false; demo() })
+                        }
+                    }
+                    DropdownMenuItem(text = { Text("关于与开源许可") }, onClick = { more = false; campus.about() })
+                }
+            }
+            Column(
+                Modifier.padding(vertical = 42.dp).graphicsLayer {
+                    alpha = entrance.value
+                    translationY = (1f - entrance.value) * 10.dp.toPx()
+                },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CampusMark(96.dp)
+                Spacer(Modifier.height(22.dp))
+                Text(stringResource(R.string.app_name), color = Color.White,
+                    fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(if (usst) "上海理工大学" else host, color = Color(0xFFCEE1FF), fontSize = 15.sp)
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (expired) {
+                    Text("畅课会话已失效，请重新登录", color = Color(0xFFFFDE85), fontSize = 13.sp)
+                }
+                Button(
+                    onClick = onClassroom,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF143477)),
+                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    LiteIconView(LiteIcon.School, Color(0xFF164BCE), size = 22.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(if (usst) "学校统一登录" else "登录畅课", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    if (usst) "一次登录，同步课程、作业、课表与成绩" else "自定义站点仅使用畅课功能",
+                    color = Color(0xFFC6D8FA), fontSize = 13.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp),
+                )
+            }
         }
     }
 }

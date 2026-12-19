@@ -1,0 +1,248 @@
+{
+  "hostBase": "93063655ccb6f1f48ed3035bd4e6ffe98e04d408",
+  "upstream": {
+    "repo": "NielaoGanBu/course-schedule",
+    "commit": "b96fd934a60543f14a85ebb52361a64848003a69",
+    "edition": "usst",
+    "version": "2.7.2"
+  },
+  "round1": [
+    "> Task :schedule:testDebugUnitTest UP-TO-DATE",
+    "> Task :app:testDebugUnitTest",
+    "> Task :app:assembleDebug",
+    "> Task :schedule:lintDebug",
+    "> Task :app:lintDebug",
+    "BUILD SUCCESSFUL in 55s"
+  ],
+  "round2": {
+    "cleanUi": [
+      "> Task :app:clean",
+      "> Task :schedule:clean",
+      "> Task :app:testDebugUnitTest",
+      "BUILD SUCCESSFUL in 33s"
+    ],
+    "build": [
+      "> Task :schedule:testDebugUnitTest UP-TO-DATE",
+      "> Task :app:testDebugUnitTest",
+      "ABI Debug [arm64-v8a, x86_64]",
+      "ABI Release [arm64-v8a]",
+      "> Task :app:processReleaseMainManifest",
+      "> Task :app:assembleDebug",
+      "> Task :schedule:lintDebug",
+      "> Task :app:lintDebug",
+      "BUILD SUCCESSFUL in 57s"
+    ],
+    "recheck": [
+      "> Task :app:packageDebug UP-TO-DATE",
+      "> Task :app:assembleDebug UP-TO-DATE",
+      "> Task :app:processReleaseMainManifest UP-TO-DATE",
+      "ABI Debug [arm64-v8a, x86_64]",
+      "ABI Release [arm64-v8a]",
+      "> Task :app:testDebugUnitTest UP-TO-DATE",
+      "> Task :schedule:testDebugUnitTest UP-TO-DATE",
+      "> Task :app:lintDebug",
+      "> Task :schedule:lintDebug",
+      "BUILD SUCCESSFUL in 2s"
+    ]
+  },
+  "unitTests": {
+    "app": {
+      "tests": 219,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0,
+      "passed": 219,
+      "suites": {
+        "AccountPreferencesTest": 4,
+        "AttachmentCacheTest": 6,
+        "CourseTonesTest": 9,
+        "DownloadPublicationTest": 6,
+        "HomeRefreshTest": 11,
+        "InlineImageTest": 6,
+        "LocationRaceTest": 17,
+        "QrRollcallParserTest": 25,
+        "RollcallAlertsTest": 2,
+        "RollcallFeedTest": 34,
+        "RollcallProtocolTest": 28,
+        "SchoolSessionTest": 7,
+        "SessionEpochTest": 3,
+        "ShareCopiesTest": 3,
+        "StandardHeadersTest": 2,
+        "UpdatePolicyTest": 10,
+        "MonitorRunsTest": 3,
+        "CampusEntryTest": 2,
+        "CourseBrowsingTest": 13,
+        "CourseCoverTitleTest": 4,
+        "CourseCoverTransitionTest": 12,
+        "CoursePaletteTest": 1,
+        "RedesignTest": 9,
+        "RollcallNavigationTest": 2
+      }
+    },
+    "schedule": {
+      "tests": 110,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0,
+      "passed": 110,
+      "suites": {
+        "AuditTest": 5,
+        "ClassReminderTimeZoneTest": 4,
+        "CourseEditorTest": 8,
+        "EffectiveDatesTest": 6,
+        "LongGapReminderTest": 5,
+        "PlannerShareTest": 7,
+        "ReminderAuditTest": 1,
+        "ScheduleCalendarTest": 8,
+        "ScheduleDeviceTimeTest": 9,
+        "ScheduleDiffTest": 4,
+        "ScheduleStoreTest": 6,
+        "TodayTimelineTest": 7,
+        "TwoDayWidgetModelTest": 8,
+        "UsstIntegrationTest": 7,
+        "UsstPortalTest": 8,
+        "V2FeaturesTest": 3,
+        "WeekGridTest": 3,
+        "WidgetModelsTest": 11
+      }
+    }
+  },
+  "lint": {
+    "app": {
+      "errors": 0,
+      "warnings": 0,
+      "byId": {}
+    },
+    "schedule": {
+      "errors": 0,
+      "warnings": 130,
+      "byId": {
+        "UnusedAttribute": 32,
+        "VectorRaster": 1,
+        "GradleDependency": 1,
+        "ModifierParameter": 3,
+        "UselessLeaf": 6,
+        "TypographyFractions": 1,
+        "UseKtx": 86
+      }
+    }
+  },
+  "robolectric35": {
+    "windows": {
+      "tests": 32,
+      "skipped": 2,
+      "failures": 0,
+      "errors": 0,
+      "passed": 30,
+      "suites": {
+        "CampusIntegrationTest": {
+          "launcherPermissionsAndIsolatedShareIntents": "passed",
+          "noPeriodicServiceBeforeScheduleLogin": "passed",
+          "updatingScheduleInPlaceSurvivesRelaunch": "skipped",
+          "attendanceTemporarilyOwnsTheScheduleStatus": "passed",
+          "tenWidgetsInflateFromTheHostPackage": "passed",
+          "exportUrisDoNotOverwriteOrExposeClassroomFiles": "skipped",
+          "offlineRestoreKeepsDatesAndRejectsAnotherAccount": "passed",
+          "classroomOwnerIsCheckedBeforeUsingAnotherUsersCache": "passed"
+        },
+        "CampusUiTest": {
+          "listHeroSurvivesFastResponseAndRefresh": "passed",
+          "classroomHeaderAtLargeFontScale": "passed",
+          "singleSchoolLoginWithNoSecondLauncherOrPasswordField": "passed",
+          "compactNightLayoutKeepsUnifiedLoginReachable": "passed",
+          "gridHeroSurvivesFailureRetryAndRefresh": "passed"
+        },
+        "ScheduleCampusUiTest": {
+          "sharedPagerSupportsSwipesAndAllSixTabs": "passed",
+          "scheduleOpensClassroomAndReturnsToTheSameWeek": "passed",
+          "addCoursePanelAndDetails": "passed",
+          "offlineTabsDoNotExposeClassroomData": "passed",
+          "reminderSettingsAreReachable": "passed",
+          "localTaskCanBeSaved": "passed",
+          "commonThemeAppliesAcrossAllTabs": "passed",
+          "readsLocalGradesAndGpa": "passed",
+          "pastedShareOpensOfflineWithoutSavingUntilConfirmed": "passed",
+          "dockDragSummaryAndWidgetRequestsShareOnePager": "passed",
+          "openCourseAdjustment": "passed",
+          "examDetailsAreAvailableOffline": "passed",
+          "queriesRoomsAndClearsStaleResults": "passed",
+          "unifiedLogoutKeepsPreferencesAndStopsScheduleJobs": "passed",
+          "offlineScheduleAndTools": "passed",
+          "compactDarkSchedule": "passed",
+          "remindersWithNotificationPermission": "passed",
+          "rapidChangesKeepFinalPageAndSharedToolbar": "passed",
+          "restoreIsAvailableBeforeLogin": "passed"
+        }
+      }
+    },
+    "linuxCampusIntegrationTest": [
+      "JUnit version 4.13.2",
+      "Time: 61.061",
+      "OK (8 tests)",
+      "CampusIntegrationResult=0"
+    ]
+  },
+  "offlineReleasePolicyTests": 10,
+  "unauthenticatedSchoolRedirects": [
+    "2026-12-18T10:19:05.560850+00:00",
+    "302 https://1906.usst.edu.cn/login",
+    "303 https://1906.usst.edu.cn/auth/realms/usst/protocol/cas/login",
+    "303 https://1906.usst.edu.cn/auth/realms/usst/broker/cas-client/login",
+    "Upgrade advertised HTTP to HTTPS for ehall.usst.edu.cn/amp-auth-adapter/login",
+    "302 https://ehall.usst.edu.cn/amp-auth-adapter/login",
+    "200 https://ids6.usst.edu.cn/authserver/login has sign-in form=True",
+    "302 https://jwgl.usst.edu.cn/sso/jziotlogin",
+    "Upgrade advertised HTTP to HTTPS for ehall.usst.edu.cn/amp-auth-adapter/login",
+    "302 https://ehall.usst.edu.cn/amp-auth-adapter/login",
+    "200 https://ids6.usst.edu.cn/authserver/login has sign-in form=True"
+  ],
+  "coverFrames": {
+    "grid-before": {
+      "frames": 49,
+      "missingAtMs": [
+        688,
+        704
+      ]
+    },
+    "grid-after": {
+      "frames": 49,
+      "missingAtMs": []
+    },
+    "list-after": {
+      "frames": 42,
+      "missingAtMs": []
+    }
+  },
+  "debugApk": {
+    "package": "top.nyqking.tronclasslite.debug",
+    "versionCode": 230,
+    "versionName": "2.3.0",
+    "label": "上理助手",
+    "launcher": "top.nyqking.tronclasslite.MainActivity",
+    "widgetProviders": 10,
+    "abis": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "signatureV2": true,
+    "adaptiveIcons": [
+      "res/mipmap-anydpi-v21/ic_launcher.xml",
+      "res/mipmap-anydpi-v21/ic_launcher_round.xml"
+    ],
+    "licenseSha256": "68959806d8377c7240f10953b3659f758d55783ac48eed9593198277d9406470",
+    "sizeBytes": 31085718,
+    "sha256": "c11e7d5f3032d831a60340a1db17668a5f42ceaf812a9c14b4df7c986747296e",
+    "localDebugSourceSha256": "bd5dc1082c3715f0d73452a997a9340a307a5b78fb6b05a75d0145bb0a6fade2",
+    "builtUtc": "2026-12-19T07:37:25+00:00"
+  },
+  "latestSourceOrTestChangeUtc": "2026-12-19T07:35:25+00:00",
+  "releaseManifest": {
+    "package": "top.nyqking.tronclasslite",
+    "launchers": [
+      "top.nyqking.tronclasslite.MainActivity"
+    ],
+    "assembled": false
+  },
+  "realCredentialsUsed": false,
+  "deviceSmokeCompleted": false
+}

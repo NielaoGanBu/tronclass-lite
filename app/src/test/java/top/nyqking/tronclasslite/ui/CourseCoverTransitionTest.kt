@@ -117,4 +117,17 @@ class CourseCoverTransitionTest {
         assertNull(coverOverlayBounds(400, bar, bar, null))
         assertNull(coverOverlayBounds(400, bar, bar, bar))
     }
+
+    @Test fun overlayHandoffKeepsTheLastFramesInsideTheSurvivingPage() {
+        val bar = Rect(0f, 0f, 800f, 112f)
+        val dock = Rect(0f, 1524f, 800f, 1720f)
+        val hero = Rect(32f, 136f, 768f, 488f)
+        val tile = Rect(32f, 1200f, 388f, 1560f)
+        assertEquals(hero, coverHandoffBounds(800, 1720, hero, null, bar, null, true, false))
+        assertEquals(Rect(32f, 1200f, 388f, 1524f), coverHandoffBounds(800, 1720, tile, bar, null, dock, false, true))
+        assertNull(coverHandoffBounds(800, 1720, hero, null, bar, null, false, false))
+        assertNull(coverHandoffBounds(800, 1720, hero, null, bar, dock, true, false))
+        assertNull(coverHandoffBounds(800, 1720, bar, null, bar, null, true, false))
+        assertNull(coverHandoffBounds(800, 1720, hero, null, null, null, true, true))
+    }
 }

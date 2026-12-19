@@ -21,6 +21,7 @@ enum class LiteIcon {
     Task,
     Bell,
     Book,
+    Calendar, Today, Tools,
     Scan,
     Back,
     Refresh,
@@ -75,6 +76,35 @@ private fun DrawScope.drawLiteIcon(
     stroke: Stroke,
 ) {
     when (icon) {
+        LiteIcon.Today -> {
+            drawCircle(tint, 4.8f * u, Offset(10 * u, 10 * u), style = stroke)
+            repeat(8) { index ->
+                val angle = index * Math.PI / 4.0
+                val ray = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
+                drawLine(tint, center + ray * (7.4f * u), center + ray * (8.8f * u), stroke.width, StrokeCap.Round)
+            }
+        }
+        LiteIcon.Tools -> {
+            for (x in listOf(2.5f, 11.5f)) for (y in listOf(2.5f, 11.5f)) {
+                if (x > 10 && y > 10) {
+                    drawLine(tint, Offset(11.5f * u, 14.5f * u), Offset(17.5f * u, 14.5f * u), stroke.width, StrokeCap.Round)
+                    drawLine(tint, Offset(14.5f * u, 11.5f * u), Offset(14.5f * u, 17.5f * u), stroke.width, StrokeCap.Round)
+                } else {
+                    drawRoundRect(tint, Offset(x * u, y * u), Size(6 * u, 6 * u), CornerRadius(1.8f * u), style = stroke)
+                }
+            }
+        }
+        LiteIcon.Calendar -> {
+            drawRoundRect(
+                tint, Offset(2.5f * u, 4 * u), Size(15 * u, 13.5f * u),
+                CornerRadius(3 * u), style = stroke,
+            )
+            for (x in listOf(6.4f, 13.6f)) {
+                drawLine(tint, Offset(x * u, 2 * u), Offset(x * u, 5.6f * u), stroke.width, StrokeCap.Round)
+            }
+            drawLine(tint, Offset(2.5f * u, 8.5f * u), Offset(17.5f * u, 8.5f * u), stroke.width)
+            drawLine(tint, Offset(6.5f * u, 13 * u), Offset(9.5f * u, 13 * u), stroke.width, StrokeCap.Round)
+        }
         LiteIcon.Share -> {
             val from = Offset(4 * u, 10 * u)
             val top = Offset(15 * u, 4 * u)

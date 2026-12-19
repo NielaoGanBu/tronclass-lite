@@ -1,6 +1,7 @@
 package top.nyqking.tronclasslite.ui
 
 import android.os.Build
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -11,13 +12,21 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +41,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +66,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -413,10 +422,47 @@ fun InteractiveSwipeBackContainer(
     val density = LocalDensity.current
     val edgeZonePx = with(density) { 36.dp.toPx() }
     val dragX = remember { Animatable(0f) }
+    val back by rememberUpdatedState(onBack)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val progress = (dragX.value / widthPx).coerceIn(0f, 1f)
+
+        // 父级只在边缘向右越过触摸阈值后接管。透明的覆盖层会截走返回按钮的点击和左侧滚动。
+        val swipe = Modifier.pointerInput(enabled, widthPx, edgeZonePx) {
+            if (!enabled) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (down.position.x > edgeZonePx) return@awaitEachGesture
+                var rejected = false
+                val start = awaitTouchSlopOrCancellation(down.id) { change, delta ->
+                    if (!rejected && delta.x > abs(delta.y)) change.consume() else rejected = true
+                } ?: return@awaitEachGesture
+                val tracker = VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+                tracker.addPosition(start.uptimeMillis, start.position)
+                val from = start.position.x - dragX.value
+                var distance = dragX.value
+                val released = drag(start.id) { change ->
+                    change.consume()
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    distance = (change.position.x - from).coerceIn(0f, widthPx)
+                    val next = distance
+                    scope.launch { dragX.snapTo(next) }
+                }
+                val pop = released && (distance > widthPx * .28f ||
+                    (tracker.calculateVelocity().x > 850f && distance > 24f))
+                scope.launch {
+                    if (pop) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        dragX.animateTo(widthPx, spring(dampingRatio = .9f, stiffness = 460f))
+                        back()
+                    } else {
+                        dragX.animateTo(0f, spring(dampingRatio = .72f, stiffness = 420f))
+                    }
+                }
+            }
+        }
 
         // 底层半透明压暗遮罩随拖拽进度消散
         if (progress > 0.005f) {
@@ -430,6 +476,7 @@ fun InteractiveSwipeBackContainer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(swipe)
                 .graphicsLayer {
                     translationX = dragX.value
                     val s = 1f - progress * 0.028f
@@ -443,63 +490,6 @@ fun InteractiveSwipeBackContainer(
                 },
         ) {
             content()
-
-            // 左侧边缘手势热区，避免干扰内部纵向滚动或分段选择
-            if (enabled) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .width(36.dp)
-                        .fillMaxHeight()
-                        .pointerInput(widthPx) {
-                            val tracker = VelocityTracker()
-                            var active = false
-                            detectHorizontalDragGestures(
-                                onDragStart = { start ->
-                                    active = start.x <= edgeZonePx
-                                    tracker.resetTracking()
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    if (!active) return@detectHorizontalDragGestures
-                                    change.consume()
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-                                    val next = (dragX.value + dragAmount).coerceIn(0f, widthPx)
-                                    scope.launch { dragX.snapTo(next) }
-                                },
-                                onDragEnd = {
-                                    if (!active) return@detectHorizontalDragGestures
-                                    active = false
-                                    val vx = tracker.calculateVelocity().x
-                                    val shouldPop = dragX.value > widthPx * 0.28f || (vx > 850f && dragX.value > 24f)
-                                    scope.launch {
-                                        if (shouldPop) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            dragX.animateTo(
-                                                targetValue = widthPx,
-                                                animationSpec = spring(dampingRatio = 0.9f, stiffness = 460f),
-                                            )
-                                            onBack()
-                                        } else {
-                                            dragX.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                                            )
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    active = false
-                                    scope.launch {
-                                        dragX.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                                        )
-                                    }
-                                },
-                            )
-                        },
-                )
-            }
         }
     }
 }
@@ -751,6 +741,7 @@ fun GlassTopBar(
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
     scrolled: Boolean = false,
+    animateHeading: Boolean = false,
     status: Color? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -773,25 +764,40 @@ fun GlassTopBar(
                     GlassIconButton(LiteIcon.Back, onBack)
                     Spacer(Modifier.width(4.dp))
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        color = p.ink,
-                        style = if (onBack == null) MaterialTheme.typography.headlineSmall
-                            else MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (status != null) {
-                                Box(Modifier.size(6.dp).background(status, CircleShape))
-                                Spacer(Modifier.width(6.dp))
+                val heading: @Composable (Pair<String, String?>) -> Unit = { (title, subtitle) ->
+                    Column {
+                        Text(
+                            text = title,
+                            color = p.ink,
+                            style = if (onBack == null) MaterialTheme.typography.headlineSmall
+                                else MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (status != null) {
+                                    Box(Modifier.size(6.dp).background(status, CircleShape))
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.ink2,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.ink2,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+                Box(Modifier.weight(1f)) {
+                    if (animateHeading) {
+                        AnimatedContent(
+                            targetState = title to subtitle,
+                            contentKey = { it.first },
+                            transitionSpec = {
+                                (fadeIn(tween(140)) + slideInVertically(tween(165)) { it / 5 })
+                                    .togetherWith(fadeOut(tween(90)) + slideOutVertically(tween(105)) { -it / 5 })
+                            },
+                            label = "campus_page_heading",
+                        ) { heading(it) }
+                    } else heading(title to subtitle)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, content = actions)
             }

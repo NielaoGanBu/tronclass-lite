@@ -1,0 +1,335 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 今明课表 · 双栏 (4×2)。示例文字用于桌面选择器预览。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/kb_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/kb_widget_bg"
+    android:baselineAligned="false"
+    android:orientation="horizontal"
+    android:paddingStart="14dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="8dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout style="@style/kb_TwoDayHeader">
+
+            <TextView
+                android:id="@+id/kb_tw_day"
+                style="@style/kb_W.Hero"
+                android:text="@string/kb_preview_two_day_tw_day"
+                android:textColor="@color/kb_hue"
+                android:textSize="26sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/kb_tw_weekday"
+                    style="@style/kb_W.Course"
+                    android:textStyle="bold"
+                    android:textSize="12.5sp"
+                    android:text="@string/kb_preview_two_day_tw_weekday" />
+
+                <TextView
+                    android:id="@+id/kb_tw_status"
+                    style="@style/kb_W.Sub"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/kb_tw_week"
+                style="@style/kb_W.Chip"
+                android:text="@string/kb_preview_two_day_tw_week" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/kb_tw_t_row1"
+            style="@style/kb_TwoDayRow">
+
+            <ImageView android:importantForAccessibility="no"
+                android:id="@+id/kb_tw_t_bar1"
+                style="@style/kb_TwoDayBar"
+                android:src="@drawable/kb_widget_bar_live" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/kb_tw_t_name1"
+                        style="@style/kb_W.Course.TwoDay"
+                        android:textColor="@color/kb_hue"
+                        android:text="@string/kb_preview_two_day_tw_t_name1" />
+
+                    <TextView
+                        android:id="@+id/kb_tw_t_must1"
+                        style="@style/kb_W.Must.TwoDay" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/kb_tw_t_sub1"
+                    style="@style/kb_W.Sub.TwoDay"
+                    android:text="@string/kb_preview_two_day_tw_t_sub1" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/kb_tw_t_row2"
+            style="@style/kb_TwoDayRow">
+
+            <ImageView android:importantForAccessibility="no"
+                android:id="@+id/kb_tw_t_bar2"
+                style="@style/kb_TwoDayBar" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/kb_tw_t_name2"
+                        style="@style/kb_W.Course.TwoDay"
+                        android:text="@string/kb_preview_two_day_tw_t_name2" />
+
+                    <TextView
+                        android:id="@+id/kb_tw_t_must2"
+                        style="@style/kb_W.Must.TwoDay" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/kb_tw_t_sub2"
+                    style="@style/kb_W.Sub.TwoDay"
+                    android:text="@string/kb_preview_two_day_tw_t_sub2" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/kb_tw_t_row3"
+            style="@style/kb_TwoDayRow">
+
+            <ImageView android:importantForAccessibility="no"
+                android:id="@+id/kb_tw_t_bar3"
+                style="@style/kb_TwoDayBar"
+                android:src="@drawable/kb_widget_bar_must" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/kb_tw_t_name3"
+                        style="@style/kb_W.Course.TwoDay"
+                        android:textColor="@color/kb_negative_ink"
+                        android:text="@string/kb_preview_two_day_tw_t_name3" />
+
+                    <TextView
+                        android:id="@+id/kb_tw_t_must3"
+                        style="@style/kb_W.Must.TwoDay"
+                        android:visibility="visible" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/kb_tw_t_sub3"
+                    style="@style/kb_W.Sub.TwoDay"
+                    android:text="@string/kb_preview_two_day_tw_t_sub3" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/kb_tw_t_foot"
+            style="@style/kb_W.Sub.TwoDay.Foot"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="11dp"
+        android:layout_marginTop="5dp"
+        android:layout_marginEnd="11dp"
+        android:layout_marginBottom="5dp"
+        android:background="@color/kb_rule"
+        android:importantForAccessibility="no" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout style="@style/kb_TwoDayHeader">
+
+            <ImageView
+                android:layout_width="6dp"
+                android:layout_height="6dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/kb_widget_dot" />
+
+            <TextView
+                android:id="@+id/kb_tw_m_title"
+                style="@style/kb_W.Header"
+                android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="11sp"
+                android:autoSizeMaxTextSize="12.5sp"
+                android:autoSizeStepGranularity="0.5sp"
+                android:text="@string/kb_preview_two_day_tw_m_title" />
+
+            <TextView
+                android:id="@+id/kb_tw_m_badge"
+                style="@style/kb_W.Chip"
+                android:text="@string/kb_preview_two_day_tw_m_badge" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/kb_tw_m_row1"
+            style="@style/kb_TwoDayRow">
+
+            <ImageView android:importantForAccessibility="no"
+                android:id="@+id/kb_tw_m_bar1"
+                style="@style/kb_TwoDayBar" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/kb_tw_m_name1"
+                        style="@style/kb_W.Course.TwoDay"
+                        android:text="@string/kb_preview_two_day_tw_m_name1" />
+
+                    <TextView
+                        android:id="@+id/kb_tw_m_must1"
+                        style="@style/kb_W.Must.TwoDay" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/kb_tw_m_sub1"
+                    style="@style/kb_W.Sub.TwoDay"
+                    android:text="@string/kb_preview_two_day_tw_m_sub1" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/kb_tw_m_row2"
+            style="@style/kb_TwoDayRow">
+
+            <ImageView android:importantForAccessibility="no"
+                android:id="@+id/kb_tw_m_bar2"
+                style="@style/kb_TwoDayBar" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/kb_tw_m_name2"
+                        style="@style/kb_W.Course.TwoDay"
+                        android:text="@string/kb_preview_two_day_tw_m_name2" />
+
+                    <TextView
+                        android:id="@+id/kb_tw_m_must2"
+                        style="@style/kb_W.Must.TwoDay" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/kb_tw_m_sub2"
+                    style="@style/kb_W.Sub.TwoDay"
+                    android:text="@string/kb_preview_two_day_tw_m_sub2" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/kb_tw_m_row3"
+            style="@style/kb_TwoDayRow"
+            android:visibility="gone">
+
+            <ImageView android:importantForAccessibility="no"
+                android:id="@+id/kb_tw_m_bar3"
+                style="@style/kb_TwoDayBar" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/kb_tw_m_name3"
+                        style="@style/kb_W.Course.TwoDay"
+                        android:text="" />
+
+                    <TextView
+                        android:id="@+id/kb_tw_m_must3"
+                        style="@style/kb_W.Must.TwoDay" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/kb_tw_m_sub3"
+                    style="@style/kb_W.Sub.TwoDay"
+                    android:text="" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/kb_tw_m_foot"
+            style="@style/kb_W.Sub.TwoDay.Foot"
+            android:text="@string/kb_preview_two_day_tw_m_foot" />
+    </LinearLayout>
+</LinearLayout>

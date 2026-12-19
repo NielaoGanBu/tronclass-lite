@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方案 A「光棱精密」色板：App 与桌面小组件共用同一套浅色语义 -->
+<resources>
+    <color name="kb_ground">#F3F5F9</color>
+    <color name="kb_surface">#FFFFFF</color>
+    <color name="kb_surface_subtle">#F0F3F8</color>
+    <color name="kb_rule">#ECEFF4</color>
+    <color name="kb_widget_border">#E2E6EE</color>
+    <color name="kb_text">#0E121B</color>
+    <color name="kb_muted">#646E80</color>
+    <color name="kb_hue">#2556D8</color>
+    <color name="kb_hue_soft">#EDF2FE</color>
+    <color name="kb_negative_pale">#FEF2F2</color>
+    <color name="kb_negative_ink">#9F1239</color>
+    <color name="kb_negative">#D92D3A</color>
+    <color name="kb_icon_ink">#0A0A0A</color>
+    <!-- 节次尺 -->
+    <color name="kb_ruler_empty">#ECEFF4</color>
+    <color name="kb_ruler_has">#7C8596</color>
+    <color name="kb_ruler_done">#CFD5DF</color>
+
+    <!-- 小组件 2.0：统一底色（自上而下极淡的渐变）、左上角品牌微光与发丝描边 -->
+    <color name="kb_widget_surface_top">#FFFFFF</color>
+    <color name="kb_widget_surface_bottom">#F7F9FD</color>
+    <color name="kb_widget_glow">#1A2556D8</color>
+    <color name="kb_widget_glow_must">#1FD92D3A</color>
+    <color name="kb_widget_border_must">#40D92D3A</color>
+    <color name="kb_widget_check_ring">#B4BCCB</color>
+    <color name="kb_widget_transparent">#00FFFFFF</color>
+
+    <!-- 曜石微光小组件专用暗色 -->
+    <color name="kb_obsidian_bg">#111623</color>
+    <color name="kb_obsidian_bg_end">#182135</color>
+    <color name="kb_obsidian_border_blue">#664C82FB</color>
+    <color name="kb_obsidian_border_red">#88F43F5E</color>
+    <color name="kb_obsidian_text">#F8FAFC</color>
+    <color name="kb_obsidian_muted">#94A3B8</color>
+    <color name="kb_obsidian_accent">#60A5FA</color>
+    <color name="kb_obsidian_accent_soft">#294C82FB</color>
+    <color name="kb_obsidian_must">#FB7185</color>
+    <color name="kb_obsidian_must_soft">#33F43F5E</color>
+    <color name="kb_obsidian_rule">#1FFFFFFF</color>
+
+    <color name="kb_app_background">@color/kb_ground</color>
+    <color name="kb_app_surface">@color/kb_surface</color>
+    <color name="kb_app_text">@color/kb_text</color>
+    <color name="kb_app_muted">@color/kb_muted</color>
+    <color name="kb_app_divider">@color/kb_rule</color>
+    <color name="kb_app_outline">@color/kb_widget_border</color>
+    <color name="kb_app_surface_variant">@color/kb_surface_subtle</color>
+    <color name="kb_app_primary">@color/kb_hue</color>
+    <color name="kb_app_accent">@color/kb_hue</color>
+    <color name="kb_app_on_primary">#FFFFFF</color>
+    <color name="kb_app_primary_container">@color/kb_hue_soft</color>
+    <color name="kb_app_error">@color/kb_negative_ink</color>
+    <color name="kb_app_error_container">@color/kb_negative_pale</color>
+
+    <!-- 双栏普通课条，与 ruler_has 搭配；正在上课和不得翘课沿用 hue / negative。 -->
+    <color name="kb_twoday_slate">#6987AC</color>
+    <color name="kb_twoday_indigo">#7B83A8</color>
+</resources>

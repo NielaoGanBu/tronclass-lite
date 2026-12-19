@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 8. 考试倒计时（2×2 ~ 4×3）：最近一场考试的 “还有几天”，下面是时间、考场和座位；拉大后列出后面几场 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/kb_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/kb_widget_bg"
+    android:orientation="vertical"
+    android:paddingStart="14dp"
+    android:paddingTop="13dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="13dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/kb_ex_dot"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_widget_dot" />
+
+        <TextView
+            android:id="@+id/kb_ex_title"
+            style="@style/kb_W.Header"
+            android:text="@string/kb_preview_exam_ex_title" />
+
+        <TextView
+            android:id="@+id/kb_ex_badge"
+            style="@style/kb_W.Chip"
+            android:text="@string/kb_preview_exam_ex_badge" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:id="@+id/kb_ex_hero"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/kb_ex_days"
+            style="@style/kb_W.Hero"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/kb_preview_exam_ex_days"
+            android:textSize="34sp" />
+
+        <TextView
+            android:id="@+id/kb_ex_unit"
+            style="@style/kb_W.Eyebrow"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:maxLines="1"
+            android:text="@string/kb_preview_exam_ex_unit" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/kb_ex_name"
+        style="@style/kb_W.Course"
+        android:layout_marginTop="4dp"
+        android:text="@string/kb_preview_exam_ex_name"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/kb_ex_meta"
+        style="@style/kb_W.Sub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:text="@string/kb_preview_exam_ex_meta"
+        android:textSize="11.5sp" />
+
+    <TextView
+        android:id="@+id/kb_ex_empty"
+        style="@style/kb_W.Sub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxLines="3"
+        android:text="@string/kb_preview_exam_ex_empty"
+        android:textSize="12.5sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/kb_ex_rows"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_rule" />
+
+        <LinearLayout
+            android:id="@+id/kb_ex_row1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/kb_ex_row1_date"
+                style="@style/kb_W.RowTime"
+                android:layout_width="72dp"
+                android:text="@string/kb_preview_exam_ex_row1_date" />
+
+            <TextView
+                android:id="@+id/kb_ex_row1_name"
+                style="@style/kb_W.RowRoom"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:maxWidth="400dp"
+                android:text="@string/kb_preview_exam_ex_row1_name" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/kb_ex_row2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/kb_ex_row2_date"
+                style="@style/kb_W.RowTime"
+                android:layout_width="72dp"
+                android:text="" />
+
+            <TextView
+                android:id="@+id/kb_ex_row2_name"
+                style="@style/kb_W.RowRoom"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:maxWidth="400dp"
+                android:text="" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+</LinearLayout>

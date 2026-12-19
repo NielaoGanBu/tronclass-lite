@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="kb_W">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+    <!-- 第一行：状态、不得翘课、日期 -->
+    <style name="kb_W.State">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingTop">3dp</item>
+        <item name="android:paddingBottom">3dp</item>
+        <item name="android:background">@drawable/kb_widget_pill_accent</item>
+        <item name="android:textSize">11.5sp</item>
+        <item name="android:textColor">@color/kb_hue</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="kb_W.Must">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:paddingStart">7dp</item>
+        <item name="android:paddingEnd">7dp</item>
+        <item name="android:paddingTop">2dp</item>
+        <item name="android:paddingBottom">2dp</item>
+        <item name="android:background">@drawable/kb_must_bg</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/kb_negative_ink</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="kb_W.Date">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">8dp</item>
+        <item name="android:gravity">end</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/kb_muted</item>
+    </style>
+    <!-- 主角：教室 -->
+    <style name="kb_W.Room">
+        <item name="android:textSize">30sp</item>
+        <item name="android:textColor">@color/kb_text</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">-0.01</item>
+    </style>
+    <style name="kb_W.Course">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/kb_text</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="kb_W.CourseTime">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_marginStart">8dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/kb_muted</item>
+    </style>
+    <!-- 接下来的课：时间 · 教室（加粗）· 课名 -->
+    <style name="kb_W.RowTime">
+        <item name="android:layout_width">46dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/kb_muted</item>
+    </style>
+    <style name="kb_W.RowRoom">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:maxWidth">150dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/kb_text</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="kb_W.RowName">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">10dp</item>
+        <item name="android:gravity">end</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/kb_muted</item>
+    </style>
+    <!-- 4×1 右侧 -->
+    <style name="kb_W.SideBig">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textColor">@color/kb_hue</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="kb_W.SideSmall">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/kb_muted</item>
+    </style>
+    <!-- ===== 小组件 2.0 共用样式 ===== -->
+    <!-- 顶栏左侧：品牌小圆点后面的标题 -->
+    <style name="kb_W.Header">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">7dp</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:textColor">@color/kb_text</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <!-- 顶栏右侧胶囊 -->
+    <style name="kb_W.Chip">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:paddingTop">2.5dp</item>
+        <item name="android:paddingBottom">2.5dp</item>
+        <item name="android:background">@drawable/kb_widget_pill_accent</item>
+        <item name="android:textSize">10.5sp</item>
+        <item name="android:textColor">@color/kb_hue</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <!-- 小标签：距上课 / 今日进度 -->
+    <style name="kb_W.Eyebrow">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:textSize">11.5sp</item>
+        <item name="android:textColor">@color/kb_muted</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <!-- 大数字：倒计时、D-12、2/4 -->
+    <style name="kb_W.Hero">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:textSize">30sp</item>
+        <item name="android:textColor">@color/kb_text</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">-0.02</item>
+    </style>
+    <style name="kb_W.Sub">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/kb_muted</item>
+    </style>
+
+    <!-- 4×2 双栏：两边的标题和课程行共用同一套高度与间距。 -->
+    <style name="kb_TwoDayHeader">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">32dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:baselineAligned">false</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+    <style name="kb_TwoDayRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">7dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:baselineAligned">false</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+    <style name="kb_TwoDayBar">
+        <item name="android:layout_width">3dp</item>
+        <item name="android:layout_height">28dp</item>
+        <item name="android:layout_marginEnd">8dp</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:src">@drawable/kb_widget_bar_upcoming</item>
+    </style>
+    <style name="kb_W.Course.TwoDay">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">10.5sp</item>
+        <item name="android:autoSizeMaxTextSize">13sp</item>
+        <item name="android:autoSizeStepGranularity">0.5sp</item>
+    </style>
+    <style name="kb_W.Must.TwoDay">
+        <item name="android:layout_marginStart">3dp</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:paddingTop">1dp</item>
+        <item name="android:paddingBottom">1dp</item>
+        <item name="android:textSize">9.5sp</item>
+        <item name="android:text">不得翘课</item>
+        <item name="android:visibility">gone</item>
+    </style>
+    <style name="kb_W.Sub.TwoDay">
+        <item name="android:layout_marginTop">1dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">10sp</item>
+        <item name="android:autoSizeMaxTextSize">11sp</item>
+        <item name="android:autoSizeStepGranularity">0.5sp</item>
+    </style>
+    <style name="kb_W.Sub.TwoDay.Foot">
+        <item name="android:layout_marginStart">11dp</item>
+        <item name="android:layout_marginTop">4dp</item>
+    </style>
+</resources>

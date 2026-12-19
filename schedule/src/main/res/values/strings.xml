@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kb_widget_label">下一节课（全能）</string>
+    <string name="kb_widget_description">4×1 / 4×2 / 4×3 自适应：正在上和下一节课、接下来日程与精密节次尺</string>
+    <string name="kb_widget_square_label">下一节课 · 方块 (2×2)</string>
+    <string name="kb_widget_square_description">小巧 2×2 正方形卡片：一眼看清教室、课名与上课时间</string>
+    <string name="kb_widget_obsidian_label">下一节课 · 曜石微光 (4×2)</string>
+    <string name="kb_widget_obsidian_description">深曜石玻璃风格与微光描边，带暗底荧光节次尺，不得翘课自动亮红边</string>
+    <string name="kb_widget_agenda_label">今日日程 · 时间轴</string>
+    <string name="kb_widget_agenda_description">完整展示今天全部课程时间轴，课上完自动预告明天</string>
+    <string name="kb_widget_week_label">本周课表 · 迷你周视图</string>
+    <string name="kb_widget_week_description">在桌面直接一屏浏览整周课程网格、当前时间线与不得翘课标记</string>
+    <string name="kb_widget_countdown_label">倒计时 · 下一节课</string>
+    <string name="kb_widget_countdown_description">距上课还有几分几秒、距下课还剩多久，秒级走字，上课时带进度条</string>
+    <string name="kb_widget_ring_label">今日进度环 (2×2)</string>
+    <string name="kb_widget_ring_description">今天的课排成一圈，上完一门点亮一段，一眼看出还剩几门</string>
+    <string name="kb_widget_exam_label">考试倒计时</string>
+    <string name="kb_widget_exam_description">最近一场考试还有几天，以及时间、考场和座位号；拉大后列出后面几场</string>
+    <string name="kb_widget_tasks_label">待办与日程 (4×2)</string>
+    <string name="kb_widget_tasks_description">一周内要交的作业和今天的日程，点圆圈就能直接在桌面打勾完成</string>
+    <string name="kb_widget_tasks_empty">一周内没有要交的作业，今天也没有其他日程。</string>
+    <string name="kb_widget_tasks_mark_done">标记为已完成</string>
+
+    <string name="kb_widget_two_day_label">今明课表 · 双栏 (4×2)</string>
+    <string name="kb_widget_two_day_description">左边今天还没上的课，右边明天的课，日期、周次和星期一眼看清</string>
+</resources>

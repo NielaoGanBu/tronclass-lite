@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="kb_Theme.Kb" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/kb_app_background</item>
+        <item name="android:colorAccent">@color/kb_app_accent</item>
+    </style>
+</resources>

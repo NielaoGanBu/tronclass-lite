@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.nyqking.tronclasslite.data.AccountPreferences
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.CourseHubData
 import top.nyqking.tronclasslite.data.CourseStats
@@ -25,6 +26,32 @@ import kotlin.coroutines.suspendCoroutine
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CourseBrowsingTest {
+    @Test fun sectionMovesAcrossRowsAndStopsAtEdges() {
+        val original = CourseSection.entries
+        val moved = original.moveSection(3, 2)
+        assertEquals(CourseSection.Interact, moved[2])
+        assertEquals(CourseSection.Forum, moved[3])
+        assertEquals(original, moved.moveSection(2, 3))
+        assertEquals(moved, moved.moveSection(0, -1))
+        assertEquals(moved, moved.moveSection(5, 6))
+    }
+
+    @Test fun sectionOrderSurvivesReloadAndIsAccountScoped() {
+        val saved = mutableMapOf<String, String>()
+        fun prefs(key: String) = AccountPreferences(key, saved::get) { name, value -> saved[name] = value }
+        val custom = CourseSection.entries.reversed()
+        prefs("a").saveSectionOrder(custom.map { it.id })
+        assertEquals(custom, CourseSection.restoreOrder(prefs("a").sectionOrder()))
+        assertEquals(CourseSection.entries, CourseSection.restoreOrder(prefs("b").sectionOrder()))
+        prefs("a").saveSectionOrder(CourseSection.entries.map { it.id })
+        assertEquals(CourseSection.entries, CourseSection.restoreOrder(prefs("a").sectionOrder()))
+    }
+
+    @Test fun partialSectionOrderDropsUnknownAndDuplicateIdsAndAppendsMissingTiles() {
+        val restored = CourseSection.restoreOrder(listOf("rollcalls", "unknown", "rollcalls"))
+        assertEquals(listOf(CourseSection.Rollcalls) + CourseSection.entries.dropLast(1), restored)
+    }
+
     private class Fixture(scope: TestScope) {
         val epoch = SessionEpoch()
         val requests = mutableListOf<Long>()

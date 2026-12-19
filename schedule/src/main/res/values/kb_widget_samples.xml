@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 供桌面组件选择器预览。绑定后由 WidgetUpdater 替换为本机课表。 -->
+<resources>
+    <string name="kb_preview_agenda_ag_title" formatted="false">11月25日 周三</string>
+    <string name="kb_preview_agenda_ag_badge" formatted="false">第 12 周 · 3 门课</string>
+    <string name="kb_preview_agenda_ag_empty" formatted="false">今天没有安排课程。</string>
+    <string name="kb_preview_agenda_ag_name1" formatted="false">工程光学基础1</string>
+    <string name="kb_preview_agenda_ag_sub1" formatted="false">08:00–09:25 · 第 1–2 节</string>
+    <string name="kb_preview_agenda_ag_room1" formatted="false">三教505</string>
+    <string name="kb_preview_agenda_ag_name2" formatted="false">大学物理实验(1)</string>
+    <string name="kb_preview_agenda_ag_sub2" formatted="false">09:45–11:10 · 第 3–4 节</string>
+    <string name="kb_preview_agenda_ag_room2" formatted="false">公共实验楼4楼</string>
+    <string name="kb_preview_agenda_ag_name3" formatted="false">毛概</string>
+    <string name="kb_preview_agenda_ag_sub3" formatted="false">18:00–20:10 · 不得翘课</string>
+    <string name="kb_preview_agenda_ag_room3" formatted="false">综合楼D区101</string>
+    <string name="kb_preview_agenda_ag_more" formatted="false">还有 1 门课，点此查看完整课表</string>
+    <string name="kb_preview_countdown_cd_label" formatted="false">距上课</string>
+    <string name="kb_preview_countdown_cd_static" formatted="false">12:45</string>
+    <string name="kb_preview_countdown_cd_title" formatted="false">三教505</string>
+    <string name="kb_preview_countdown_cd_sub" formatted="false">工程光学基础1</string>
+    <string name="kb_preview_day_state" formatted="false">正在上课 · 09:25 下课</string>
+    <string name="kb_preview_day_date_line" formatted="false">周三 · 第 12 周</string>
+    <string name="kb_preview_day_room" formatted="false">三教505</string>
+    <string name="kb_preview_day_name" formatted="false">工程光学基础1</string>
+    <string name="kb_preview_day_time" formatted="false">08:00–09:25</string>
+    <string name="kb_preview_day_rows_title" formatted="false">今天接下来</string>
+    <string name="kb_preview_day_row1_time" formatted="false">09:45</string>
+    <string name="kb_preview_day_row1_room" formatted="false">公共实验楼4楼</string>
+    <string name="kb_preview_day_row1_name" formatted="false">大学物理实验(1)</string>
+    <string name="kb_preview_day_row2_time" formatted="false">18:00</string>
+    <string name="kb_preview_day_row2_room" formatted="false">综合楼D区101</string>
+    <string name="kb_preview_day_row2_name" formatted="false">毛泽东思想和中国特色社会主义理论体系概论</string>
+    <string name="kb_preview_exam_ex_title" formatted="false">考试</string>
+    <string name="kb_preview_exam_ex_badge" formatted="false">3 场</string>
+    <string name="kb_preview_exam_ex_days" formatted="false">12</string>
+    <string name="kb_preview_exam_ex_unit" formatted="false">天后</string>
+    <string name="kb_preview_exam_ex_name" formatted="false">高等数学A(1)</string>
+    <string name="kb_preview_exam_ex_meta" formatted="false">12月28日 周一 09:00–11:00 · 三教410 · 座位 12</string>
+    <string name="kb_preview_exam_ex_empty" formatted="false">近期没有考试安排</string>
+    <string name="kb_preview_exam_ex_row1_date" formatted="false">12/30 周三</string>
+    <string name="kb_preview_exam_ex_row1_name" formatted="false">线性代数</string>
+    <string name="kb_preview_next_room" formatted="false">公共实验楼4楼</string>
+    <string name="kb_preview_next_name" formatted="false">大学物理实验(1)</string>
+    <string name="kb_preview_next_big" formatted="false">09:45</string>
+    <string name="kb_preview_next_small" formatted="false">上课</string>
+    <string name="kb_preview_obsidian_ob_state" formatted="false">● 下一节 · 13:00 上课</string>
+    <string name="kb_preview_obsidian_ob_must" formatted="false">不得翘课</string>
+    <string name="kb_preview_obsidian_ob_date" formatted="false">周三 · 第 12 周</string>
+    <string name="kb_preview_obsidian_ob_room" formatted="false">三教406</string>
+    <string name="kb_preview_obsidian_ob_name" formatted="false">大学物理A(2) · 第 6–7 节</string>
+    <string name="kb_preview_obsidian_ob_time_big" formatted="false">13:00</string>
+    <string name="kb_preview_obsidian_ob_time_sub" formatted="false">14:25 下课</string>
+    <string name="kb_preview_ring_pr_title" formatted="false">今日进度</string>
+    <string name="kb_preview_ring_pr_badge" formatted="false">第 12 周</string>
+    <string name="kb_preview_ring_pr_big" formatted="false">2/4</string>
+    <string name="kb_preview_ring_pr_small" formatted="false">门已上完</string>
+    <string name="kb_preview_ring_pr_foot" formatted="false">下一节 13:00 · 三教505</string>
+    <string name="kb_preview_square_sq_state" formatted="false">● 下一节</string>
+    <string name="kb_preview_square_sq_badge" formatted="false">13:00</string>
+    <string name="kb_preview_square_sq_room" formatted="false">三教406</string>
+    <string name="kb_preview_square_sq_name" formatted="false">大学物理A(2)</string>
+    <string name="kb_preview_square_sq_must" formatted="false">不得翘课</string>
+    <string name="kb_preview_square_sq_time" formatted="false">13:00–14:25</string>
+    <string name="kb_preview_square_sq_sec" formatted="false">6–7节</string>
+    <string name="kb_preview_tasks_tk_title" formatted="false">待办与日程</string>
+    <string name="kb_preview_tasks_tk_badge" formatted="false">2 项待办 · 1 个日程</string>
+    <string name="kb_preview_tasks_tk_name1" formatted="false">物理实验报告</string>
+    <string name="kb_preview_tasks_tk_sub1" formatted="false">今天 23:59 截止 · 大学物理实验</string>
+    <string name="kb_preview_tasks_tk_name2" formatted="false">社团例会</string>
+    <string name="kb_preview_tasks_tk_sub2" formatted="false">今天 18:30–20:00 · 学生活动中心</string>
+    <string name="kb_preview_tasks_tk_name3" formatted="false">高数作业 第 5 章</string>
+    <string name="kb_preview_tasks_tk_sub3" formatted="false">明天 22:00 截止</string>
+    <string name="kb_preview_tasks_tk_more" formatted="false">还有 2 项，点击查看全部</string>
+    <string name="kb_preview_two_day_tw_day" formatted="false">15</string>
+    <string name="kb_preview_two_day_tw_weekday" formatted="false">周二</string>
+    <string name="kb_preview_two_day_tw_week" formatted="false">第 14 周</string>
+    <string name="kb_preview_two_day_tw_t_name1" formatted="false">线性代数</string>
+    <string name="kb_preview_two_day_tw_t_sub1" formatted="false">13:00–14:40 · EJ103</string>
+    <string name="kb_preview_two_day_tw_t_name2" formatted="false">概率论与数理统计A</string>
+    <string name="kb_preview_two_day_tw_t_sub2" formatted="false">15:00–16:40 · CJ303</string>
+    <string name="kb_preview_two_day_tw_t_name3" formatted="false">金融法</string>
+    <string name="kb_preview_two_day_tw_t_sub3" formatted="false">20:00–21:40 · DJ104</string>
+    <string name="kb_preview_two_day_tw_m_title" formatted="false">明天 周三</string>
+    <string name="kb_preview_two_day_tw_m_badge" formatted="false">2 门</string>
+    <string name="kb_preview_two_day_tw_m_name1" formatted="false">Python与数据分析</string>
+    <string name="kb_preview_two_day_tw_m_sub1" formatted="false">08:00–09:40 · CJ203</string>
+    <string name="kb_preview_two_day_tw_m_name2" formatted="false">公司金融</string>
+    <string name="kb_preview_two_day_tw_m_sub2" formatted="false">10:00–11:40 · EJ204</string>
+    <string name="kb_preview_two_day_tw_m_foot" formatted="false">暂无其他课程</string>
+    <string name="kb_preview_week_wk_title" formatted="false">第 12 周 · 本周</string>
+    <string name="kb_preview_week_wk_sub" formatted="false">13 次课</string>
+    <string name="kb_preview_week_wk_empty" formatted="false">打开上理助手登录后即可在桌面显示整周课表</string>
+</resources>

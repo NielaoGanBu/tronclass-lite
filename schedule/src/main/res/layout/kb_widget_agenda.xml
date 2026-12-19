@@ -1,0 +1,298 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 今日日程 · 完整时间轴小组件（最多 5 门课，课上完自动预告明天） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/kb_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/kb_widget_bg"
+    android:orientation="vertical"
+    android:paddingStart="16dp"
+    android:paddingTop="14dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="13dp">
+
+    <!-- 顶栏：日期 + 课程数胶囊 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_widget_dot" />
+
+        <TextView
+            android:id="@+id/kb_ag_title"
+            style="@style/kb_W.Header"
+            android:text="@string/kb_preview_agenda_ag_title"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/kb_ag_badge"
+            style="@style/kb_W.Chip"
+            android:text="@string/kb_preview_agenda_ag_badge" />
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/kb_rule" />
+
+    <!-- 空态提示 -->
+    <TextView
+        android:id="@+id/kb_ag_empty"
+        style="@style/kb_W"
+        android:layout_marginTop="14dp"
+        android:maxLines="2"
+        android:text="@string/kb_preview_agenda_ag_empty"
+        android:textColor="@color/kb_muted"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <!-- 5 条课程时间轴行 -->
+    <LinearLayout
+        android:id="@+id/kb_ag_row1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/kb_ag_bar1"
+            android:layout_width="3dp"
+            android:layout_height="28dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_widget_bar_live" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_ag_name1"
+                style="@style/kb_W.Course"
+                android:text="@string/kb_preview_agenda_ag_name1"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_ag_sub1"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text="@string/kb_preview_agenda_ag_sub1"
+                android:textColor="@color/kb_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/kb_ag_room1"
+            style="@style/kb_W.RowRoom"
+            android:layout_marginStart="8dp"
+            android:maxWidth="112dp"
+            android:text="@string/kb_preview_agenda_ag_room1"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/kb_ag_row2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="9dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/kb_ag_bar2"
+            android:layout_width="3dp"
+            android:layout_height="28dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_widget_bar_upcoming" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_ag_name2"
+                style="@style/kb_W.Course"
+                android:text="@string/kb_preview_agenda_ag_name2"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_ag_sub2"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text="@string/kb_preview_agenda_ag_sub2"
+                android:textColor="@color/kb_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/kb_ag_room2"
+            style="@style/kb_W.RowRoom"
+            android:layout_marginStart="8dp"
+            android:maxWidth="112dp"
+            android:text="@string/kb_preview_agenda_ag_room2"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/kb_ag_row3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="9dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/kb_ag_bar3"
+            android:layout_width="3dp"
+            android:layout_height="28dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_widget_bar_must" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_ag_name3"
+                style="@style/kb_W.Course"
+                android:text="@string/kb_preview_agenda_ag_name3"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_ag_sub3"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text="@string/kb_preview_agenda_ag_sub3"
+                android:textColor="@color/kb_negative"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/kb_ag_room3"
+            style="@style/kb_W.RowRoom"
+            android:layout_marginStart="8dp"
+            android:maxWidth="112dp"
+            android:text="@string/kb_preview_agenda_ag_room3"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/kb_ag_row4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="9dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/kb_ag_bar4"
+            android:layout_width="3dp"
+            android:layout_height="28dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_widget_bar_upcoming" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_ag_name4"
+                style="@style/kb_W.Course"
+                android:text=""
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_ag_sub4"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text=""
+                android:textColor="@color/kb_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/kb_ag_room4"
+            style="@style/kb_W.RowRoom"
+            android:layout_marginStart="8dp"
+            android:maxWidth="112dp"
+            android:text=""
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/kb_ag_row5"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="9dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/kb_ag_bar5"
+            android:layout_width="3dp"
+            android:layout_height="28dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/kb_widget_bar_upcoming" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_ag_name5"
+                style="@style/kb_W.Course"
+                android:text=""
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/kb_ag_sub5"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:text=""
+                android:textColor="@color/kb_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/kb_ag_room5"
+            style="@style/kb_W.RowRoom"
+            android:layout_marginStart="8dp"
+            android:maxWidth="112dp"
+            android:text=""
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/kb_ag_more"
+        style="@style/kb_W"
+        android:layout_marginTop="8dp"
+        android:text="@string/kb_preview_agenda_ag_more"
+        android:textColor="@color/kb_muted"
+        android:textSize="11sp"
+        android:visibility="gone" />
+</LinearLayout>

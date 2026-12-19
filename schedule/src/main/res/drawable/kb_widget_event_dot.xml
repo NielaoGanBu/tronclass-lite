@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 待办小组件：日程行（不能打勾）前面的小圆点 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="18dp" android:height="18dp">
+        <shape android:shape="oval">
+            <solid android:color="@color/kb_widget_transparent" />
+        </shape>
+    </item>
+    <item android:width="8dp" android:height="8dp" android:gravity="center">
+        <shape android:shape="oval">
+            <solid android:color="@color/kb_hue" />
+        </shape>
+    </item>
+</layer-list>

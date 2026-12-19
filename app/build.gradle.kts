@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 独立的 API 35 原生渲染回归套件。常规单测无需下载 Android 运行时镜像。
+val campusUiTests = providers.gradleProperty("campusUiTests").orNull == "true"
+
 // Release credentials must be provisioned outside the checkout, never inferred from nearby files.
 fun signingValue(env: String, property: String): String? =
     providers.environmentVariable(env).orNull?.takeIf { it.isNotBlank() }
@@ -25,8 +28,8 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 230
-        versionName = "2.3.0"
+        versionCode = 300
+        versionName = "3.0.0"
 
         ndk {
             // This distribution ships only to arm64 phones, not ChromeOS.
@@ -50,8 +53,16 @@ android {
     }
 
     buildTypes {
+        create("beta") {
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta.1"
+            isDebuggable = false
+            matchingFallbacks += listOf("release")
+        }
         debug {
             applicationIdSuffix = ".debug"
+            // API 35 模拟器使用 x86_64。发行包继续只含 arm64-v8a。
+            ndk.abiFilters += listOf("x86_64")
         }
         release {
             isMinifyEnabled = true
@@ -66,6 +77,17 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+    }
+
+    if (campusUiTests) {
+        sourceSets.getByName("test").kotlin.directories.add("src/campusTest/java")
+        testOptions.unitTests.isIncludeAndroidResources = true
+        testOptions.unitTests.all {
+            it.maxHeapSize = "3g"
+            it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            it.systemProperty("campus.artifacts", layout.buildDirectory.dir("reports/campus").get().asFile.path)
+        }
     }
 
     compileOptions {
@@ -85,6 +107,7 @@ if (!canSignRelease) {
 }
 
 dependencies {
+    implementation(project(":schedule"))
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
@@ -107,4 +130,9 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+    if (campusUiTests) {
+        testImplementation("org.robolectric:robolectric:4.16.1")
+        testImplementation("androidx.compose.ui:ui-test-junit4")
+        debugImplementation("androidx.compose.ui:ui-test-manifest")
+    }
 }

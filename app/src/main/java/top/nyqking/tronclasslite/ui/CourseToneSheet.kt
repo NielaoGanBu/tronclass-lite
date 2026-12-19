@@ -20,17 +20,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +51,7 @@ internal fun CourseToneSheet(app: AppState, course: Course, onDismiss: () -> Uni
     val p = LocalLiteColors.current
     val tones = LocalCourseTones.current
     val selected = tones.slot(course.id)
+    var sorting by remember { mutableStateOf(false) }
     val custom = course.id in tones.overrides
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -51,6 +60,10 @@ internal fun CourseToneSheet(app: AppState, course: Course, onDismiss: () -> Uni
         scrimColor = p.scrim,
         shape = RoundedCornerShape(topStart = LiteSize.sheet, topEnd = LiteSize.sheet),
     ) {
+        if (sorting) {
+            SectionOrderEditor(app.sectionOrder, app::updateSectionOrder) { sorting = false }
+            return@ModalBottomSheet
+        }
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
@@ -92,6 +105,15 @@ internal fun CourseToneSheet(app: AppState, course: Course, onDismiss: () -> Uni
                 ) {
                     Text(if (course.id in app.display.hidden) "取消隐藏" else "隐藏课程", color = p.ink2)
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = { sorting = true },
+                modifier = Modifier.fillMaxWidth().background(p.cardAlt, RoundedCornerShape(16.dp)),
+            ) {
+                Text("卡片排序", Modifier.weight(1f), color = p.ink)
+                Text("所有课程", style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                LiteIconView(LiteIcon.ChevronRight, p.ink2)
             }
             Spacer(Modifier.height(16.dp))
             Text("课程配色", style = MaterialTheme.typography.titleSmall, color = p.ink)
@@ -148,5 +170,60 @@ private fun ToneOption(index: Int, selected: Boolean, modifier: Modifier, onSele
         Text(spec.label, style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) tone.mark else p.ink2)
+    }
+}
+
+@Composable
+private fun SectionOrderEditor(
+    order: List<CourseSection>,
+    onChange: (List<CourseSection>) -> Unit,
+    onDone: () -> Unit,
+) {
+    val p = LocalLiteColors.current
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("卡片排序", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = p.ink)
+            TextButton(onClick = onDone) { Text("完成") }
+        }
+        Text("每行三张，从左到右排列。调整后自动保存到当前账号的所有课程。",
+            style = MaterialTheme.typography.bodySmall, color = p.ink2)
+        Spacer(Modifier.height(12.dp))
+        order.forEachIndexed { index, tile ->
+            key(tile) {
+                if (index == 3) Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth().background(p.cardAlt, RoundedCornerShape(14.dp))
+                        .padding(start = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${index + 1}", color = p.ink2, style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.width(12.dp))
+                    LiteIconView(tile.icon, p.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Text(tile.label, Modifier.weight(1f), color = p.ink, style = MaterialTheme.typography.titleSmall)
+                    for (delta in listOf(-1, 1)) {
+                        val enabled = index + delta in order.indices
+                        val action = if (delta < 0) "上移" else "下移"
+                        IconButton(
+                            enabled = enabled,
+                            onClick = { onChange(order.moveSection(index, index + delta)) },
+                            modifier = Modifier.semantics { contentDescription = action + tile.label },
+                        ) {
+                            LiteIconView(LiteIcon.ChevronDown, if (enabled) p.primary else p.ink2.copy(alpha = .3f),
+                                modifier = Modifier.rotate(if (delta < 0) 180f else 0f))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+        TextButton(
+            onClick = { onChange(CourseSection.entries) },
+            enabled = order != CourseSection.entries,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("恢复默认顺序") }
     }
 }

@@ -22,8 +22,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,12 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.nyqking.tronclasslite.BuildConfig
+import top.nyqking.tronclasslite.R
 import top.nyqking.tronclasslite.data.ApiException
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.AppUpdater
@@ -101,7 +103,7 @@ fun UpdateModalSheet(
             }
 
             Text(
-                text = "畅课 Lite v${info.versionName}",
+                text = "${stringResource(R.string.app_name)} v${info.versionName}",
                 style = MaterialTheme.typography.titleLarge,
                 color = p.ink,
             )

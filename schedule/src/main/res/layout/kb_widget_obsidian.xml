@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4×2 曜石微光小组件：深曜石玻璃底 + 微光描边 + 大号教室 + 暗底荧光节次尺 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/kb_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/kb_widget_obsidian_bg"
+    android:orientation="vertical"
+    android:paddingStart="18dp"
+    android:paddingTop="15dp"
+    android:paddingEnd="18dp"
+    android:paddingBottom="13dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/kb_ob_state"
+            style="@style/kb_W"
+            android:layout_width="wrap_content"
+            android:background="@drawable/kb_widget_obsidian_pill"
+            android:fontFamily="sans-serif-medium"
+            android:paddingStart="9dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="3dp"
+            android:text="@string/kb_preview_obsidian_ob_state"
+            android:textColor="@color/kb_obsidian_accent"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/kb_ob_must"
+            style="@style/kb_W"
+            android:layout_width="wrap_content"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/kb_widget_obsidian_must_pill"
+            android:fontFamily="sans-serif-medium"
+            android:paddingStart="7dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="3dp"
+            android:text="@string/kb_preview_obsidian_ob_must"
+            android:textColor="@color/kb_obsidian_must"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/kb_ob_date"
+            style="@style/kb_W"
+            android:layout_width="0dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:gravity="end"
+            android:text="@string/kb_preview_obsidian_ob_date"
+            android:textColor="@color/kb_obsidian_muted"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:baselineAligned="false"
+        android:gravity="bottom"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_ob_room"
+                style="@style/kb_W"
+                android:letterSpacing="-0.015"
+                android:text="@string/kb_preview_obsidian_ob_room"
+                android:textColor="@color/kb_obsidian_text"
+                android:textSize="28sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/kb_ob_name"
+                style="@style/kb_W"
+                android:layout_marginTop="2dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/kb_preview_obsidian_ob_name"
+                android:textColor="@color/kb_obsidian_muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/kb_ob_side"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:gravity="end"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/kb_ob_time_big"
+                style="@style/kb_W"
+                android:layout_width="wrap_content"
+                android:text="@string/kb_preview_obsidian_ob_time_big"
+                android:textColor="@color/kb_obsidian_text"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/kb_ob_time_sub"
+                style="@style/kb_W"
+                android:layout_width="wrap_content"
+                android:layout_marginTop="1dp"
+                android:text="@string/kb_preview_obsidian_ob_time_sub"
+                android:textColor="@color/kb_obsidian_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <ImageView
+        android:id="@+id/kb_ob_ruler"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:adjustViewBounds="true"
+        android:importantForAccessibility="no"
+        android:scaleType="fitCenter"
+        android:src="@drawable/kb_ruler_preview" />
+</LinearLayout>

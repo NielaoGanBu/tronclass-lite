@@ -77,7 +77,7 @@ object AppUpdater {
         // Give each attempt its own path, including while the system installer reads a prior file.
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         dir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
-        val file = File.createTempFile("TronClass-Lite-", ".apk", dir)
+        val file = File.createTempFile("上理助手-", ".apk", dir)
         val job = currentCoroutineContext()
         try {
             get(info.downloadUrl, 120_000) { conn ->

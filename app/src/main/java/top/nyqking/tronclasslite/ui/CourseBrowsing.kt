@@ -38,13 +38,25 @@ internal class HomeBrowseState(initialGrid: Boolean, private val saveGrid: (Bool
     }
 }
 
-internal enum class CourseSection(val label: String) {
-    Chapters("章节课件"),
-    Exams("测试"),
-    Forum("讨论"),
-    Interact("问卷互动"),
-    Bulletins("公告"),
-    Rollcalls("点名记录"),
+internal enum class CourseSection(val id: String, val label: String, val icon: LiteIcon) {
+    Chapters("chapters", "章节课件", LiteIcon.Folder),
+    Exams("exams", "测试", LiteIcon.Exam),
+    Forum("forum", "讨论", LiteIcon.Forum),
+    Interact("interact", "问卷互动", LiteIcon.Poll),
+    Bulletins("bulletins", "公告", LiteIcon.Bell),
+    Rollcalls("rollcalls", "点名记录", LiteIcon.Attendance);
+
+    companion object {
+        fun restoreOrder(ids: List<String>): List<CourseSection> {
+            val byId = entries.associateBy { it.id }
+            return (ids.mapNotNull(byId::get) + entries).distinct()
+        }
+    }
+}
+
+internal fun List<CourseSection>.moveSection(from: Int, to: Int): List<CourseSection> {
+    if (from !in indices || to !in indices) return this
+    return toMutableList().apply { add(to, removeAt(from)) }
 }
 
 internal class CoursePageState(val course: Course) {
