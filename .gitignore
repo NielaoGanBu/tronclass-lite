@@ -17,3 +17,8 @@ shots/
 
 # Root build APK copies (tracked release lives under releases/)
 /TronClass-Lite-*.apk
+
+# Private off-campus profiles
+*.usst
+*.p12
+*.dpapi

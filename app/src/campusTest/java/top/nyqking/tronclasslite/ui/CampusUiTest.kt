@@ -247,6 +247,26 @@ class CampusUiTest {
         }
     }
 
+    @Test fun offCampusEntryIsVisibleBeforeFirstImport() {
+        val context = ui.activity.applicationContext
+        val state = AppState(Store(context)).apply {
+            booting = false
+            store.activate(store.sessionEpoch.capture(), 911)
+            user = UserInfo(911, "示例同学")
+            tab = LiteTab.Tools
+        }
+        try {
+            ui.setContent { ClassroomContent(state, relayDigest = "a".repeat(64)) }
+            ui.onNodeWithText("校外查询").assertIsDisplayed()
+            ui.capture("release-campus")
+            ui.onNodeWithText("校外查询").performClick()
+            ui.onNodeWithText("导入校外查询配置").assertIsDisplayed()
+            ui.onNodeWithText("申请校外查询").assertDoesNotExist()
+        } finally {
+            ui.runOnIdle { state.dispose() }
+        }
+    }
+
     @Test fun personalBuildOnlyUsesThePreviouslyConsentedServiceForThatAccount() {
         val context = ui.activity.applicationContext
         val profile = accountKey(Store.DEFAULT_BASE_URL, 911)

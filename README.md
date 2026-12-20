@@ -1,113 +1,75 @@
-# 上理助手
+# 上理助手 · USST Assistant
 
-面向上海理工大学的原生 Android 应用。学校统一身份认证后，默认打开「今天」，下一节课、正在进行的点名、最近一项作业截止时间和考试都在同一页。点按底栏、拖动或左右滑动即可切换 **今天、课表、学习、校园**。四个一级页都能从顶栏直接签到。
+上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载上理助手 v3.0.0 正式版](https://github.com/NielaoGanBu/tronclass-lite/releases/download/v3.0.0/TronClass-Lite-3.0.0.apk)** · [发布说明与校验文件](https://github.com/NielaoGanBu/tronclass-lite/releases/tag/v3.0.0)
+**[下载 v3.0.1 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.0.1/TronClass-Lite-3.0.1.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
-支持 Android 8.0 及以上的 ARM64 手机，版本码 312。沿用畅课 Lite 正式包名和签名，可从 v2.3.0 覆盖升级。内测版使用独立包名，两者可以并存，数据不会自动迁移。请先备份本地课表和待办。
+Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
-查看[应用内住理钱包说明](docs/usst/beta6/README.md)、[宿舍电费与校园功能说明](docs/usst/beta4/README.md)、[历史界面预览](docs/usst/beta4/preview.html)和[集成记录](docs/usst/README.md)。
+| 今天 | 课表 | 学习 | 校园 |
+| :---: | :---: | :---: | :---: |
+| ![今天的课程、签到和作业提醒](docs/screenshots/today.png) | ![分时段周课表](docs/screenshots/week.png) | ![按截止时间排列的作业](docs/screenshots/home-tasks.png) | ![宿舍生活右上角的校外查询入口](docs/screenshots/release-campus.png) |
 
-- 使用学校 WebView 完成认证，畅课和教务分别直连学校。应用复用校方会话，无需在应用内另填教务账号密码。若学校要求验证码或会话已失效，再由校方页面确认。
-- 有本机缓存时可以离线查看课表、考试、成绩和个人待办。旧版上理课表备份可以从登录页右上角菜单恢复。导出的 JSON 可能含学号和成绩，请妥善保管。
-- 原生整合 [NielaoGanBu/course-schedule 上理版 2.7.2](https://github.com/NielaoGanBu/course-schedule/tree/b96fd934a60543f14a85ebb52361a64848003a69)，保留 [MIT 许可](schedule/src/main/assets/course-schedule-LICENSE.txt)。公共校历与分享网页沿用 `kb.nyqking.top`。
+截图来自 Android 15 界面测试，使用示例数据。点击图片可查看大图。
 
-## 核心功能
+## 第一次使用
 
-- **今天与周课表**
-  - 查看上课时间、教室、调休及考试安排，支持手动加课、单次调课、停课、备忘和个人待办。能明确匹配当前教学班时，可从课表直达畅课详情。
-  - 在「校园」查询成绩、试算绩点、查空教室、与同学对比空闲时间，也可生成分享链接、二维码及课表壁纸。
-- **宿舍电费与空调费**
-  - 在「校园」首屏点「查询余额」或「刷新电费」，同时查看照明和空调各自的余额、剩余度数和更新时间。首次使用需要同步教务课表核实学号。无需填学号、宿舍或房间号。
-  - 公开正式包默认直连，未内置私人校外通道。个人内测版在校外直连失败时点「申请校外查询」，与管理员核对设备指纹后即可免填码接入。管理员批准后，前台会继续查询。手机无需安装 Tailscale 或导入证书。保留一次性配对码和自有服务手动配置。学校认证仍在校方页面完成，读数仅保留本人最近一次有效结果和查询时间。
-- **住理生活 · 登录、余额查询、充值与扫码关联**
-  - 在「校园 → 宿舍生活」可使用住理手机号和密码登录，也可以选择支付宝授权登录；首次登录可在卡片内用短信验证码或原住理密码绑定手机号，再选择要使用的学校项目。整个授权流程不需跳转住理应用。
-  - 连接后实时显示住理账户的可用余额、补贴、代金券、冻结金额与查询时间，可随时刷新。学校登录只决定本机账号隔离，学校 Cookie、学号、密码不会发送给住理。
-  - 点「充值」可查看并选择住理服务下发的固定档位，也可输入自定义金额；二次确认后在本应用内拉起支付宝收银台。支付结果只用住理同一笔订单的回执核实，到账后重新读取真实余额，不按本机账单推算。完整流程、错误边界和上游协议限制见 [beta6 说明](docs/usst/beta6/README.md)。
-  - 扫描水控设备二维码或输入设备编号，核对位置后可在本机关联常用设备。扫码不触发开水或扣费，实际码格式以设备为准。
-  - 住理会话与学校登录相互独立，使用 AndroidKeyStore 保护的 AES-256-GCM 加密保存，退出学校、切换账号或退出住理时清除。手动记余额、截图 OCR 与本地收支记录仍保留，永远标为“本机记录 / 非实时”，不会冒充实时余额。
-- **提醒与桌面**
-  - 可按需启用课前提醒、重要课程强提醒、上课勿扰和日历同步。提供 10 个桌面组件与下一节课快捷磁贴。
-- **实时点名与扫码签到**
-  - 并行监测 `/api/radar/rollcalls?api_version=1.1.0`、课表点名 `/api/timetable_rollcalls` 与单课进行中点名，支持数字口令、二维码扫描（CameraX + ML Kit）、自主签到、GPS（WGS84 → GCJ-02）与教室蓝牙广播雷达签到。
-  - 零闪烁刷新列表与悬浮覆盖式扫码转场（`TextureView` 合成层渲染，关闭不闪屏）。
-- **待办作业与提交管理**
-  - 支持多文档选择器（SAF）上传附件、保存草稿、正式提交前二次确认弹窗，以及允许撤回范围内的提交撤回。
-- **原生附件预览与下载**
-  - 内置原生 `PdfRenderer` 分页预览与高清图片预览，支持任意倍率放大后的二维自由拖拽、惯性滑动与双击缩放。
-  - 一键下载至系统 `Download/上理助手/` 并调起外部应用打开。
-- **课程全景空间**
-  - 从「今天」点「课程与课件」，或在「学习」顶栏切换「作业」「课程」。课程可切换列表和方块视图、调整卡片顺序和配色。点击封面放大进入详情，刷新、加载失败及重试时保持头图位置。
-  - 课程内整合 2×3 Bento 模块矩阵：**章节课件**（可折叠分组与类型筛选）、**测试**（含随堂测试与免密内置网页作答）、**讨论**（发新帖、点赞、富文本图文、即时回复）、**问卷互动**、**公告**（支持富文本插图与图片附件缩略图）、**点名记录**（精准个人考勤统计：已签到 / 迟到 / 早退 / 请假 / 缺勤）。
-- **应用内版本检查与升级**
-  - 启动静默检测或设置页手动检查 `latest.json` / GitHub Releases，支持下载进度条、SHA-256 校验与一键调起系统安装器。
+1. 在发布页下载以 `.apk` 结尾的安装包。文件名沿用 `TronClass-Lite`，手机桌面显示「上理助手」。
+2. 点「学校统一登录」，在校方页面完成认证。首次进入后同步课表，确认学期和课程与本人相符。学校可能要求二次验证。
+3. 需要课堂签到时，在任意一级页点右上角「签到」。作业和课件都在「学习」页，左右切换「作业」和「课程」。
 
-应用内更新源及全部跳转均须使用 HTTPS。自托管清单应提供 APK 的 64 位十六进制 `sha256`；GitHub Releases API 使用对应 APK 附件的 `digest`，而非发布页面。缺少摘要或 APK 不明确时不会下载；安装前再次核对摘要、包名、当前签名和递增版本，不再提供绕过应用校验的浏览器下载按钮。Debug 包不能直接覆盖正式包。
+**从旧版升级**　畅课 Lite 正式版和上理助手 v3.0.0 可以直接覆盖安装。Beta 版与正式版包名不同，可并存，数据和设备授权不自动迁移。切换前请先备份个人课表、待办和笔记，确认恢复成功再卸载旧版。
 
-## 本地构建
+## 校外怎么查宿舍电费
 
-开发前可查阅[当前 beta6 钱包说明](docs/usst/beta6/README.md)、[宿舍电费与历史校园功能说明](docs/usst/beta4/README.md)、[私有接入与回环验证](deploy/usst-dorm/README.md)和[原畅课接口指南](docs/DEVELOPMENT_AND_API_GUIDE.md)。
+**v3.0.1 恢复了「校园 → 宿舍生活 → 校外查询」入口。** 即使还没有导入配置，也能打开它。v3.0.0 用户请先升级。
 
-JDK 17，Android SDK Platform 37.0、Build Tools 37.0.0。Debug 使用独立包名，无需正式签名配置；PR 只读验证，不会发布。
+- **在校内**　先同步教务课表，再点「查询余额」。可分别查看照明和空调的剩余金额、电量及查询时间。不会代查其他宿舍。
+- **在校外**　打开「校外查询」，导入管理员私下提供的 `.usst` 配置，点「申请校外查询」。向管理员核对设备指纹，保持申请页在前台，批准后应用会继续查询。等待超时可点「重新检查授权」。
+- **换机或从 Beta 版切换**　新安装需要重新导入配置并申请设备授权。已在同一安装中启用过的设备会沿用有效配置，证书按需续签。
+
+公开 APK 不附带私人中转地址和设备私钥。没有配置文件或授权时，请使用可直连宿舍系统的校园网。校外通道只服务于宿舍用电查询，住理钱包使用独立账号。离线时请留意「上次读数」的时间，缺失读数不按零处理。
+
+## 四个页面能做什么
+
+| 页面 | 常用操作 |
+| --- | --- |
+| 今天 | 查看下一节课、教室、签到、考试倒计时和近期作业。把常用信息放到桌面小组件。 |
+| 课表 | 按周切换，手动加课、调课、标记停课、做笔记、设置课前提醒。已同步的课表可以离线查看。 |
+| 学习 | 按截止时间找作业，浏览课件、测试、讨论、问卷、公告和点名记录。在「课程管理 → 卡片排序」调整六张卡片。 |
+| 校园 | 查电费、使用住理钱包、看考试安排、查成绩与空教室、试算绩点、管理待办，或和同学对比空闲时间。 |
+
+## 住理生活
+
+在「校园 → 住理生活」选择支付宝授权或住理手机号密码登录。首次使用可能需要验证手机号、绑定学校项目。**住理密码和学校密码各自独立。**
+
+- 登录后点「刷新余额」查看钱包读数。手记和截图识别结果保存在「更多」的本机记录中，并标注为非实时数据。
+- 充值前核对学校项目和金额，再到支付宝确认收款方。支付后若显示待核实，请先查单和核对余额，避免重复付款。
+- 点「扫码关联」识别水控设备，核对编号和位置后保存到本机。无法识别时可手动输入编号。关联设备不会开水、下单或扣费。
+
+## 隐私与反馈
+
+学校登录由校方认证页处理。启用校外查询时，设备单独申请访问证书，手机仍会验证校方 HTTPS 连接。住理登录和充值使用住理与支付宝服务。本项目不代表学校、畅课或住理生活。
+
+反馈问题时请附应用版本、Android 版本、所在页面、网络类型和错误码。请遮盖学号、宿舍位置、登录票据、支付订单、二维码和设备指纹，不要上传私有配置文件或完整日志。
+
+## 开发与验证
+
+使用 JDK 17、Android SDK Platform 37.0 和 Build Tools 37.0.0。项目包含应用入口 `:app`、课表及校园服务 `:schedule`、住理钱包 `:wallet-sdk`。
 
 ```bash
-sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
-./gradlew --no-daemon :wallet-sdk:testDebugUnitTest :app:testDebugUnitTest :schedule:testDebugUnitTest
-./gradlew --no-daemon -PcampusUiTests=true :app:testDebugUnitTest :schedule:testDebugUnitTest
-./gradlew --no-daemon :app:lintDebug :schedule:lintDebug :wallet-sdk:lintDebug :app:assembleDebug
-python3 scripts/verify_campus_apk.py
-python3 scripts/verify_release.py latest.json releases
+git clone https://github.com/NielaoGanBu/usst-assistant.git
+cd usst-assistant
+./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest :schedule:testDebugUnitTest :wallet-sdk:testDebugUnitTest
+./gradlew -PcampusUiTests=true :app:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest' :schedule:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest'
 ```
 
-`:wallet-sdk`、支付宝 SDK 和真实住理提供方默认编入 Debug/Beta，无需额外属性。Debug APK 输出在 `app/build/outputs/apk/debug/app-debug.apk`。安装后可在登录页右上角选择「加载演示数据」查看离线教务功能；真实签到、作业与住理资金操作仍需要各自会话。
+Windows PowerShell 可用 `java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain` 替换 `./gradlew`。Debug 版可从登录页右上角加载演示数据。自建版本如需校外配置导入，请先阅读[签发服务与授权管理](deploy/dorm-issuer/README.md)和[部署说明](deploy/usst-dorm/README.md)。
 
-测试版使用 `./gradlew :app:assembleBeta`，用 `python3 scripts/verify_campus_apk.py --unsigned-beta` 离线检查签名前的包体。输出文件为 `app/build/outputs/apk/beta/app-beta-unsigned.apk`，需由维护者签名后才能安装。本次 beta.6 的[本机已签名交付包与验签记录](docs/usst/beta6/README.md)使用与官方 beta5 相同的证书。个人内测版构建仅使用 `USST_RELAY_DIGEST` 校验单独配置的目标，详见 [Beta 12 配置说明](docs/usst/beta12/README.md)。
+[开发与接口说明](docs/DEVELOPMENT_AND_API_GUIDE.md) · [正式签名与发布](docs/ANDROID_RELEASE.md) · [历次版本](https://github.com/NielaoGanBu/usst-assistant/releases)
 
-## 正式发布
+## 来源与致谢
 
-历史安装包文件名、签名配置名和更新协议继续使用 Lite 标识，保证旧版本可识别后续更新。
-
-1. 在可信构建机配置**原 Lite 签名证书对应的私钥**。使用下表环境变量，或仅写入用户级 Gradle 属性（环境变量优先）。不要写入仓库、命令行、PR、日志或聊天。旧的隐式路径和内置签名值不再使用；移除源码常量不会改变历史记录或轮换凭据。
-
-   | 环境变量 | 用户级 Gradle 属性 |
-   | --- | --- |
-   | `TRONCLASS_KEYSTORE` | `tronclass.keystore` |
-   | `TRONCLASS_STORE_PASSWORD` | `tronclass.storePassword` |
-   | `TRONCLASS_KEY_ALIAS` | `tronclass.keyAlias` |
-   | `TRONCLASS_KEY_PASSWORD` | `tronclass.keyPassword` |
-
-2. 保存上一版清单副本，递增 `app/build.gradle.kts` 的版本号及版本名。通过上面的测试后运行 `./gradlew --no-daemon :app:assembleRelease`。缺少签名配置时不得用 debug 包、无签名包或新密钥替代。
-3. 将签名包命名为 `releases/TronClass-Lite-<versionName>.apk`，更新 `latest.json` 的版本、HTTPS 地址、文件 SHA-256、日期、说明及 `force`；执行 `python3 scripts/verify_release.py latest.json releases --previous /path/to/previous.json`。脚本以 `ANDROID_HOME` 定位 Build Tools，也可传 `--tools`。它会验证版本递增、包名、ABI、签名方案及与 v2.0.1 的证书连续性，不执行签名或上传。
-4. 只发 GitHub 时，将 `downloadUrl` 指向该版本的 GitHub Release APK 附件固定链接，同时上传验过的 APK 与对应的 `latest.json`。更新本页下载链接、摘要和日志。发布后重新下载附件并复核 SHA-256，不动自托管站点；默认自托管源不会因此自动更新。自托管清单应在单独部署并验包后才切换。
-5. 设备测试：从旧版覆盖安装并检查启动；关闭未知来源安装权限后重试更新；拒绝或在请求过程中撤回定位权限，确认请求安全结束，不返回缓存位置。
-
-## 畅课 Lite 历史安装包
-
-下列版本只包含早期畅课功能。历史签到修复见[差异记录](./亟需解决.md)。
-
-| 安装包 | 说明 | 位置 |
-| --- | --- | --- |
-| **畅课 Lite v2.0.2**（历史版本） | 修复刷新、会话隔离与安装包校验，原证书签名、可覆盖 v2.0.1 | [GitHub Release v2.0.2](../../releases/tag/v2.0.2) |
-| **畅课 Lite v2.0.1**（历史版本） | 精简原生重构版，arm64-v8a，v2/v3 签名，可直接覆盖安装 v2.0.0 | [releases/TronClass-Lite-2.0.1.apk](releases/TronClass-Lite-2.0.1.apk) |
-| 畅课 Lite v2.0.0（历史版本） | 已归档至 GitHub Release | [GitHub Releases v2.0.0](../../releases/tag/v2.0.0) |
-| **原版未加密 TronClass 2.16.2**（34 MB） | Google Play 原版分包归档（未加壳），供参考与研究使用 | [original/TronClass-暢課-行動化數位學習互動平台_2.16.2_apkcube.apks](original/TronClass-暢課-行動化數位學習互動平台_2.16.2_apkcube.apks) |
-
-> GitHub 更新清单：[最新 Release 的 latest.json](../../releases/latest/download/latest.json)。仓库 [latest.json](latest.json) 为自托管渠道现有清单，未随 GitHub 发版自动切换。
->
-> v2.0.1 SHA-256：`b9d77beedcd8135c1e39e8c5ab6560a3abe9e409038e7d99655613ad2a67844a`
-
-## 畅课 Lite 历史更新日志
-
-### v2.0.1（2026-12-10）— Wave 1 签到修复
-
-- 数字口令与自主签到自动补齐 `deviceId`，修复部分课程签不上。
-- 二维码签到对齐原版紧凑编码解析，并支持对象形式的 `data` 字段。
-- 点名类型识别增加全局兜底，避免未知类型导致列表异常。
-- 蓝牙雷达签到直读 `/lite` 接口，三态 `useBeacon` 防误判，修复 Android 12+ 蓝牙权限与提交守卫。
-- 手动刷新不再丢弃结果，新增全学期逐课兜底扫描，解决「刷不出点名」。
-- 前台全页面轮询，切回应用（`ON_RESUME`）立即刷新。
-- 会话过期正确上抛并引导重新登录，签到错误码提示与原版对齐。
-
-### v2.0.0（2026-11-27）
-
-- 首个原生重构版本，详见 [GitHub Releases v2.0.0](../../releases/tag/v2.0.0)。
+- 上理教务课表整合自 [NielaoGanBu/course-schedule](https://github.com/NielaoGanBu/course-schedule/tree/b96fd934a60543f14a85ebb52361a64848003a69) 的上理版。[MIT 许可](schedule/src/main/assets/course-schedule-LICENSE.txt)
+- 住理模块参考并改编自 [KazemiyaMione/whxinna-kmp](https://github.com/KazemiyaMione/whxinna-kmp/tree/03050abd8d928cb3be6d5023ffdca440b49efacb)。[MIT 许可](wallet-sdk/src/main/assets/whxinna-kmp-LICENSE.txt) · [上游免责声明](wallet-sdk/src/main/assets/whxinna-kmp-DISCLAIMER.md)

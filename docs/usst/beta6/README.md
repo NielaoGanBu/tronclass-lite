@@ -2,7 +2,7 @@
 
 **2026-12-20 · Android · 版本码 305 · `top.nyqking.tronclasslite.beta`**
 
-beta.6 基于 [`v3.0.0-beta.5`](https://github.com/NielaoGanBu/tronclass-lite/releases/tag/v3.0.0-beta.5)
+beta.6 基于 [`v3.0.0-beta.5`](https://github.com/NielaoGanBu/usst-assistant/releases/tag/v3.0.0-beta.5)
 （`4f74faff013afefc2cc504a68ebe13c41eab381b`）。本轮把 `whxinna-kmp` 的
 **支付宝授权登录、住理余额查询、支付宝充值**接到「校园 → 宿舍生活」的住理卡片中。
 这三项都在本应用内完成，不再需要先跳到住理应用再回来。

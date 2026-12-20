@@ -2,6 +2,8 @@
 
 适用于 **v2.0.2 / 202 之后** 的版本。推送、打标签和 PR 都不会触发正式签名。普通 Android verification 不接触签名环境。
 
+发布前设置 GitHub Actions 仓库变量 `USST_RELAY_DIGEST`。只填写管理员配置文件的 SHA-256 校验值（64 位小写十六进制），不上传配置文件本身。签名和发布阶段都会检查 APK 中的校验值，缺失时停止发布。
+
 1. 用 PR 递增 `app/build.gradle.kts` 中的 `versionName`（如 `2.0.3`）与 `versionCode`，等评审、测试及合并完成。不要把密钥、快照或签名信息放进仓库。
 2. 在 Actions → **Publish signed Lite APK** → **Run workflow** 选 `main`，填入 **不含 v** 的确切版本号和公开说明。不要输入密码。确认选择的提交可信且是预期发布版本。
 3. 工作流使用触发时的固定 SHA。先无密钥跑单元测试、lint 和 debug 构建，再由独立的 `android-release` 环境签名。该环境只能允许 main，持有 `TRONCLASS_KEYSTORE_BASE64`（单行无换行）、`TRONCLASS_STORE_PASSWORD`、`TRONCLASS_KEY_ALIAS`、`TRONCLASS_KEY_PASSWORD`，不得把它们改成 PR 可见的仓库级变量或 Secrets。务必审阅合入 main 的工作流、构建脚本和依赖；只有受信任的代码可以接触这个环境。

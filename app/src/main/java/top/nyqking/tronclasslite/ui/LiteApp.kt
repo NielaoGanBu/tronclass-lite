@@ -725,6 +725,7 @@ internal fun ClassroomContent(
     onPageHandled: () -> Unit = {},
     foreground: Boolean = true,
     onNotificationRefresh: () -> Unit = {},
+    relayDigest: String = BuildConfig.USST_RELAY_DIGEST,
     relayHost: String = "",
     relayIp: String = "",
 ) {
@@ -743,7 +744,7 @@ internal fun ClassroomContent(
         val hostContent: @Composable () -> Unit = {
             ScheduleHost(
             enabled = usst,
-            relayDigest = BuildConfig.USST_RELAY_DIGEST,
+            relayDigest = relayDigest,
             relayHost = relayHost,
             relayIp = relayIp,
             classroomProfile = classroomProfile ?: app.offlineProfile,

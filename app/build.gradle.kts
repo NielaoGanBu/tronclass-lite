@@ -32,8 +32,8 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 312
-        versionName = "3.0.0"
+        versionCode = 313
+        versionName = "3.0.1"
         buildConfigField("String", "USST_RELAY_DIGEST", "\"\"")
 
         ndk {
@@ -60,7 +60,7 @@ android {
     buildTypes {
         create("beta") {
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta.12"
+            versionNameSuffix = "-beta.1"
             buildConfigField("String", "USST_RELAY_DIGEST", "\"$relayDigest\"")
             isDebuggable = false
             // Beta 保持类名，便于回归排错。
@@ -74,6 +74,7 @@ android {
             ndk.abiFilters += listOf("x86_64")
         }
         release {
+            buildConfigField("String", "USST_RELAY_DIGEST", "\"$relayDigest\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

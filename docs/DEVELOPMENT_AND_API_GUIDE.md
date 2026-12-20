@@ -480,7 +480,7 @@ suspend fun loadSelectedCourse(api: TronClassApi, selected: Course) =
 
 ### 附录 · 发布脚本的外部请求
 
-以下请求仅由 [scripts/github_release.py](../scripts/github_release.py) 在受控发布流程通过 `gh` 执行，独立于 Android 运行时。下表沿用代码传给 `gh api` 的仓库前缀 `repos/NielaoGanBu/tronclass-lite`，上传项使用绝对地址。认证由工作流 `GH_TOKEN` 提供，`verify/sign` 为 contents 只读，`publish` 具备写权限。未列请求体的 GET 只读。脚本依赖 `gh` 成功退出及 `require` 断言，不自行解析 HTTP 错误体、跟踪跳转或循环重试。
+以下请求仅由 [scripts/github_release.py](../scripts/github_release.py) 在受控发布流程通过 `gh` 执行，独立于 Android 运行时。下表沿用代码传给 `gh api` 的仓库前缀 `repos/NielaoGanBu/usst-assistant`，上传项使用绝对地址。认证由工作流 `GH_TOKEN` 提供，`verify/sign` 为 contents 只读，`publish` 具备写权限。未列请求体的 GET 只读。脚本依赖 `gh` 成功退出及 `require` 断言，不自行解析 HTTP 错误体、跟踪跳转或循环重试。
 
 | 方法及相对路径 | 调用位置与请求数据 | 检查结果 |
 | --- | --- | --- |
@@ -491,7 +491,7 @@ suspend fun loadSelectedCourse(api: TronClassApi, selected: Course) =
 | `POST /git/refs` | `publish`，必传字符串 `ref=refs/tags/v{version}`、`sha` | 创建保留标签，失败停止。 |
 | `GET /git/ref/tags/{tag}` | `check_tag`，`tag` 为带 v 的版本字符串 | `object.type` 须为 `commit` 且 `object.sha` 匹配。 |
 | `POST /releases` | `publish`，字符串 `tag_name,target_commitish,name,body`，布尔 `draft=true,prerelease=false` | 要求返回正整数 `id` 并验证草稿初始状态和空附件列表。 |
-| `POST https://uploads.github.com/repos/NielaoGanBu/tronclass-lite/releases/{release_id}/assets?name={filename}` | `publish`，路径为正整数 ID，Query 为附件名字符串，`Content-Type: application/octet-stream`，逐个传文件原始字节 | 按草稿 ID 上传三份文件，随后重新读取发布核对摘要。 |
+| `POST https://uploads.github.com/repos/NielaoGanBu/usst-assistant/releases/{release_id}/assets?name={filename}` | `publish`，路径为正整数 ID，Query 为附件名字符串，`Content-Type: application/octet-stream`，逐个传文件原始字节 | 按草稿 ID 上传三份文件，随后重新读取发布核对摘要。 |
 | `GET /releases/{release_id}` | `publish`，路径为本次返回的正整数 ID | `check_release` 核对 `id,tag_name,target_commitish,draft,prerelease` 和 `assets[].name,state,digest`，要求状态 `uploaded`、数量及 SHA-256 一致。 |
 | `PATCH /releases/{release_id}` | `publish`，路径同上，布尔 `draft=false`、字符串 `make_latest=true` | 公开后复查发布、标签、版本竞争与 Latest。异常停止，不自动删除或改写标签和草稿。 |
 

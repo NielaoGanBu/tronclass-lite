@@ -335,6 +335,25 @@ class DormLifeCampusUiTest {
         capture("manual-connection", true)
     }
 
+    @Test fun releaseShowsImportBeforeProvisioningWithoutDisclosingEndpoint() {
+        ui.setContent {
+            KbTheme {
+                DormNetworkSheet(DormNetwork.Direct, canConfigure = true, automatic = null,
+                    importDigest = "a".repeat(64), startPairing = false, preferAutomatic = true,
+                    onChange = { error("no silent activation") }, onDismiss = {})
+            }
+        }
+        ui.onNodeWithText("校外接入").assertIsDisplayed()
+        ui.onNodeWithText("导入校外查询配置").assertIsEnabled()
+        ui.onNodeWithText("申请校外查询").assertDoesNotExist()
+        ui.onNodeWithText("9443", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("服务域名").assertDoesNotExist()
+        ui.onNodeWithText("学校直连").performClick()
+        ui.onNodeWithText("导入校外查询配置").assertDoesNotExist()
+        ui.onNodeWithText("校外接入").performClick()
+        ui.onNodeWithText("导入校外查询配置").assertIsDisplayed()
+    }
+
     @Test
     @Config(qualifiers = "zh-rCN-w320dp-h600dp-night-xhdpi")
     fun privateBuildShowsConsentAndLargeTextControlsAreScrollable() {
