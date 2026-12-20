@@ -309,4 +309,173 @@ class WhxinnaWalletAccessTest {
         assertEquals(0, launches)
         access.close()
     }
+
+    @Test fun zeroWalletUsesRelatedAccountBalanceInUpstreamOrder() = runBlocking {
+        val paths = mutableListOf<String>()
+        val api = apiDetailed { path, query ->
+            paths += path
+            when (path) {
+                "/webapi/oauth/login" -> HttpStatusCode.OK to envelope(connectedData)
+                "/webapi/v1/staff/wallet" -> HttpStatusCode.OK to walletEnvelope(balance = 0)
+                "/webapi/v1/staff/get_user_related_details" -> {
+                    assertTrue(query.contains("id=s1"))
+                    HttpStatusCode.OK to envelope("""{"balance_fen":8765,"cash_coupon_count":4}""")
+                }
+                "/webapi/v1/recharge/list_recharge_quota" -> HttpStatusCode.OK to quotaEnvelope
+                else -> error("unexpected balance fallback path $path")
+            }
+        }
+        val access = WhxinnaWalletAccess("school-profile", api, MemoryStore())
+        access.acceptAuthCode("temporary-auth-code")
+        val owner = (access.login.value as WalletLogin.Connected).owner
+        paths.clear()
+
+        val result = access.balance(owner)
+        assertEquals(8_765L, result.availableFen)
+        assertEquals(8_765L, result.details.balanceFen)
+        assertEquals(8_765L, result.details.totalBalanceFen)
+        assertEquals(4, result.details.cashCouponCount)
+        assertEquals(listOf("/webapi/v1/staff/wallet", "/webapi/v1/staff/get_user_related_details"), paths)
+        val controller = WalletController(owner, access) { owner }
+        controller.refresh()
+        assertEquals(8_765L, controller.state.value.balance?.availableFen)
+        assertNull(controller.state.value.problem)
+        access.close()
+    }
+
+    @Test fun zeroWalletAndRelatedBalanceUseBalancePayMethodBeforeSession() = runBlocking {
+        val paths = mutableListOf<String>()
+        val api = apiDetailed { path, query ->
+            paths += path
+            when (path) {
+                "/webapi/oauth/login" -> HttpStatusCode.OK to envelope(connectedData)
+                "/webapi/v1/staff/wallet" -> HttpStatusCode.OK to walletEnvelope(balance = 0)
+                "/webapi/v1/staff/get_user_related_details" ->
+                    HttpStatusCode.OK to envelope("""{"balance_fen":0,"cash_coupon_count":0}""")
+                "/webapi/v1/staff/query_pay_method" -> {
+                    assertTrue(query.contains("source=1"))
+                    assertTrue(query.contains("staff_id=s1"))
+                    HttpStatusCode.OK to envelope(
+                        """{"pay_methods":[{"name":"alipay","pay_channel":2,"balance_fen":9999},
+                        {"name":"balance","pay_channel":1,"balance_fen":4321}]}""",
+                    )
+                }
+                else -> error("unexpected balance fallback path $path")
+            }
+        }
+        val access = WhxinnaWalletAccess("school-profile", api, MemoryStore())
+        access.acceptAuthCode("temporary-auth-code")
+        val owner = (access.login.value as WalletLogin.Connected).owner
+        paths.clear()
+
+        val result = access.balance(owner)
+        assertEquals(4_321L, result.availableFen)
+        assertEquals(
+            listOf(
+                "/webapi/v1/staff/wallet",
+                "/webapi/v1/staff/get_user_related_details",
+                "/webapi/v1/staff/query_pay_method",
+            ),
+            paths,
+        )
+        access.close()
+    }
+
+    @Test fun zeroWalletSourcesUsePositiveSessionBalanceAndCouponCount() = runBlocking {
+        val paths = mutableListOf<String>()
+        val sessionWithBalance = connectedData.replace(
+            "\"staff_id\":\"s1\"",
+            "\"staff_id\":\"s1\",\"balance_fen\":7654,\"cash_coupon_count\":3",
+        )
+        val api = apiDetailed { path, _ ->
+            paths += path
+            when (path) {
+                "/webapi/oauth/login" -> HttpStatusCode.OK to envelope(sessionWithBalance)
+                "/webapi/v1/staff/wallet" -> HttpStatusCode.OK to walletEnvelope(balance = 0)
+                "/webapi/v1/staff/get_user_related_details" ->
+                    HttpStatusCode.OK to envelope("""{"balance_fen":0}""")
+                "/webapi/v1/staff/query_pay_method" -> HttpStatusCode.OK to envelope("""{"pay_methods":[]}""")
+                else -> error("unexpected balance fallback path $path")
+            }
+        }
+        val access = WhxinnaWalletAccess("school-profile", api, MemoryStore())
+        access.acceptAuthCode("temporary-auth-code")
+        val owner = (access.login.value as WalletLogin.Connected).owner
+        paths.clear()
+
+        val result = access.balance(owner)
+        assertEquals(7_654L, result.availableFen)
+        assertEquals(3, result.details.cashCouponCount)
+        assertEquals(
+            listOf(
+                "/webapi/v1/staff/wallet",
+                "/webapi/v1/staff/get_user_related_details",
+                "/webapi/v1/staff/query_pay_method",
+            ),
+            paths,
+        )
+        access.close()
+    }
+
+    @Test fun failedWalletStillUsesPositiveRelatedFallback() = runBlocking {
+        val api = apiDetailed { path, _ ->
+            when (path) {
+                "/webapi/oauth/login" -> HttpStatusCode.OK to envelope(connectedData)
+                "/webapi/v1/staff/wallet" -> HttpStatusCode.InternalServerError to "upstream error"
+                "/webapi/v1/staff/get_user_related_details" ->
+                    HttpStatusCode.OK to envelope("""{"balance_fen":2222}""")
+                else -> error("unexpected balance fallback path $path")
+            }
+        }
+        val access = WhxinnaWalletAccess("school-profile", api, MemoryStore())
+        access.acceptAuthCode("temporary-auth-code")
+        val owner = (access.login.value as WalletLogin.Connected).owner
+
+        assertEquals(2_222L, access.balance(owner).availableFen)
+        access.close()
+    }
+
+    @Test fun explicitZeroFromEverySourceStaysConfirmedZero() = runBlocking {
+        val api = apiDetailed { path, _ ->
+            when (path) {
+                "/webapi/oauth/login" -> HttpStatusCode.OK to envelope(connectedData)
+                "/webapi/v1/staff/wallet" -> HttpStatusCode.OK to walletEnvelope(balance = 0)
+                "/webapi/v1/staff/get_user_related_details" ->
+                    HttpStatusCode.OK to envelope("""{"balance_fen":0}""")
+                "/webapi/v1/staff/query_pay_method" -> HttpStatusCode.OK to envelope(
+                    """{"pay_methods":[{"name":"balance","pay_channel":1,"balance_fen":0}]}""",
+                )
+                else -> error("unexpected balance fallback path $path")
+            }
+        }
+        val access = WhxinnaWalletAccess("school-profile", api, MemoryStore())
+        access.acceptAuthCode("temporary-auth-code")
+        val owner = (access.login.value as WalletLogin.Connected).owner
+
+        assertEquals(0L, access.balance(owner).availableFen)
+        access.close()
+    }
+
+    @Test fun failedPrimaryAndFailedFallbacksRemainUnavailableInsteadOfZero() = runBlocking {
+        val api = apiDetailed { path, _ ->
+            when (path) {
+                "/webapi/oauth/login" -> HttpStatusCode.OK to envelope(connectedData)
+                "/webapi/v1/staff/wallet",
+                "/webapi/v1/staff/get_user_related_details",
+                "/webapi/v1/staff/query_pay_method" -> HttpStatusCode.InternalServerError to "upstream error"
+                "/webapi/v1/recharge/list_recharge_quota" -> HttpStatusCode.OK to quotaEnvelope
+                else -> error("unexpected balance fallback path $path")
+            }
+        }
+        val access = WhxinnaWalletAccess("school-profile", api, MemoryStore())
+        access.acceptAuthCode("temporary-auth-code")
+        val owner = (access.login.value as WalletLogin.Connected).owner
+
+        assertTrue(runCatching { access.balance(owner) }.isFailure)
+        val controller = WalletController(owner, access) { owner }
+        controller.refresh()
+        assertNull(controller.state.value.balance)
+        assertEquals(WalletProblem.BALANCE, controller.state.value.problem)
+        access.close()
+    }
 }

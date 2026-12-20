@@ -18,6 +18,11 @@ beta.6 基于 [`v3.0.0-beta.5`](https://github.com/NielaoGanBu/tronclass-lite/re
 - **实时查询余额**：连接后自动查询，也可点「刷新余额」。余额来自当前住理账号的
   `staff/wallet`，分别显示可用余额、补贴、代金券和冻结金额（后三项仅在服务端返回时显示），
   并标明查询时间。这里的数值是到账后的账户余额，不会用本机手记或充值前后的差值推算。
+  实盘取数按上游 `effectiveBalanceFen` 的顺序：`staff/wallet` 的 `effectiveTotalFen` →
+  `get_user_related_details.balance_fen` → `query_pay_method` 中余额渠道的 `balance_fen` →
+  当前会话的 `user_info.balance_fen`。前一个来源为零或没有正数时继续查下一个；所有来源都明确为零
+  才显示 0，若主查询失败且没有正数回退则显示“暂未取得余额”而不会伪装成 0。真实账号上
+  `staff/wallet` 可能返回全零而关联账户接口有余额，因此不能只读一个接口。
 - **应用内充值**：点「充值」读取住理当前可用的固定档位，显示金额、赠送金额和档位说明；
   也可直接输入自定义金额。核对金额后点「确认并前往支付宝」，由支付宝 `PayTask` 打开收银台。
   客户端只把支付宝返回当作“已提交”，随后按住理同一笔订单的 `out_trade_no` 查询；只有住理返回
@@ -102,12 +107,12 @@ Windows、JDK 25、Gradle 9.8.0、Android SDK Platform 37/Build Tools 37.0.0，�
 
 | 检查 | 结果 |
 | --- | --- |
-| 三模块常规 JVM 单测 | `app` 225、`schedule` 144、`wallet-sdk` 46，合计 **415 项，0 失败/错误/跳过**。其中钱包模块含上游签名测试、原状态机测试、3 个新增提供方与网关安全用例 |
+| 三模块常规 JVM 单测 | `app` 225、`schedule` 144、`wallet-sdk` 52，合计 **421 项，0 失败/错误/跳过**。其中钱包模块含上游签名测试、原状态机测试、提供方与网关安全用例，以及 6 个账户余额回退/错误保持用例 |
 | 原生 Compose/集成回归 | `-PcampusUiTests=true` 选中 **84 项：82 通过、2 项按原有 Assumption 跳过**（`CampusIntegrationTest` 的两项要求 Android/POSIX rename 语义，Windows 主机不执行）。`ZhuliConnectedCampusUiTest` 9 项、`ZhuliNativeCampusUiTest` 5 项全部通过，覆盖实际原生充值分支、自定义金额、两种手机绑定、归属不符退出和结果不明禁重下 |
 | Android Lint Debug | 三模块任务成功，无 error。`wallet-sdk` 6 条均为新增依赖可升级提示，`app` 2 条 GradleDependency，`schedule` 130 条既有基线告警；钱包新增 Kotlin 源没有新增 Lint 告警 |
-| Beta APK（Gradle 原始产物） | `:app:assembleBeta` 成功（含 R8）。`top.nyqking.tronclasslite.beta`，`versionCode=305`，`versionName=3.0.0-beta.6`，arm64-v8a，未签名，16 KiB 对齐，**23,992,628 字节**，SHA-256 `637c8011033fa1a776cf010cea89eb4e35018a9d2044e2a836c9694ca0796e24` |
-| 已签名 Beta6 交付包 | `USST-Assistant-v3.0.0-beta.6-arm64.apk`，**24,000,676 字节**，SHA-256 `83595b8c517ae2fa898f08828c3fbfafb1ce70d3198459c04d11920bd6a6710d`。签名后包内 610 个 ZIP 条目的名称与内容均与未签名原件一致。`apksigner verify` 通过：1 个 signer，CN=USST Assistant Beta，RSA-3072，v2 与 v3 签名启用，v1/v4 未启用；证书 SHA-256 `8f1ecb17ca4eca0fcaec1175f7a88fe3eaad839ca56e9ddc072c80f867327c89`，与本机 beta 签名库及 GitHub 已发布 `USST-Assistant-v3.0.0-beta.5-arm64.apk` 的签名证书完全一致。`zipalign -c -P 16 4` 通过；包名仍为 `top.nyqking.tronclasslite.beta`，versionCode 从 beta5 的 304 增至 305，可覆盖升级 |
-| Debug APK | `:app:assembleDebug` 与验包成功，含同一真实提供方与 SDK；arm64-v8a + x86_64，59,746,814 字节，SHA-256 `1a0fa30c3f6b3026f65557b95cfa5ad3e3cfa3204955210a80c0360a0c9498ce` |
+| Beta APK（Gradle 原始产物） | 余额回退修复后 `:app:assembleBeta` 成功（含 R8）。`top.nyqking.tronclasslite.beta`，`versionCode=305`，`versionName=3.0.0-beta.6`，arm64-v8a，未签名，16 KiB 对齐，**23,992,628 字节**，SHA-256 `6412b302e6f3a247d56e198707950198056dc74c5d49c119fd475b1a86bded1c` |
+| 已签名 Beta6 交付包（余额修复版） | `USST-Assistant-v3.0.0-beta.6-arm64.apk`，**24,000,676 字节**，SHA-256 `a1fd5043505b91cee4badcd8d990ee0459e6f62b87c465d0f66af9bc98dd4150`。签名后包内 610 个 ZIP 条目的名称与内容均与未签名原件一致。`apksigner verify` 通过：1 个 signer，CN=USST Assistant Beta，RSA-3072，v2 与 v3 签名启用，v1/v4 未启用；证书 SHA-256 `8f1ecb17ca4eca0fcaec1175f7a88fe3eaad839ca56e9ddc072c80f867327c89`，与本机 beta 签名库及 GitHub 已发布 `USST-Assistant-v3.0.0-beta.5-arm64.apk` 的签名证书完全一致。`zipalign -c -P 16 4` 通过；包名仍为 `top.nyqking.tronclasslite.beta`，versionCode 305，与上一版 beta6 同签名同版本，可用 `adb install -r` 覆盖或重新安装 |
+| Debug APK | 余额回退修复后 `:app:assembleDebug` 与验包成功，含同一真实提供方与 SDK；arm64-v8a + x86_64，59,812,162 字节，SHA-256 `ca2f16846efe4de3b18deb8f1d65e9645a45cdcead4d281e7295b679aa13ec52` |
 | 验包 | `verify_campus_apk.py --unsigned-beta` 与 Debug 检查均通过：包名/版本/单一启动入口/10 个 widget、16 KiB 对齐、支付宝 AuthTask/PayTask、WhxinnaApi/Signer/WhxinnaWalletAccess、真实中文界面文案与协议 URL 均在；测试服务标记、私钥、嵌入 APK 均未发现；MIT 文件与源资产逐字节一致 |
 
 以下为真机/线上验证边界，不把离线测试当作真实资金结果：
