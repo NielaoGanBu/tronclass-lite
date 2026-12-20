@@ -896,7 +896,7 @@ fun CourseDetailScreen(
                     CourseSection.Rollcalls -> {
                         if (liveRollcalls.isNotEmpty()) {
                             item(key = "live_rollcall_jump") {
-                                GlassCard(onClick = { app.jumpToRollcallTab() }) {
+                                GlassCard(onClick = { app.openRollcall(refresh = true) }) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()

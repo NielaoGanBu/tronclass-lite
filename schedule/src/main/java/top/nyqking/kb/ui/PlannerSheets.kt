@@ -95,10 +95,14 @@ internal fun countdownLabel(now: ZonedDateTime, at: ZonedDateTime): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun KbSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun KbSheet(onDismiss: () -> Unit, secure: Boolean = false, content: @Composable () -> Unit) {
     val colors = LocalKbColors.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        properties = androidx.compose.material3.ModalBottomSheetProperties(
+            securePolicy = if (secure) androidx.compose.ui.window.SecureFlagPolicy.SecureOn
+                else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
+        ),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.surface,
         contentColor = colors.text,

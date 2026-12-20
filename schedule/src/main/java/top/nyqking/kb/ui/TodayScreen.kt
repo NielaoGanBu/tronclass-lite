@@ -145,7 +145,7 @@ fun TodayScreen(
                 // Keep the entire axis in one elastic block so its vertical line stays continuous.
                 ElasticCard(index = 2, totalCount = 4) {
                     Column {
-                        if (isToday) classroomSummary()
+                        classroomSummary()
                         TimelineHeading(day, now)
                         if (day.slots.isEmpty()) {
                             val off = schedule.dayInfo(day.date)?.takeIf { it.off && now.offset == SCHOOL_ZONE }

@@ -74,9 +74,31 @@ enum class LiteTab(val label: String, val icon: LiteIcon) {
     Rollcall("签到", LiteIcon.Radar),
     Tasks("作业", LiteIcon.Task),
     Courses("课程", LiteIcon.Book),
-    Tools("工具", LiteIcon.Tools);
+    Tools("校园", LiteIcon.Tools);
 
     val academic get() = this == Today || this == Schedule || this == Tools
+}
+
+/** 叶子页与底栏分开。上理的作业和课程共享同一格，签到是可返回的独立操作。 */
+internal enum class DockPage(val section: LiteTab, val label: String = section.label, val icon: LiteIcon = section.icon) {
+    Today(LiteTab.Today),
+    Schedule(LiteTab.Schedule),
+    Study(LiteTab.Tasks, "学习", LiteIcon.Book),
+    Campus(LiteTab.Tools),
+    Rollcall(LiteTab.Rollcall),
+    Tasks(LiteTab.Tasks),
+    Courses(LiteTab.Courses);
+
+    operator fun contains(tab: LiteTab) = tab == section || (this == Study && tab == LiteTab.Courses)
+
+    fun target(lastStudy: LiteTab): LiteTab =
+        if (this == Study && lastStudy in Study) lastStudy else section
+
+    companion object {
+        private val campus = listOf(Today, Schedule, Study, Campus)
+        private val classroom = listOf(Rollcall, Tasks, Courses)
+        fun pages(usst: Boolean) = if (usst) campus else classroom
+    }
 }
 
 /**
@@ -85,14 +107,14 @@ enum class LiteTab(val label: String, val icon: LiteIcon) {
  * - 滑动过程产生果冻弹性拉伸形变，切格时触发轻触觉刻度反馈。
  */
 @Composable
-fun LiquidGlassDock(
-    selected: LiteTab,
+internal fun LiquidGlassDock(
+    selected: DockPage,
     liveRollcallCount: Int,
     todoCount: Int,
-    onSelect: (LiteTab) -> Unit,
+    onSelect: (DockPage) -> Unit,
     modifier: Modifier = Modifier,
     externalProgress: Float? = null,
-    tabs: List<LiteTab> = LiteTab.entries,
+    tabs: List<DockPage>,
 ) {
     val p = LocalLiteColors.current
     val haptic = LocalHapticFeedback.current
@@ -258,8 +280,8 @@ fun LiquidGlassDock(
                                 label = "dock_tint_$idx",
                             )
                             val badgeCount = when (tab) {
-                                LiteTab.Rollcall -> liveRollcallCount
-                                LiteTab.Tasks -> todoCount
+                                DockPage.Rollcall -> liveRollcallCount
+                                DockPage.Study, DockPage.Tasks -> todoCount
                                 else -> 0
                             }
 
@@ -269,7 +291,8 @@ fun LiquidGlassDock(
                                     .semantics(mergeDescendants = true) {
                                         role = Role.Tab
                                         this.selected = selected == tab
-                                        if (badgeCount > 0) contentDescription = "${tab.label}，$badgeCount 项"
+                                        if (badgeCount > 0) contentDescription = if (tab == DockPage.Rollcall)
+                                            "签到，$badgeCount 项进行中" else "${tab.label}，$badgeCount 项作业待交"
                                         onClick { select(tab); true }
                                     }
                                     .fillMaxHeight()
@@ -299,7 +322,7 @@ fun LiquidGlassDock(
                                                     .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
                                                     .background(p.raised, CircleShape).padding(1.5.dp),
                                             ) {
-                                                if (tab == LiteTab.Rollcall) SignalDot(8.dp)
+                                                if (tab == DockPage.Rollcall) SignalDot(8.dp)
                                                 else Text(
                                                     if (badgeCount > 99) "99+" else badgeCount.toString(),
                                                     modifier = Modifier.widthIn(min = 16.dp).background(p.primary, CircleShape)

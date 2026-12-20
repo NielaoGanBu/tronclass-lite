@@ -1,8 +1,8 @@
 # 上理助手
 
-面向上海理工大学的原生 Android 应用。学校统一身份认证后，默认打开「今天」，下一节课、正在进行的点名、待交作业和考试都在同一页。沿用畅课的悬浮底栏，点按、拖动或左右滑动即可切换 **今天、课表、签到、作业、课程、工具**。
+面向上海理工大学的原生 Android 应用。学校统一身份认证后，默认打开「今天」，下一节课、正在进行的点名、最近一项作业截止时间和考试都在同一页。点按底栏、拖动或左右滑动即可切换 **今天、课表、学习、校园**。四个一级页都能从顶栏直接签到。
 
-当前开发版为 **2.3.0（230）**。沿用原包名和发布渠道，尚未发布正式安装包。查看[两轮开发与验证记录](docs/usst/README.md)、[统一界面预览](docs/usst/campus-preview.png)、[新图标](docs/usst/icon-preview.png)及[课程封面闪烁修复对比](docs/usst/cover-handoff.png)。
+当前测试版为 **v3.0.0-beta.4（303）**，包名为 `top.nyqking.tronclasslite.beta`。查看[宿舍生活与校外接入说明](docs/usst/beta4/README.md)、[新版界面预览](docs/usst/beta4/preview.html)、[四栏入口对照](docs/usst/beta3/README.md)和[历史集成记录](docs/usst/README.md)。
 
 - 使用学校 WebView 完成认证，畅课和教务分别直连学校。应用复用校方会话，无需在应用内另填教务账号密码。若学校要求验证码或会话已失效，再由校方页面确认。
 - 有本机缓存时可以离线查看课表、考试、成绩和个人待办。旧版上理课表备份可以从登录页右上角菜单恢复。导出的 JSON 可能含学号和成绩，请妥善保管。
@@ -12,7 +12,14 @@
 
 - **今天与周课表**
   - 查看上课时间、教室、调休及考试安排，支持手动加课、单次调课、停课、备忘和个人待办。能明确匹配当前教学班时，可从课表直达畅课详情。
-  - 在工具页查询成绩、试算绩点、查空教室、与同学对比空闲时间，也可生成分享链接、二维码及课表壁纸。
+  - 在「校园」查询成绩、试算绩点、查空教室、与同学对比空闲时间，也可生成分享链接、二维码及课表壁纸。
+- **宿舍电费与空调费**
+  - 在「校园」首屏点「查询余额」或「刷新电费」，同时查看照明和空调各自的余额、剩余度数和更新时间。首次使用需要同步教务课表核实学号。无需填学号、宿舍或房间号。
+  - 默认直连。个人版在校外直连失败时点「申请校外查询」，与管理员核对设备指纹后即可免填码接入。管理员批准后，前台会继续查询。手机无需安装 Tailscale 或导入证书。保留一次性配对码和自有服务手动配置。学校认证仍在校方页面完成，读数仅保留本人最近一次有效结果和查询时间。
+- **住理生活**
+  - 在「校园 → 宿舍生活」查看本机记录的住理钱包余额，支持手动填写或选择本人截图在本机识别并确认。来源与记录时间始终标明。
+  - 点「充值」查看官方应用交接方式，在住理生活中自行支付并核对到账。支持安装检测、商店下载回退、记录充值与消费、按月查看本机记录合计。账单不会推算余额，退出时清除本机记录。
+  - [可选钱包接入](docs/usst/beta4/WALLET.md)适配住理项目选择、余额与充值界面。当前未配置获准的住理服务，两种构建都会提示「钱包未连接」。开启 `-PwalletSdk=true` 只增加接入代码和支付宝 SDK，不能凭学校登录获取住理余额或创建支付订单。
 - **提醒与桌面**
   - 可按需启用课前提醒、重要课程强提醒、上课勿扰和日历同步。提供 10 个桌面组件与下一节课快捷磁贴。
 - **实时点名与扫码签到**
@@ -24,7 +31,7 @@
   - 内置原生 `PdfRenderer` 分页预览与高清图片预览，支持任意倍率放大后的二维自由拖拽、惯性滑动与双击缩放。
   - 一键下载至系统 `Download/上理助手/` 并调起外部应用打开。
 - **课程全景空间**
-  - 在统一底栏中浏览课程，可切换列表和方块视图、调整卡片顺序和配色。点击封面放大进入详情，刷新、加载失败及重试时保持头图位置。
+  - 从「今天」点「课程与课件」，或在「学习」顶栏切换「作业」「课程」。课程可切换列表和方块视图、调整卡片顺序和配色。点击封面放大进入详情，刷新、加载失败及重试时保持头图位置。
   - 课程内整合 2×3 Bento 模块矩阵：**章节课件**（可折叠分组与类型筛选）、**测试**（含随堂测试与免密内置网页作答）、**讨论**（发新帖、点赞、富文本图文、即时回复）、**问卷互动**、**公告**（支持富文本插图与图片附件缩略图）、**点名记录**（精准个人考勤统计：已签到 / 迟到 / 早退 / 请假 / 缺勤）。
 - **应用内版本检查与升级**
   - 启动静默检测或设置页手动检查 `latest.json` / GitHub Releases，支持下载进度条、SHA-256 校验与一键调起系统安装器。
@@ -33,19 +40,21 @@
 
 ## 本地构建
 
-开发前可查阅[当前集成说明与验收记录](docs/usst/README.md)和[原畅课接口指南](docs/DEVELOPMENT_AND_API_GUIDE.md)。
+开发前可查阅[当前集成说明与验收记录](docs/usst/beta4/README.md)、[私有接入与回环验证](deploy/usst-dorm/README.md)和[原畅课接口指南](docs/DEVELOPMENT_AND_API_GUIDE.md)。
 
 JDK 17，Android SDK Platform 37.0、Build Tools 37.0.0。Debug 使用独立包名，无需正式签名配置；PR 只读验证，不会发布。
 
 ```bash
 sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
-./gradlew --no-daemon -PcampusUiTests=true :app:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest'
+./gradlew --no-daemon -PcampusUiTests=true :app:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest' :schedule:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest'
 ./gradlew --no-daemon :app:testDebugUnitTest :schedule:testDebugUnitTest :app:lintDebug :schedule:lintDebug :app:assembleDebug
 python3 scripts/verify_campus_apk.py
 python3 scripts/verify_release.py latest.json releases
 ```
 
 Debug APK 输出在 `app/build/outputs/apk/debug/app-debug.apk`。安装后可在登录页右上角选择「加载演示数据」查看离线教务功能。真实签到和作业仍需要学校会话。
+
+测试版使用 `./gradlew :app:assembleBeta`，用 `python3 scripts/verify_campus_apk.py --unsigned-beta` 离线检查签名前的包体。输出文件为 `app/build/outputs/apk/beta/app-beta-unsigned.apk`，需由维护者签名后才能安装。构建个人版时在同一终端中设置 `USST_RELAY_HOST` 和 `USST_RELAY_IP`，验包脚本会核对是否已注入。两者同时留空则生成通用版。
 
 ## 正式发布
 

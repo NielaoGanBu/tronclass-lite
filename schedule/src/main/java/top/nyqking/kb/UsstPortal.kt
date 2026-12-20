@@ -15,7 +15,13 @@ internal class UsstPortal(
     private val ensureCurrent: () -> Unit = {},
 ) {
     class SignInRequired : IOException("学校需要再次确认身份")
-    data class Response(val status: Int, val location: String?, val body: String, val setCookies: List<String> = emptyList())
+    class Response(
+        val status: Int,
+        val location: String?,
+        val body: String,
+        val setCookies: List<String> = emptyList(),
+        val contentType: String? = null,
+    )
 
     interface Transport {
         fun getCookies(url: String): String
@@ -23,18 +29,28 @@ internal class UsstPortal(
         fun send(url: String, body: String?, cookies: String): Response
     }
 
-    private class SchoolHttps : Transport {
+    internal class SchoolHttps(private val tunnel: DormTunnel? = null) : Transport {
         override fun getCookies(url: String) = CookieManager.getInstance().getCookie(url).orEmpty()
         override fun setCookie(url: String, value: String) = CookieManager.getInstance().setCookie(url, value)
 
         override fun send(url: String, body: String?, cookies: String): Response {
-            val connection = URI(url).toURL().openConnection() as HttpsURLConnection
+            val uri = URI(url)
+            if (uri.host == Service.DORM.host && tunnel != null) {
+                require(body == null)
+                return tunnel.get(url, cookies)
+            }
+            val connection = uri.toURL().openConnection() as HttpsURLConnection
             try {
                 connection.instanceFollowRedirects = false
                 connection.useCaches = false
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 15_000
+                val dorm = url.startsWith(DORM + "/")
+                connection.connectTimeout = if (dorm) 5_000 else 10_000
+                connection.readTimeout = if (dorm) 7_000 else 15_000
                 connection.setRequestProperty("User-Agent", USER_AGENT)
+                if (url == DORM_FEES) {
+                    connection.setRequestProperty("Accept", "application/json")
+                    connection.setRequestProperty("Cache-Control", "no-store")
+                }
                 if (cookies.isNotBlank()) connection.setRequestProperty("Cookie", cookies)
                 if (body != null) {
                     val bytes = body.toByteArray(Charsets.UTF_8)
@@ -53,53 +69,79 @@ internal class UsstPortal(
                 val page = if (status == 200) connection.inputStream.bufferedReader(Charsets.UTF_8).use { input ->
                     val result = StringBuilder()
                     val buffer = CharArray(8192)
+                    val limit = if (url == DORM_FEES) 128 * 1024 else 8 * 1024 * 1024
                     while (true) {
                         val n = input.read(buffer)
                         if (n == -1) break
-                        if (result.length + n > 8 * 1024 * 1024) throw IOException("教务响应过大")
+                        if (result.length + n > limit) throw IOException("校方响应过大")
                         result.append(buffer, 0, n)
                     }
                     result.toString().removePrefix("\uFEFF")
                 } else ""
-                return Response(status, connection.getHeaderField("Location"), page, updates)
+                return Response(status, connection.getHeaderField("Location"), page, updates, connection.contentType)
             } finally {
                 connection.disconnect()
             }
         }
     }
 
-    private fun exchange(url: String, body: String? = null): Response {
+    private fun exchange(url: String, body: String? = null, dorm: Boolean = false): Response {
         ensureCurrent()
-        require(trusted(url))
+        require(if (dorm) body == null && trustedDorm(url) else trusted(url))
         val response = transport.send(url, body, transport.getCookies(url))
         ensureCurrent()
         if (response.status == 401 || response.status == 403) throw SignInRequired()
         if (response.status !in 200..399) throw IOException("校方服务暂不可用")
         for (header in response.setCookies) {
             ensureCurrent()
+            // 宿舍业务站的 Cookie 不能扩展到学校父域，也不能覆盖教务、畅课或认证站。
+            if (dorm && URI(url).host == Service.DORM.host && !dormCookieIsLocal(header)) continue
             transport.setCookie(url, header)
         }
         return response
     }
 
     /** 只让 GET 经过学校 CAS 跳转。遇到登录页或需要脚本时交还给可见的 WebView。 */
-    fun resume(service: Service) {
-        var url = service.entry
+    fun resume(service: Service) = followSchoolLogin(service, service.entry)
+
+    /** 只接收校方主框架的宿舍回跳，不读取表单，票据仅用于此轮原站 GET。 */
+    fun finishDormLogin(callback: String) {
+        if (!Service.DORM.returned(callback)) throw SignInRequired()
+        followSchoolLogin(Service.DORM, callback)
+    }
+
+    private fun followSchoolLogin(service: Service, first: String) {
+        var url = first
         val visited = mutableSetOf<String>()
+        var allowHomeReturn = false
         repeat(12) {
-            if (!visited.add(url)) throw SignInRequired()
-            val reply = exchange(url)
+            if (!visited.add(url)) {
+                // CAS 票据回调写入 Cookie 后可再跳转一次到最初的干净首页。
+                if (!allowHomeReturn || url != service.entry) throw SignInRequired()
+                allowHomeReturn = false
+            }
+            val reply = exchange(url, dorm = service == Service.DORM)
             if (reply.status == 200) {
-                if (URI(url).host != service.host || isLoginPage(reply.body) ||
+                if (URI(url).host != service.host || URI(url).port == 8600 || isLoginPage(reply.body) ||
                     "login_slogin" in URI(url).path.orEmpty()
                 ) throw SignInRequired()
                 return
             }
             if (reply.status !in redirects || reply.location.isNullOrBlank()) throw SignInRequired()
+            if (service == Service.DORM && URI(url).host == service.host && url != service.entry && reply.setCookies.isNotEmpty()) {
+                allowHomeReturn = true
+            }
             url = runCatching { URI(url).resolve(reply.location).toASCIIString() }.getOrNull() ?: throw SignInRequired()
-            url = schoolNavigation(url) ?: throw SignInRequired()
+            url = service.navigation(url) ?: throw SignInRequired()
         }
         throw SignInRequired()
+    }
+
+    /** 固定的本人查询。接口重定向只代表会话失效，不携带 API 请求跟跳。 */
+    fun dormFees(): Response {
+        val reply = exchange(DORM_FEES, dorm = true)
+        if (reply.status in redirects || isLoginPage(reply.body)) throw SignInRequired()
+        return reply
     }
 
     fun read(path: String, form: Map<String, String>?): String {
@@ -115,15 +157,51 @@ internal class UsstPortal(
     enum class Service(val entry: String, val host: String) {
         ACADEMIC("https://jwgl.usst.edu.cn/sso/jziotlogin", "jwgl.usst.edu.cn"),
         CLASSROOM("https://1906.usst.edu.cn/login", "1906.usst.edu.cn"),
+        DORM("https://ssgl.usst.edu.cn/", "ssgl.usst.edu.cn");
+
+        // 宿舍认证只允许其自己的 HTTPS 站点和统一身份认证，不扩大畅课、教务的信任范围。
+        fun navigation(url: String): String? = if (this == DORM) {
+            url.takeIf {
+                trustedDorm(it) && URI(it).path.orEmpty().split('/').none { part -> part.equals("api", ignoreCase = true) }
+            }
+        } else schoolNavigation(url)
+
+        fun returned(url: String): Boolean {
+            if (navigation(url) != url) return false
+            val uri = URI(url)
+            if (uri.host != host || uri.port == 8600) return false
+            return when (this) {
+                ACADEMIC -> uri.path.orEmpty().startsWith("/jwglxt/") && "login" !in uri.path
+                DORM -> uri.rawFragment == null && (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/" ||
+                    uri.rawPath.equals("/default.aspx", ignoreCase = true))
+                CLASSROOM -> false
+            }
+        }
     }
 
     companion object {
         const val JWGL = "https://jwgl.usst.edu.cn"
         const val CLASSROOM = "https://1906.usst.edu.cn"
-        private const val USER_AGENT =
+        private const val DORM = "https://ssgl.usst.edu.cn"
+        const val DORM_FEES = "$DORM/api/Voucher/GetDormElectricityFees"
+        // 宿舍首页匿名 302 返回的统一认证 service。外网时 WebView 只加载认证站。
+        const val DORM_LOGIN = "https://ids6.usst.edu.cn/authserver/login?service=https%3A%2F%2Fssgl.usst.edu.cn%2Fdefault.aspx"
+        internal const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private val hosts = setOf("jwgl.usst.edu.cn", "ids6.usst.edu.cn", "ehall.usst.edu.cn", "1906.usst.edu.cn")
         private val redirects = setOf(301, 302, 303, 307, 308)
+        private fun dormCookieIsLocal(header: String): Boolean =
+            header.split(';').drop(1).all { attribute ->
+                !attribute.substringBefore('=').trim().equals("domain", ignoreCase = true) ||
+                    attribute.substringAfter('=', "").trim().trim('"').removePrefix(".").equals(Service.DORM.host, ignoreCase = true)
+            }
+
+        private fun trustedDorm(url: String): Boolean = runCatching {
+            val u = URI(url).parseServerAuthority()
+            u.scheme == "https" && u.rawUserInfo == null && (u.port == -1 || u.port == 443) &&
+                (u.host == Service.DORM.host ||
+                    (u.host == "ids6.usst.edu.cn" && u.normalize().path.orEmpty().startsWith("/authserver/")))
+        }.getOrDefault(false)
         private fun isLoginPage(body: String) = body.trimStart().startsWith("<") &&
             (body.contains("casLoginForm", true) || body.contains("login_slogin", true) ||
                 Regex("""<input\b[^>]*type\s*=\s*["']?password""", RegexOption.IGNORE_CASE).containsMatchIn(body))
@@ -140,7 +218,11 @@ internal class UsstPortal(
 
         fun trusted(url: String): Boolean = runCatching {
             val u = URI(url).parseServerAuthority()
-            u.scheme == "https" && u.host in hosts && u.rawUserInfo == null && (u.port == -1 || u.port == 443)
+            // 畅课的 CAS 中间页使用独立端口，不能将它当成已登录的畅课首页。
+            val broker = u.host == "1906.usst.edu.cn" && u.port == 8600 &&
+                u.normalize().rawPath.startsWith("/auth/realms/usst/")
+            u.scheme == "https" && u.host in hosts && u.rawUserInfo == null &&
+                (u.port == -1 || u.port == 443 || broker)
         }.getOrDefault(false)
     }
 }

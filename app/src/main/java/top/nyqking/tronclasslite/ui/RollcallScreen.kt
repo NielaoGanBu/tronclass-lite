@@ -95,7 +95,7 @@ import top.nyqking.tronclasslite.data.problemFor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RollcallScreen(app: AppState, state: LazyListState) {
+fun RollcallScreen(app: AppState, state: LazyListState, hasDock: Boolean = true) {
     val p = LocalLiteColors.current
     val scope = rememberCoroutineScope()
 
@@ -171,7 +171,7 @@ fun RollcallScreen(app: AppState, state: LazyListState) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = state,
-            contentPadding = homePadding(),
+            contentPadding = homePadding(hasDock),
             verticalArrangement = Arrangement.spacedBy(LiteSize.gap),
         ) {
             item(key = "scan_banner") {

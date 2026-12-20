@@ -2,9 +2,12 @@ package top.nyqking.kb.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -32,15 +35,24 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.io.ByteArrayInputStream
 import java.net.URI
 import top.nyqking.kb.UsstPortal
 
 /** 学校只在其自己的网页上接收凭证。客户端不注入脚本、不读取表单、不接受外站跳转。 */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun SchoolSignIn(onAuthenticated: () -> Unit, onDismiss: () -> Unit) {
+internal fun SchoolSignIn(
+    onAuthenticated: () -> Unit,
+    onDismiss: () -> Unit,
+    service: UsstPortal.Service = UsstPortal.Service.ACADEMIC,
+    onPrivateDormReturn: ((String) -> Unit)? = null,
+) {
     val colors = LocalKbColors.current
-    val entry = UsstPortal.Service.ACADEMIC.entry
+    val dorm = service == UsstPortal.Service.DORM
+    val privateDorm = dorm && onPrivateDormReturn != null
+    val entry = if (privateDorm) UsstPortal.DORM_LOGIN else service.entry
+    val dormReturn by rememberUpdatedState(onPrivateDormReturn)
     val done by rememberUpdatedState(onAuthenticated)
     var web by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -48,14 +60,25 @@ internal fun SchoolSignIn(onAuthenticated: () -> Unit, onDismiss: () -> Unit) {
     var completing by remember { mutableStateOf(false) }
 
     fun verify() {
-        if (completing || web == null) return
+        if (privateDorm || completing || web == null || error != null) return
         completing = true
         done()
     }
 
+    fun consumeReturn(view: WebView, url: String) {
+        if (web !== view || !privateDorm || completing || !service.returned(url)) return
+        completing = true
+        view.stopLoading()
+        dormReturn?.invoke(url)
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn,
+        ),
     ) {
         Column(
             Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().navigationBarsPadding(),
@@ -80,13 +103,35 @@ internal fun SchoolSignIn(onAuthenticated: () -> Unit, onDismiss: () -> Unit) {
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        if (dorm) {
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                        }
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
                         webViewClient = object : WebViewClient() {
+                            private fun showAuthentication(view: WebView, url: String) {
+                                if (!dorm) return
+                                // 重定向链有时只收到首个 onPageStarted，页面提交和加载完成时也核对最终站点。
+                                val auth = service.navigation(url) != null && URI(url).host != service.host
+                                view.visibility = if (auth) View.VISIBLE else View.INVISIBLE
+                            }
+
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 if (!request.isForMainFrame) return false
                                 val raw = request.url.toString()
-                                val target = UsstPortal.schoolNavigation(raw)
+                                if (privateDorm && service.returned(raw)) {
+                                    if (request.method == "GET") consumeReturn(view, raw)
+                                    else error = "校方回调格式已变化，请重试"
+                                    return true
+                                }
+                                val target = service.navigation(raw)
+                                if (privateDorm && target != null && URI(target).host == service.host) {
+                                    error = "校方回调地址已变化，请重试"
+                                    return true
+                                }
                                 if (target == raw) return false
                                 if (target != null && request.method == "GET") view.loadUrl(target) else {
                                     error = "未打开校外页面，请从学校入口重试"
@@ -95,27 +140,57 @@ internal fun SchoolSignIn(onAuthenticated: () -> Unit, onDismiss: () -> Unit) {
                                 return true
                             }
 
+                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                // WebView 的 POST 不一定触发 shouldOverrideUrlLoading。仅让校方页面处理表单。
+                                val raw = request.url.toString()
+                                if (privateDorm && request.url.host == service.host) {
+                                    if (request.isForMainFrame && request.method == "GET" && service.returned(raw)) {
+                                        view.post { consumeReturn(view, raw) }
+                                    }
+                                    return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
+                                }
+                                if (dorm && request.isForMainFrame && service.navigation(raw) == null) {
+                                    return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
+                                }
+                                return null
+                            }
+
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 if (web !== view) return
+                                if (privateDorm && service.returned(url)) {
+                                    consumeReturn(view, url)
+                                    return
+                                }
                                 loading = true
                                 error = null
+                                // 只展示认证页，宿舍首页可能带有上一位登录者的姓名或房间信息。
+                                showAuthentication(view, url)
+                            }
+
+                            override fun onPageCommitVisible(view: WebView, url: String) {
+                                if (web === view && view.url == url) showAuthentication(view, url)
+                            }
+
+                            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                                if (web === view && request.isForMainFrame) {
+                                    error = "校方页面暂时不可用，请稍后重试"
+                                    loading = false
+                                }
                             }
 
                             override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
                                 if (web === view && request.isForMainFrame) {
-                                    error = "学校页面加载失败，请检查网络后重试"
+                                    error = if (dorm && !privateDorm) "无法连接宿舍系统，请接入校园网后重试"
+                                        else "学校认证页面加载失败，请检查网络后重试"
                                     loading = false
                                 }
                             }
 
                             override fun onPageFinished(view: WebView, url: String) {
                                 if (web !== view || view.url != url) return
+                                showAuthentication(view, url)
                                 loading = false
-                                if (error != null || !UsstPortal.trusted(url)) return
-                                val uri = URI(url)
-                                if (uri.host == UsstPortal.Service.ACADEMIC.host &&
-                                    uri.path.orEmpty().startsWith("/jwglxt/") && "login" !in uri.path
-                                ) verify()
+                                if (error == null && service.returned(url)) verify()
                             }
                         }
                         loadUrl(entry)
@@ -132,9 +207,9 @@ internal fun SchoolSignIn(onAuthenticated: () -> Unit, onDismiss: () -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(error ?: "如已完成学校认证，可手动继续", color = colors.muted,
+                Text(error ?: if (privateDorm) "校方认证后自动通过私有接入返回宿舍系统" else "如已完成学校认证，可手动继续", color = colors.muted,
                     fontSize = 13.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = ::verify, enabled = !completing) { Text("我已登录") }
+                if (!privateDorm) TextButton(onClick = ::verify, enabled = !completing && error == null) { Text("我已登录") }
             }
         }
     }

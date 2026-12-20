@@ -160,9 +160,14 @@ class Store(context: Context) {
         fun normalizeUrl(raw: String): String {
             var s = raw.trim().trimEnd('/')
             if (s.isBlank()) return DEFAULT_BASE_URL
-            if (!s.startsWith("http://") && !s.startsWith("https://")) {
+            if (!s.startsWith("http://", true) && !s.startsWith("https://", true)) {
                 s = "https://$s"
             }
+            // 兼容 beta.1 中手动保存的登录入口，不能把 /login 拼到 API 前面。
+            if (SchoolSession.sameOrigin(DEFAULT_BASE_URL, s) &&
+                java.net.URI(s).let { it.rawQuery == null && it.rawFragment == null &&
+                    it.rawPath.matches(Regex("(/login)*", RegexOption.IGNORE_CASE)) }
+            ) return DEFAULT_BASE_URL
             return s
         }
 

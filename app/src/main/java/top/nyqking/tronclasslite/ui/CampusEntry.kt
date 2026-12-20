@@ -9,24 +9,34 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import top.nyqking.kb.Schedule
 import top.nyqking.tronclasslite.R
 import top.nyqking.tronclasslite.data.Course
@@ -43,46 +53,137 @@ internal fun CampusMark(size: Dp) {
     }
 }
 
+/** 签到是所有一级页的即时操作。进行中时用件数和高对比色同时提示。 */
+@Composable
+internal fun RollcallShortcut(active: Int, compact: Boolean, onClick: () -> Unit) {
+    val p = LocalLiteColors.current
+    val live = active > 0
+    val countFits = !compact || LocalDensity.current.fontScale <= 1.2f
+    val ink = if (live) p.onSignal else p.primary
+    Box(
+        Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(CircleShape)
+            .semantics {
+                role = Role.Button
+                contentDescription = if (live) "签到，$active 项进行中" else "签到"
+            }
+            .springClickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.background(if (live) p.signal else p.primarySoft, CircleShape)
+                .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!compact) LiteIconView(LiteIcon.Radar, ink, size = 16.dp)
+            Text("签到", color = ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            if (live && countFits) {
+                Text(if (active > 9) "9+" else active.toString(), color = ink, style = MaterialTheme.typography.titleSmall)
+            }
+        }
+    }
+}
+
+/** 分段就是标题，保留原来整页的滚动空间，也不引入第二个横向 Pager。 */
+@Composable
+internal fun StudySwitcher(current: LiteTab, onSelect: (LiteTab) -> Unit) {
+    val p = LocalLiteColors.current
+    Row(
+        Modifier.padding(end = 8.dp).widthIn(max = 180.dp).fillMaxWidth()
+            .background(p.cardAlt, RoundedCornerShape(14.dp)).padding(3.dp),
+    ) {
+        listOf(LiteTab.Tasks, LiteTab.Courses).forEach { item ->
+            val checked = item == current
+            Box(
+                Modifier.weight(1f).heightIn(min = 38.dp).clip(RoundedCornerShape(11.dp))
+                    .background(if (checked) p.raised else Color.Transparent)
+                    .semantics {
+                        role = Role.Tab
+                        selected = checked
+                    }
+                    .springClickable { onSelect(item) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(item.label, color = if (checked) p.primary else p.ink2, maxLines = 1,
+                    fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp)
+            }
+        }
+    }
+}
+
 /** 今日页直接展示畅课的待办与点名状态，不额外查询服务器。 */
 @Composable
 internal fun ClassroomSummary(app: AppState) {
     if (app.user == null) return
     val p = LocalLiteColors.current
-    val active = app.rollcalls.count { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
-    Row(
-        Modifier.fillMaxWidth().padding(top = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        listOf(LiteTab.Rollcall, LiteTab.Tasks).forEach { tab ->
-            val rollcall = tab == LiteTab.Rollcall
-            val urgent = rollcall && active > 0
-            val accent = if (urgent) p.signal else p.primary
-            val value = when {
-                urgent -> "$active 项进行中"
-                rollcall && app.rollcallError != null -> "同步失败"
-                rollcall && !app.hasLoadedRollcalls -> "正在同步"
-                rollcall -> "暂无点名"
-                app.todos.isNotEmpty() -> "${app.todos.size} 项待交"
-                app.todoError != null -> "同步失败"
-                app.loadingTodos -> "正在同步"
-                else -> "暂无待交"
-            }
+    val now = minuteClock()
+    val active = app.rollcalls.filter { Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS }
+    val next = remember(app.todos, now) { nextDeadline(app.todos, now) }
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (active.isNotEmpty() || app.rollcallError != null) {
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(LiteSize.card)).background(if (urgent) p.signalSoft else p.card)
-                    .springClickable { app.tab = tab }
-                    .semantics { role = Role.Button }
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(LiteSize.card)).background(p.signalSoft)
+                    .springClickable { app.openRollcall() }.semantics { role = Role.Button }
+                    .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    Modifier.size(32.dp).background(if (urgent) p.raised else p.primarySoft, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
-                ) { LiteIconView(tab.icon, accent, size = 18.dp) }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (rollcall) "课堂签到" else "畅课作业", color = p.ink2, style = MaterialTheme.typography.labelMedium)
-                    Spacer(Modifier.height(2.dp))
-                    Text(value, color = accent, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                LiteIconView(LiteIcon.Radar, p.signal, size = 18.dp)
+                Text("课堂签到", style = MaterialTheme.typography.titleSmall, color = p.ink)
+                Text(active.firstOrNull()?.courseName.orEmpty(), modifier = Modifier.weight(1f),
+                    color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                Text(if (app.rollcallError != null) "同步失败" else "${active.size} 项进行中",
+                    color = p.signal, style = MaterialTheme.typography.labelMedium)
+                LiteIconView(LiteIcon.ChevronRight, p.signal, size = 14.dp)
+            }
+        }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(LiteSize.card)).background(p.card)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                listOf(LiteTab.Tasks, LiteTab.Courses).forEach { tab ->
+                    val homework = tab == LiteTab.Tasks
+                    val error = if (homework) app.todoError else app.courseError
+                    val loading = if (homework) app.loadingTodos else app.loadingCourses
+                    val value = when {
+                        error != null -> "同步失败"
+                        homework && app.todos.isNotEmpty() -> "${app.todos.size} 项待交"
+                        !homework && app.courses.isNotEmpty() -> "${app.courses.size} 门课程"
+                        loading -> "正在同步"
+                        homework -> "暂无待交"
+                        else -> "查看课程"
+                    }
+                    if (!homework) Spacer(Modifier.width(1.dp).height(32.dp).background(p.line))
+                    Row(
+                        Modifier.weight(1f).springClickable { app.tab = tab }.semantics { role = Role.Button }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(32.dp).background(p.primarySoft, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center) { LiteIconView(tab.icon, p.primary, size = 18.dp) }
+                        Column(Modifier.weight(1f)) {
+                            Text(if (homework) "畅课作业" else "课程与课件", color = p.ink2,
+                                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text(value, style = MaterialTheme.typography.titleSmall, color = p.primary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            if (next != null) {
+                val group = deadlineGroup(next.endTime, now)
+                val urgent = group == DeadlineGroup.Urgent || group == DeadlineGroup.Overdue
+                Spacer(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(p.line))
+                Row(
+                    Modifier.fillMaxWidth().springClickable { app.openActivity(next.id, next.courseId, next.courseName) }
+                        .semantics { role = Role.Button }.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text((if (group == DeadlineGroup.Overdue) "已逾期 " else "截止 ") + Fmt.shortDateTime(next.endTime),
+                        color = if (urgent) p.signal else p.ink2, style = MaterialTheme.typography.labelMedium)
+                    Text(next.title, Modifier.weight(1f), color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium)
+                    LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 15.dp)
                 }
             }
         }

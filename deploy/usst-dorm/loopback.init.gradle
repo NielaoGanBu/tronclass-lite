@@ -1,0 +1,13 @@
+allprojects {
+    if (project.path == ':schedule') {
+        tasks.register('writeDormProbeClasspath') {
+            dependsOn('compileDebugUnitTestKotlin', 'bundleLibRuntimeToJarDebug')
+            doLast {
+                def suite = tasks.named('testDebugUnitTest').get()
+                def output = file('build/reports/dorm-probe/classpath.txt')
+                output.parentFile.mkdirs()
+                output.setText(suite.classpath.files.findAll { it.exists() }.collect { it.canonicalPath }.join(File.pathSeparator), 'UTF-8')
+            }
+        }
+    }
+}

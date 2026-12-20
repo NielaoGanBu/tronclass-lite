@@ -6,17 +6,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -26,8 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.ZonedDateTime
@@ -38,15 +34,16 @@ import top.nyqking.kb.GpaSummary
 import top.nyqking.kb.Schedule
 import top.nyqking.kb.schoolTime
 
-/** 「工具」页每张卡片要显示的实时状态，由调用方从本机数据算好 */
+/** 「校园」页的教务摘要，由调用方从本机数据算好 */
 data class ToolsState(
     val gpa: GpaSummary?,
     val friendCount: Int,
 )
 
-/** 与课堂同级的校园工具分页。 */
+/** 按宿舍、考试和教务用途组织，直接操作，不再经过工具目录。 */
 @Composable
 fun ToolsScreen(
+    dormCard: @Composable () -> Unit,
     schedule: Schedule,
     now: ZonedDateTime,
     agenda: List<AgendaItem>,
@@ -59,7 +56,6 @@ fun ToolsScreen(
     onOpenShare: () -> Unit,
     onOpenHolidays: () -> Unit,
 ) {
-    val colors = LocalKbColors.current
     val schoolDate = now.schoolTime().toLocalDate()
 
     val exam = remember(schedule, now) { examCard(schedule, now) }
@@ -68,117 +64,65 @@ fun ToolsScreen(
         (0L..150L).asSequence().map { schoolDate.plusDays(it) }.firstOrNull { schedule.calendar[it]?.off == true }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        ElasticOverscrollBox(Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-            ) {
-                Spacer(Modifier.height(12.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ElasticCard(index = 0, totalCount = 5) {
-                        Box {
-                            ToolCard(
-                                glyph = MenuGlyph.EXAM,
-                                title = "考试安排",
-                                stat = exam.first,
-                                sub = exam.second,
-                                urgent = exam.third,
-                                height = 132.dp,
-                                onClick = onOpenExams,
-                            )
-                        }
-                    }
-                    ElasticCard(index = 1, totalCount = 5) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.weight(1f)) {
-                                val gpa = state.gpa
-                                ToolCard(
-                                    glyph = MenuGlyph.GRADES,
-                                    title = "成绩与 GPA",
-                                    stat = gpa?.let { String.format(Locale.US, "%.2f", it.weightedGpa) } ?: "查成绩",
-                                    sub = gpa?.let { "满绩 4.5 · ${trimCredits(it.passedCredits)} 学分 · ${it.courseCount} 门" } ?: "查看成绩与绩点试算",
-                                    statSize = if (gpa != null) 30.sp else 22.sp,
-                                    height = 138.dp,
-                                    onClick = onOpenGrades,
-                                )
-                            }
-                            Box(Modifier.weight(1f)) {
-                                ToolCard(
-                                    glyph = MenuGlyph.TASK,
-                                    title = "个人待办",
-                                    stat = if (openTasks.isEmpty()) "没有待办" else "${openTasks.size} 项",
-                                    sub = openTasks.firstOrNull()?.let { "最近：${it.title} · ${countdownLabel(now.toLocalDateTime(), it.dueAt)}" } ?: "记录日程和截止时间",
-                                    statSize = if (openTasks.isEmpty()) 22.sp else 30.sp,
-                                    height = 138.dp,
-                                    onClick = onOpenAgenda,
-                                )
-                            }
-                        }
-                    }
-                    ElasticCard(index = 2, totalCount = 5) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.weight(1f)) {
-                                ToolCard(
-                                    glyph = MenuGlyph.FREE_ROOM,
-                                    title = "空教室",
-                                    stat = "查空教室",
-                                    sub = "按日期和节次查询",
-                                    statSize = 22.sp,
-                                    height = 138.dp,
-                                    onClick = onOpenFreeRooms,
-                                )
-                            }
-                            Box(Modifier.weight(1f)) {
-                                ToolCard(
-                                    glyph = MenuGlyph.COMPARE,
-                                    title = "和同学对比",
-                                    stat = if (state.friendCount > 0) "${state.friendCount} 位" else "导入同学",
-                                    sub = "找出共同空闲时间",
-                                    statSize = if (state.friendCount > 0) 30.sp else 22.sp,
-                                    height = 138.dp,
-                                    onClick = onOpenCompare,
-                                )
-                            }
-                        }
-                    }
-                    ElasticCard(index = 3, totalCount = 5) {
-                        Box {
-                            ToolCard(
-                                glyph = MenuGlyph.SHARE,
-                                title = "分享与锁屏壁纸",
-                                stat = "把课表做成壁纸",
-                                sub = "也可以生成链接，同学不用登录就能看",
-                                statSize = 22.sp,
-                                height = 116.dp,
-                                onClick = onOpenShare,
-                            )
-                        }
-                    }
-                    if (schedule.isUsst) ElasticCard(index = 4, totalCount = 5) {
-                        Box {
-                            val off = nextOff
-                            val days = off?.let { ChronoUnit.DAYS.between(schoolDate, it) }
-                            ToolCard(
-                                glyph = MenuGlyph.HOLIDAY,
-                                title = "放假与调休",
-                                stat = when {
-                                    off == null -> "近期没有放假"
-                                    days == 0L -> "${schedule.calendar[off]?.name?.ifBlank { null } ?: "放假"} · 今天"
-                                    else -> "${schedule.calendar[off]?.name?.ifBlank { null } ?: "放假"} · 还有 $days 天"
-                                },
-                                sub = off?.let { "${it.withWeekday()} 起 · 以学校通知为准" } ?: "校历每 12 小时自动更新，调休会直接改到课表上",
-                                statSize = 22.sp,
-                                height = 116.dp,
-                                onClick = onOpenHolidays,
-                            )
-                        }
+    val colors = LocalKbColors.current
+    val gpa = state.gpa
+    val offDays = nextOff?.let { ChronoUnit.DAYS.between(schoolDate, it) }
+    val holiday = when {
+        nextOff == null -> "近期没有放假"
+        offDays == 0L -> "${schedule.calendar[nextOff]?.name?.ifBlank { null } ?: "放假"} · 今天"
+        else -> "${schedule.calendar[nextOff]?.name?.ifBlank { null } ?: "放假"} · ${nextOff.withWeekday()} 起"
+    }
+
+    ElasticOverscrollBox(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ElasticCard(index = 0, totalCount = 5) { dormCard() }
+            ElasticCard(index = 1, totalCount = 5) {
+                ToolRow(
+                    glyph = MenuGlyph.EXAM, title = "考试安排", detail = exam.second,
+                    status = exam.first, urgent = exam.third, onClick = onOpenExams,
+                )
+            }
+            ElasticCard(index = 2, totalCount = 5) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ToolTile(
+                        glyph = MenuGlyph.GRADES, title = "成绩与 GPA", modifier = Modifier.weight(1f),
+                        detail = gpa?.let { String.format(Locale.CHINA, "绩点 %.2f · %s 学分", it.weightedGpa, trimCredits(it.passedCredits)) }
+                            ?: "查成绩与绩点试算",
+                        onClick = onOpenGrades,
+                    )
+                    ToolTile(
+                        glyph = MenuGlyph.FREE_ROOM, title = "空教室", modifier = Modifier.weight(1f),
+                        detail = "按日期和节次查询", onClick = onOpenFreeRooms,
+                    )
+                }
+            }
+            ElasticCard(index = 3, totalCount = 5) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ToolTile(
+                        glyph = MenuGlyph.TASK, title = "个人待办", modifier = Modifier.weight(1f),
+                        detail = openTasks.firstOrNull()?.let {
+                            "${openTasks.size} 项 · ${countdownLabel(now.toLocalDateTime(), it.dueAt)}"
+                        } ?: "记录日程和截止时间",
+                        onClick = onOpenAgenda,
+                    )
+                    ToolTile(
+                        glyph = MenuGlyph.COMPARE, title = "和同学对比", modifier = Modifier.weight(1f),
+                        detail = if (state.friendCount > 0) "已导入 ${state.friendCount} 位同学" else "找共同空闲时间",
+                        onClick = onOpenCompare,
+                    )
+                }
+            }
+            ElasticCard(index = 4, totalCount = 5) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.surface)) {
+                    ToolRow(MenuGlyph.SHARE, "分享与锁屏壁纸", "生成课表链接、二维码或壁纸", onClick = onOpenShare)
+                    if (schedule.isUsst) {
+                        HorizontalDivider(Modifier.padding(start = 56.dp), color = colors.divider)
+                        ToolRow(MenuGlyph.HOLIDAY, "放假与调休", holiday, onClick = onOpenHolidays)
                     }
                 }
-
-                Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -215,55 +159,61 @@ private fun examCard(schedule: Schedule, now: ZonedDateTime): Triple<String, Str
 }
 
 @Composable
-private fun ToolCard(
+private fun ToolTile(
     glyph: MenuGlyph,
     title: String,
-    stat: String,
-    sub: String,
-    height: Dp,
+    detail: String,
+    modifier: Modifier,
     onClick: () -> Unit,
-    statSize: TextUnit = 30.sp,
-    urgent: Boolean = false,
 ) {
-    val colors = LocalKbColors.current
-    val shape = RoundedCornerShape(18.dp)
-    val tint = if (urgent) colors.must else colors.accent
+    val c = LocalKbColors.current
+    val shape = RoundedCornerShape(16.dp)
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = height)
-            .clip(shape)
-            .background(if (urgent) colors.mustSoft else colors.surface)
-            .border(1.dp, if (urgent) colors.mustBorder else colors.border, shape)
-            .bouncyClick(pressedScale = 0.965f, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+        modifier.heightIn(min = 74.dp).clip(shape).background(c.surface).border(1.dp, c.border, shape)
+            .bouncyClick(pressedScale = .97f, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(tint.copy(alpha = if (colors.dark) 0.18f else 0.1f)),
-                contentAlignment = Alignment.Center,
-            ) { MenuIcon(glyph, tint) }
-            Spacer(Modifier.width(9.dp))
-            Text(title, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(30.dp).background(c.accentSoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                MenuIcon(glyph, c.accent)
+            }
+            Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp)
         }
-        Column(Modifier.padding(top = 8.dp)) {
-            Text(
-                stat,
-                fontSize = statSize,
-                lineHeight = statSize * 1.15f,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
-                color = if (urgent) colors.mustInk else colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TabNumStyle,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(sub, fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(detail, color = c.muted, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ToolRow(
+    glyph: MenuGlyph,
+    title: String,
+    detail: String,
+    status: String? = null,
+    urgent: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val c = LocalKbColors.current
+    val tint = if (urgent) c.mustInk else c.accent
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(if (urgent) c.mustSoft else c.surface)
+            .bouncyClick(pressedScale = .98f, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        Box(
+            Modifier.size(30.dp).background(if (urgent) c.must.copy(alpha = .09f) else c.accentSoft, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) { MenuIcon(glyph, tint) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
+                if (status != null) Text(status, color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp, style = TabNumStyle)
+            }
+            Text(detail, color = c.muted, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        IconChevron(left = false, color = c.muted, size = 12.dp)
     }
 }

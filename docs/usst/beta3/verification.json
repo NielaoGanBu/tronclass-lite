@@ -1,0 +1,566 @@
+{
+  "recordedUTC": "2026-12-20T00:44:50+00:00",
+  "branch": "prerelease/v3.0.0-beta.1",
+  "baseCommit": "19ed51062c4dd5f65b56993c2bad2fd5614954df",
+  "workingTreeBuild": true,
+  "apk": {
+    "path": "app/build/outputs/apk/beta/app-beta-unsigned.apk",
+    "package": "top.nyqking.tronclasslite.beta",
+    "versionCode": 302,
+    "versionName": "3.0.0-beta.3",
+    "label": "上理助手",
+    "launcher": "top.nyqking.tronclasslite.MainActivity",
+    "widgetProviders": 10,
+    "abis": [
+      "arm64-v8a"
+    ],
+    "signatureV2": false,
+    "adaptiveIcons": [
+      "res/E4.xml",
+      "res/av.xml"
+    ],
+    "licenseSha256": "68959806d8377c7240f10953b3659f758d55783ac48eed9593198277d9406470",
+    "sizeBytes": 19857168,
+    "sha256": "e1f054aad51b40bd59fc5191bb1c417664e73795925fb03405fb98683402c87e",
+    "unsigned": true,
+    "zipalign16KiB": true,
+    "localBetaSourceSha256": "b96835dda60cc0ef096ea36435bb0d545dbaff237af66673093d0c85f4e545e2",
+    "minSdkVersion": 26,
+    "targetSdkVersion": 36,
+    "zipIntegrity": true,
+    "dormEndpointAndFourFields": true,
+    "classroomBrokerPathPresent": true,
+    "containsTestActivityOrDemoAssets": false,
+    "containsPrivateRoute": false,
+    "debuggable": false
+  },
+  "unitTests": {
+    "passedByModule": {
+      "app": 225,
+      "schedule": 121
+    },
+    "passed": 346,
+    "failures": 0,
+    "skipped": 0,
+    "suites": [
+      {
+        "class": "top.nyqking.kb.AuditTest",
+        "tests": 5,
+        "passed": 5
+      },
+      {
+        "class": "top.nyqking.kb.ClassReminderTimeZoneTest",
+        "tests": 4,
+        "passed": 4
+      },
+      {
+        "class": "top.nyqking.kb.CourseEditorTest",
+        "tests": 8,
+        "passed": 8
+      },
+      {
+        "class": "top.nyqking.kb.DormElectricityTest",
+        "tests": 11,
+        "passed": 11
+      },
+      {
+        "class": "top.nyqking.kb.EffectiveDatesTest",
+        "tests": 6,
+        "passed": 6
+      },
+      {
+        "class": "top.nyqking.kb.LongGapReminderTest",
+        "tests": 5,
+        "passed": 5
+      },
+      {
+        "class": "top.nyqking.kb.PlannerShareTest",
+        "tests": 7,
+        "passed": 7
+      },
+      {
+        "class": "top.nyqking.kb.ReminderAuditTest",
+        "tests": 1,
+        "passed": 1
+      },
+      {
+        "class": "top.nyqking.kb.ScheduleCalendarTest",
+        "tests": 8,
+        "passed": 8
+      },
+      {
+        "class": "top.nyqking.kb.ScheduleDeviceTimeTest",
+        "tests": 9,
+        "passed": 9
+      },
+      {
+        "class": "top.nyqking.kb.ScheduleDiffTest",
+        "tests": 4,
+        "passed": 4
+      },
+      {
+        "class": "top.nyqking.kb.ScheduleStoreTest",
+        "tests": 6,
+        "passed": 6
+      },
+      {
+        "class": "top.nyqking.kb.TodayTimelineTest",
+        "tests": 7,
+        "passed": 7
+      },
+      {
+        "class": "top.nyqking.kb.TwoDayWidgetModelTest",
+        "tests": 8,
+        "passed": 8
+      },
+      {
+        "class": "top.nyqking.kb.UsstIntegrationTest",
+        "tests": 7,
+        "passed": 7
+      },
+      {
+        "class": "top.nyqking.kb.UsstPortalTest",
+        "tests": 8,
+        "passed": 8
+      },
+      {
+        "class": "top.nyqking.kb.V2FeaturesTest",
+        "tests": 3,
+        "passed": 3
+      },
+      {
+        "class": "top.nyqking.kb.WeekGridTest",
+        "tests": 3,
+        "passed": 3
+      },
+      {
+        "class": "top.nyqking.kb.WidgetModelsTest",
+        "tests": 11,
+        "passed": 11
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.AccountPreferencesTest",
+        "tests": 4,
+        "passed": 4
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.AttachmentCacheTest",
+        "tests": 6,
+        "passed": 6
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.CourseTonesTest",
+        "tests": 9,
+        "passed": 9
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.DownloadPublicationTest",
+        "tests": 6,
+        "passed": 6
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.HomeRefreshTest",
+        "tests": 11,
+        "passed": 11
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.InlineImageTest",
+        "tests": 6,
+        "passed": 6
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.LocationRaceTest",
+        "tests": 17,
+        "passed": 17
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.QrRollcallParserTest",
+        "tests": 25,
+        "passed": 25
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.RollcallAlertsTest",
+        "tests": 2,
+        "passed": 2
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.RollcallFeedTest",
+        "tests": 34,
+        "passed": 34
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.RollcallProtocolTest",
+        "tests": 28,
+        "passed": 28
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.SchoolSessionTest",
+        "tests": 9,
+        "passed": 9
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.SessionEpochTest",
+        "tests": 3,
+        "passed": 3
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.ShareCopiesTest",
+        "tests": 3,
+        "passed": 3
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.StandardHeadersTest",
+        "tests": 2,
+        "passed": 2
+      },
+      {
+        "class": "top.nyqking.tronclasslite.data.UpdatePolicyTest",
+        "tests": 10,
+        "passed": 10
+      },
+      {
+        "class": "top.nyqking.tronclasslite.MonitorRunsTest",
+        "tests": 3,
+        "passed": 3
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.CampusEntryTest",
+        "tests": 2,
+        "passed": 2
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.CampusNavigationTest",
+        "tests": 4,
+        "passed": 4
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.CourseBrowsingTest",
+        "tests": 13,
+        "passed": 13
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.CourseCoverTitleTest",
+        "tests": 4,
+        "passed": 4
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.CourseCoverTransitionTest",
+        "tests": 12,
+        "passed": 12
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.CoursePaletteTest",
+        "tests": 1,
+        "passed": 1
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.RedesignTest",
+        "tests": 9,
+        "passed": 9
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.RollcallNavigationTest",
+        "tests": 2,
+        "passed": 2
+      }
+    ]
+  },
+  "robolectric": {
+    "androidApi": 35,
+    "version": "4.16.1",
+    "uniquePassed": 51,
+    "windows": {
+      "passed": 49,
+      "skipped": 2,
+      "failures": 0,
+      "completeSuitePasses": 2
+    },
+    "linux": {
+      "suite": "top.nyqking.tronclasslite.ui.CampusIntegrationTest",
+      "runtime": "Debian 12 x86_64, OpenJDK 17, QEMU TCG, no network",
+      "passed": 8,
+      "skipped": 0,
+      "failures": 0,
+      "sameCompiledTests": true
+    },
+    "suites": [
+      {
+        "class": "top.nyqking.kb.DormCampusIntegrationTest",
+        "tests": 4,
+        "passed": 4,
+        "cases": [
+          "lastSnapshotIsLocalToBothOwnersNeverExportedAndRemovedOnLogout",
+          "signOutDuringIoDiscardsLateResponseAndCookieEvenIfSameAccountSignsBackIn",
+          "networkFailureEmptyResponseAndWrongAccountPreserveLastVerifiedTimestamp",
+          "importedStudentOrDifferentProfileCannotStartARequest"
+        ],
+        "skippedOnWindows": []
+      },
+      {
+        "class": "top.nyqking.kb.ui.DormPanelCampusUiTest",
+        "tests": 5,
+        "passed": 5,
+        "cases": [
+          "schoolCallbackHidesDormHtmlAndChecksTheApiBeforeDisplayingReadings",
+          "anonymousResponseOffersVisibleSchoolPageNoAutomaticPopupAndCancelIsLocal",
+          "largeFontPartialZeroVersusMissingAndEmptyResponse",
+          "wrongStudentNeverAppearsAndPreviousValuesAreHidden",
+          "explicitQueryThenOfflineRetainsOnlyTheMatchedTimestampedValues"
+        ],
+        "skippedOnWindows": []
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.CampusIntegrationTest",
+        "tests": 8,
+        "passed": 6,
+        "cases": [
+          "launcherPermissionsAndIsolatedShareIntents",
+          "noPeriodicServiceBeforeScheduleLogin",
+          "updatingScheduleInPlaceSurvivesRelaunch",
+          "attendanceTemporarilyOwnsTheScheduleStatus",
+          "tenWidgetsInflateFromTheHostPackage",
+          "exportUrisDoNotOverwriteOrExposeClassroomFiles",
+          "offlineRestoreKeepsDatesAndRejectsAnotherAccount",
+          "classroomOwnerIsCheckedBeforeUsingAnotherUsersCache"
+        ],
+        "skippedOnWindows": [
+          "updatingScheduleInPlaceSurvivesRelaunch",
+          "exportUrisDoNotOverwriteOrExposeClassroomFiles"
+        ]
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.CampusUiTest",
+        "tests": 8,
+        "passed": 8,
+        "cases": [
+          "listHeroSurvivesFastResponseAndRefresh",
+          "customClassroomCannotReachTheDormOrOtherUsstServices",
+          "classroomHeaderAtLargeFontScale",
+          "coldWidgetDoesNotGetOverwrittenByTheInitialPager",
+          "singleSchoolLoginWithNoSecondLauncherOrPasswordField",
+          "compactNightLayoutKeepsUnifiedLoginReachable",
+          "gridHeroSurvivesFailureRetryAndRefresh",
+          "appRendersOnlyTheVerifiedOwnersReadingAndClearsItOnSchoolLogout"
+        ],
+        "skippedOnWindows": []
+      },
+      {
+        "class": "top.nyqking.tronclasslite.ui.ScheduleCampusUiTest",
+        "tests": 26,
+        "passed": 26,
+        "cases": [
+          "incomingSharePreviewsWithoutSigningInOrSaving",
+          "scheduleOpensClassroomAndReturnsToTheSameWeek",
+          "addCoursePanelAndDetails",
+          "offlineTabsDoNotExposeClassroomData",
+          "reminderSettingsAreReachable",
+          "reauthenticationCancellationDoesNotLeaveAPendingRollcall",
+          "localTaskCanBeSaved",
+          "sharedPagerSupportsSwipesFourTabsAndPersistentRollcall",
+          "rollcallRemainsAvailableWhileAddingACourseAndPreservesTheDraft",
+          "commonThemeAppliesAcrossAllTabs",
+          "weekAndTodayWidgetsClearTemporaryOverlaysEvenFromRollcall",
+          "readsLocalGradesAndGpa",
+          "pastedShareOpensOfflineWithoutSavingUntilConfirmed",
+          "studySwitchKeepsFiltersAndReturnsToTheLastSegmentAfterAFullPageSwipe",
+          "dockDragSummaryAndWidgetRequestsShareOnePager",
+          "openCourseAdjustment",
+          "examDetailsAreAvailableOffline",
+          "queriesRoomsAndClearsStaleResults",
+          "offlineRollcallActionResumesInRollcallAfterAuthentication",
+          "unifiedLogoutKeepsPreferencesAndStopsScheduleJobs",
+          "offlineScheduleAndTools",
+          "compactDarkSchedule",
+          "remindersWithNotificationPermission",
+          "rapidChangesKeepFinalPageAndSharedToolbar",
+          "restoreIsAvailableBeforeLogin",
+          "rollcallNotificationPopsBackToTheSameCourseAndNeverStacksDuplicates"
+        ],
+        "skippedOnWindows": []
+      }
+    ]
+  },
+  "debugLint": {
+    "app": {
+      "errors": 0,
+      "warnings": 0,
+      "categories": {}
+    },
+    "schedule": {
+      "errors": 0,
+      "warnings": 124,
+      "categories": {
+        "UnusedAttribute": 32,
+        "VectorRaster": 1,
+        "GradleDependency": 1,
+        "ModifierParameter": 3,
+        "UselessLeaf": 6,
+        "TypographyFractions": 1,
+        "UseKtx": 80
+      }
+    }
+  },
+  "releasePolicyTests": {
+    "passed": 10,
+    "offline": true
+  },
+  "coverTransition": {
+    "grid-frames": {
+      "samples": 49,
+      "spotRGB": {
+        "688": [
+          221,
+          233,
+          255
+        ],
+        "704": [
+          221,
+          233,
+          255
+        ]
+      }
+    },
+    "list-frames": {
+      "samples": 42,
+      "spotRGB": {
+        "688": [
+          221,
+          233,
+          255
+        ],
+        "704": [
+          221,
+          233,
+          255
+        ]
+      }
+    }
+  },
+  "anonymousChecks": {
+    "host": "ssgl.usst.edu.cn",
+    "sendCookies": false,
+    "followRedirects": false,
+    "checks": [
+      {
+        "method": "GET",
+        "path": "/",
+        "timeUTC": "2026-12-20T00:40:52+00:00",
+        "http": 302,
+        "certificate": "verified",
+        "mime": "text/html",
+        "redirect": "https://ids6.usst.edu.cn/authserver/login"
+      },
+      {
+        "method": "GET",
+        "path": "/api/Voucher/GetDormElectricityFees",
+        "timeUTC": "2026-12-20T00:40:53+00:00",
+        "http": 200,
+        "certificate": "verified",
+        "mime": "application/json",
+        "anonymousStatus999": true,
+        "success": true,
+        "emptyData": true
+      }
+    ]
+  },
+  "screens": {
+    "campus-before-verification.png": {
+      "width": 800,
+      "height": 1720,
+      "sha256": "170da1c137689aa1e95406fce27c525dc9ad2b6d94ea8e578e76215d2366758a"
+    },
+    "campus-cached.png": {
+      "width": 800,
+      "height": 1720,
+      "sha256": "802b17057dc228186263996057cec6104fd4cc7ab18497b35b3dd6ed0eb4c674"
+    },
+    "compact-courses.png": {
+      "width": 640,
+      "height": 1200,
+      "sha256": "98144398ca5acd41ec4f33cfa11b5efadfddc3a93b39251167d20a938589b394"
+    },
+    "compact-dorm.png": {
+      "width": 640,
+      "height": 1200,
+      "sha256": "cc52b90339c0e80755107216bb9584a4e165c582198b3bc537b69b8679ab770f"
+    },
+    "compact-today.png": {
+      "width": 640,
+      "height": 1200,
+      "sha256": "709b372c2db6805447b4f04978f4ffe5d5920285188ddfb16abe0e4f79925558"
+    },
+    "compact-week.png": {
+      "width": 640,
+      "height": 1200,
+      "sha256": "47eebb3e7b8a2024730a59f9153f944263d1158cd6a0d4031263d0e0eb0f2752"
+    },
+    "dorm-before.png": {
+      "width": 800,
+      "height": 1200,
+      "sha256": "25893a474a19256eb26c459c7a5f32a4bc64a329322ac6cfc02683ca1e44216a"
+    },
+    "dorm-large-dark.png": {
+      "width": 640,
+      "height": 1136,
+      "sha256": "e291b57d574ad7a431a3b300a0a699c8956970cea44318c660c85c2e4416f7b9"
+    },
+    "dorm-mismatch.png": {
+      "width": 800,
+      "height": 1200,
+      "sha256": "38b6b008a4e5d4039356e2360d203cbfa169b3963a9fc36fc892777bcfead709"
+    },
+    "dorm-offline.png": {
+      "width": 800,
+      "height": 1200,
+      "sha256": "5b3b8bc1c1c9362e51181d0aeefd469a77234c8ac2fa5a130717a157530ade1e"
+    },
+    "dorm-success.png": {
+      "width": 800,
+      "height": 1200,
+      "sha256": "f701dac4927bd88dc63bc046bee6dfd48caadc6555197709f2bf786c9d5b5aff"
+    },
+    "dorm-timeout.png": {
+      "width": 800,
+      "height": 1200,
+      "sha256": "a48438c66e25810acf687a86444be9921b222caf0a618893f0c408ce329e654f"
+    },
+    "home-courses.png": {
+      "width": 800,
+      "height": 1720,
+      "sha256": "351a2963c412667283e28ffb0e5207d313d3b7ab692a6988c200dd4fa1fc13a9"
+    },
+    "home-rollcall.png": {
+      "width": 800,
+      "height": 1720,
+      "sha256": "bd27e1294eab8b4a4860a147b8e103a1a1ac95d3cd57b56eb362ece8c676a88b"
+    },
+    "home-tasks.png": {
+      "width": 800,
+      "height": 1720,
+      "sha256": "18b23ddbeea4294983323ff4e55b79f874c43b717c4ddaf6364bf51ffa66c3e6"
+    },
+    "today.png": {
+      "width": 800,
+      "height": 1720,
+      "sha256": "d335a517d8789cc96c481e849d6752c903188766e3feff219563e87abafffd0f"
+    },
+    "week.png": {
+      "width": 800,
+      "height": 1720,
+      "sha256": "189cf282d18b9d065783d280e2e55b13e92d016f2767fd5fad9e3ed8c8c3b7b6"
+    },
+    "welcome.png": {
+      "width": 800,
+      "height": 1720,
+      "sha256": "966aabe374591b7b6753099d1fc176412f69ef20302694bc97b3db77cddbdfd6"
+    }
+  },
+  "scope": {
+    "testData": "synthetic",
+    "realSchoolAccount": false,
+    "installedOnDevice": false,
+    "signing": false,
+    "published": false,
+    "proxyOrServerChanges": false
+  }
+}

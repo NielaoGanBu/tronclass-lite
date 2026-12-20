@@ -2,6 +2,7 @@ package top.nyqking.kb
 
 import android.content.Context
 import android.webkit.CookieManager
+import androidx.core.content.edit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * 两个服务共享校方浏览器登录，但业务请求只使用各自域名的会话。
+ * 三个服务共享校方浏览器登录，但业务请求只使用各自域名的会话。
  * 不读取、保存或转发登录表单；只在校方响应中确认账号后提交离线数据。
  */
 object CampusSession {
@@ -22,6 +23,8 @@ object CampusSession {
     private const val HAS_SESSION = "verified_school_session"
     // 这是宿主已有的站点与用户联合标识，只用于阻止不同账号混用离线课表，不随分享或备份导出。
     private const val PROFILE = "classroom_profile"
+    private const val DORM_OWNER = "verified_dorm_owner"
+    private const val DORM_READING = "last_dorm_reading"
     @Volatile private var activeProfile: String? = null
     private val requests = Mutex()
     private val generation = AtomicLong()
@@ -55,11 +58,17 @@ object CampusSession {
     @Synchronized
     fun clearBrowserSession(context: Context) {
         expireOnlineSession()
-        prefs(context).edit().remove(HAS_SESSION).apply()
+        DormNetworkStore.clear(context)
+        ZhuliWallet.clear(context)
+        prefs(context).edit { remove(HAS_SESSION).remove(DORM_OWNER).remove(DORM_READING) }
     }
 
+    @Synchronized
     internal fun forgetLocalProfile(context: Context) {
-        prefs(context).edit().remove(PROFILE).apply()
+        expireOnlineSession()
+        DormNetworkStore.clear(context)
+        ZhuliWallet.clear(context)
+        prefs(context).edit { remove(PROFILE).remove(HAS_SESSION).remove(DORM_OWNER).remove(DORM_READING) }
     }
 
     private suspend fun <T> schoolRequest(
@@ -81,16 +90,21 @@ object CampusSession {
         }
     }
 
-    /** 首次统一认证后同步课表、考试、成绩。恢复旧畅课绑定时只补缺失的课表。 */
+    /** 首次认证后同步课表、考试、成绩。恢复旧绑定时补全缺失的课表或教务身份。 */
     suspend fun linkClassroom(context: Context, key: String, fresh: Boolean, valid: () -> Boolean): String? {
         if (!valid()) return null
         if (!acceptsProfile(context, key)) return "离线课表与当前学校账号不一致，请先备份并退出原账号"
-        activeProfile = key
         val store = prefs(context)
-        store.edit().putBoolean(HAS_SESSION, true).apply()
+        synchronized(this) {
+            if (!valid()) return null
+            if (activeProfile != null && activeProfile != key) expireOnlineSession()
+            activeProfile = key
+            store.edit { putBoolean(HAS_SESSION, true) }
+        }
         val saved = withContext(Dispatchers.IO) { ScheduleStore.read(context) }
         if (!valid() || saved?.username?.isBlank() == true) return null
-        if (!fresh && saved != null && store.getString(PROFILE, null) == key) return null
+        // 旧版或导入的课表不能仅凭本地 username 获得查电费资格。升级后在后台补一次教务核验。
+        if (!fresh && saved != null && verifiedDormOwner(context, key, saved.username) != null) return null
         return try {
             val result = sync(context, saved?.username, fromClassroom = true, valid = valid)
             if (result.partial) "已同步课表，部分教务信息可稍后刷新" else "已同步课表、考试和成绩"
@@ -132,10 +146,16 @@ object CampusSession {
                     val grades = bundle.grades?.let {
                         runCatching { ScheduleAccount.saveGrades(context, bundle.student, it) }.getOrNull()
                     }
-                    prefs(context).edit().apply {
+                    val store = prefs(context)
+                    store.edit {
                         putBoolean(HAS_SESSION, true)
-                        activeProfile?.let { putString(PROFILE, it) }
-                    }.apply()
+                        activeProfile?.let { key ->
+                            putString(PROFILE, key)
+                            val owner = DormElectricity.owner(key, bundle.student)
+                            if (owner != store.getString(DORM_OWNER, null)) remove(DORM_READING)
+                            putString(DORM_OWNER, owner)
+                        }
+                    }
                     Status.Updated(
                         revision = updated.savedAt?.toEpochMilli() ?: System.currentTimeMillis(),
                         partial = grades == null || bundle.data.isNull("exams") || bundle.data.optBoolean("examsStale"),
@@ -175,7 +195,7 @@ object CampusSession {
         }
         if (afterWebLogin) synchronized(this) {
             guard()
-            prefs(context).edit().putBoolean(HAS_SESSION, true).apply()
+            prefs(context).edit { putBoolean(HAS_SESSION, true) }
         }
         result
     }
@@ -194,4 +214,72 @@ object CampusSession {
     internal suspend fun rooms(
         context: Context, username: String, week: Int, day: Int, sections: List<Int>, afterWebLogin: Boolean,
     ) = query(context, afterWebLogin) { it.rooms(username, week, day, sections) }
+
+    /** 只有一次成功的教务同步能建立绑定。备份、演示、畅课的数字 ID 均不能建立绑定。 */
+    private fun verifiedDormOwner(context: Context, profile: String, student: String): String? {
+        val store = prefs(context)
+        if (profile != store.getString(PROFILE, null) || !hasVerifiedSession(context)) return null
+        return DormElectricity.owner(profile, student)?.takeIf { it == store.getString(DORM_OWNER, null) }
+    }
+
+    internal data class DormAccess(val owner: String, val last: DormSnapshot?)
+
+    internal fun dormAccess(context: Context, profile: String, student: String): DormAccess? {
+        val owner = DormElectricity.owner(profile, student) ?: return null
+        // 一次读取完整偏好快照。不能在主线程等待教务同步的文件写锁，也不能跨两次读取拼接不同账号。
+        val values = prefs(context).all
+        if (values[HAS_SESSION] != true || values[PROFILE] != profile || values[DORM_OWNER] != owner) return null
+        return DormAccess(owner, DormElectricity.decode(values[DORM_READING] as? String))
+    }
+
+    /** 和教务请求共用账号代次，但不占用教务互斥锁。校外超时不会阻塞课表、成绩或点名。 */
+    internal suspend fun refreshDorm(
+        context: Context,
+        profile: String,
+        student: String,
+        afterWebLogin: Boolean,
+        transport: UsstPortal.Transport? = null,
+        network: DormNetwork = DormNetwork.Direct,
+        dormCallback: String? = null,
+    ): DormResult {
+        val ticket = generation.get()
+        return withContext(Dispatchers.IO) {
+            val job = currentCoroutineContext()
+            fun current() = ticket == generation.get() && profile == activeProfile &&
+                verifiedDormOwner(context, profile, student) != null
+            fun guard() {
+                job.ensureActive()
+                if (!current()) throw CancellationException("学校账号已切换")
+            }
+            if (!current() || ScheduleStore.read(context)?.username != student) {
+                return@withContext DormResult.Failed(DormProblem.VERIFY_STUDENT)
+            }
+            val client = try {
+                transport ?: when (network) {
+                    DormNetwork.Direct -> UsstPortal.SchoolHttps()
+                    DormNetwork.Invalid -> return@withContext DormResult.Failed(DormProblem.INVALID_NETWORK)
+                    is DormNetwork.Relay -> {
+                        if (network is DormNetwork.Automatic && network.profile != profile) {
+                            return@withContext DormResult.Failed(DormProblem.INVALID_NETWORK)
+                        }
+                        UsstPortal.SchoolHttps(DormTunnel.create(context, network, ::guard))
+                    }
+                }
+            } catch (e: DormAccessFailure) {
+                return@withContext DormResult.Failed(e.problem)
+            }
+            val portal = UsstPortal(client, ::guard)
+            val result = DormElectricity.query(portal, student, afterWebLogin, dormCallback)
+            synchronized(this@CampusSession) {
+                guard()
+                if (ScheduleStore.read(context)?.username != student) {
+                    return@synchronized DormResult.Failed(DormProblem.VERIFY_STUDENT)
+                }
+                if (result is DormResult.Updated) {
+                    prefs(context).edit { putString(DORM_READING, DormElectricity.encode(result.snapshot)) }
+                }
+                result
+            }
+        }
+    }
 }
