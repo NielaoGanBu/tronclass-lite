@@ -8,13 +8,18 @@ package top.nyqking.wallet
 import android.app.Activity
 import android.content.Context
 import android.os.Build
+import com.whxinna.kmp.model.PayMethodItem
 import com.whxinna.kmp.model.ProjectInfo
+import com.whxinna.kmp.model.UserRelatedDetails
 import com.whxinna.kmp.model.WhxinnaApiException
 import com.whxinna.kmp.model.WhxinnaSession
 import com.whxinna.kmp.network.WhxinnaApi
 import java.util.Locale
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -169,18 +174,63 @@ class WhxinnaWalletAccess internal constructor(
 
     override suspend fun balance(owner: WalletId): Balance {
         verifyOwner(owner)
-        val wallet = call { queryStaffWallet() }
+        var failure: Throwable? = null
+        val wallet = try {
+            call { queryStaffWallet() }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            failure = e
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = e
+            null
+        }
+
+        // The upstream account summary does not trust staff/wallet alone. On real accounts that
+        // endpoint may return an all-zero WalletInfo while a related account view carries the
+        // spendable balance. Keep the upstream effectiveBalanceFen fallback order and only stop
+        // when a positive amount is found; an explicit zero from every successful source stays 0.
+        var available = wallet?.effectiveTotalFen?.toLong()?.takeIf { it > 0L }
+        var related: UserRelatedDetails? = null
+        var methods: List<PayMethodItem> = emptyList()
+        if (available == null) {
+            related = bestEffort { call { getUserRelatedDetails() } }
+            available = related?.balanceFen?.toLong()?.takeIf { it > 0L }
+        }
+        if (available == null) {
+            methods = bestEffort {
+                call { queryPayMethods(deviceId = "", consumeType = "bath") }
+            }.orEmpty()
+            available = methods.firstOrNull { it.effectivePayChannel == "balance" }
+                ?.balanceFen?.toLong()?.takeIf { it > 0L }
+        }
+        val session = api.currentSession()
+        if (available == null) {
+            available = session?.userInfo?.balanceFen?.toLong()?.takeIf { it > 0L }
+        }
+        if (available == null && wallet == null) {
+            // A failed primary query with no positive fallback is an error, not a confirmed zero.
+            throw failure ?: IllegalStateException("未取得住理余额")
+        }
+        val effective = available ?: 0L
+        val couponCount = listOfNotNull(
+            wallet?.cashCouponCount?.takeIf { it > 0 },
+            related?.cashCouponCount?.takeIf { it > 0 },
+            session?.userInfo?.cashCouponCount?.takeIf { it > 0 },
+        ).firstOrNull() ?: wallet?.cashCouponCount ?: related?.cashCouponCount
+            ?: session?.userInfo?.cashCouponCount ?: 0
         return Balance(
             owner = owner,
-            // The upstream home page calls effectiveTotalFen the account balance. Missing and zero
-            // remain explicit; gift, frozen and coupons are shown separately by ConnectedBalance.
-            availableFen = wallet.effectiveTotalFen.toLong(),
+            // Gift, frozen and coupon values stay separate from the spendable balance.
+            availableFen = effective,
             details = WalletInfo(
-                balanceFen = wallet.balanceFen.toLong(),
-                giftBalanceFen = wallet.giftBalanceFen.toLong(),
-                totalBalanceFen = wallet.effectiveTotalFen.toLong(),
-                frozenBalanceFen = wallet.frozenBalanceFen.toLong(),
-                cashCouponCount = wallet.cashCouponCount,
+                balanceFen = effective,
+                giftBalanceFen = wallet?.giftBalanceFen?.toLong(),
+                totalBalanceFen = effective,
+                frozenBalanceFen = wallet?.frozenBalanceFen?.toLong(),
+                cashCouponCount = couponCount,
             ),
             observedAtMillis = now(),
         )
@@ -331,6 +381,17 @@ class WhxinnaWalletAccess internal constructor(
             if (e.requiresLogout) invalidate()
             throw e
         }
+    }
+
+    private suspend fun <T> bestEffort(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     private fun invalidate() {
