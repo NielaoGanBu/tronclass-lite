@@ -127,11 +127,10 @@ def verify(apk, tools, unsigned_beta=False):
                             "https://pm.whxinna.com", "/webapi/oauth/login", "/webapi/v1/staff/wallet",
                             "/webapi/v1/recharge/list_recharge_quota", "/webapi/v1/recharge/createorder")
                 require(all(any(text.encode() in data for data in dex) for text in required), "missing campus protocol")
-                host, address = (os.environ.get(key, "").strip().lower() for key in ("USST_RELAY_HOST", "USST_RELAY_IP"))
-                require(bool(host) == bool(address), "supply both relay environment variables or neither")
-                if host:
-                    require(all(any(value.encode() + b"\x00" in data for data in dex) for value in (host, address)),
-                            "expected personal beta relay parameters not found")
+                digest = os.environ.get("USST_RELAY_DIGEST", "").strip()
+                if digest:
+                    require(re.fullmatch("[0-9a-f]{64}", digest) and any(digest.encode() in data for data in dex),
+                            "missing relay profile digest")
                     relay_checked = True
         else:
             assets["kb_demo.json"] = "debug"

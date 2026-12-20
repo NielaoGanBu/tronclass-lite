@@ -153,6 +153,22 @@ class ZhuliConnectedCampusUiTest {
     }
 
     private val provider = TestAccess()
+    private var connectivity by mutableStateOf(0)
+
+    @Test fun networkReturnsAfterFailedWalletReadWithoutOpeningCashier() {
+        provider.connect()
+        provider.amount = null
+        render()
+        await("暂未取得余额")
+        provider.amount = 1276L
+        ui.runOnIdle { connectivity++ }
+        ui.mainClock.advanceTimeBy(800)
+        await("12.76 元")
+        assertEquals(2, provider.balanceReads)
+        assertEquals(0, provider.launches)
+        assertTrue(provider.orders.isEmpty())
+    }
+
 
     private fun render(dark: Boolean = false, fontScale: Float = 1f) {
         ui.setContent {
@@ -166,7 +182,7 @@ class ZhuliConnectedCampusUiTest {
                             Modifier.fillMaxSize().background(LocalKbColors.current.bg)
                                 .verticalScroll(rememberScrollState()).padding(16.dp),
                         ) {
-                            ZhuliWalletCard(profile, offline, demo, visible, resumeCount, {}, {}, foreground)
+                            ZhuliWalletCard(profile, offline, demo, visible, resumeCount, {}, {}, foreground, connectivity)
                         }
                     }
                 }
@@ -247,6 +263,7 @@ class ZhuliConnectedCampusUiTest {
         ui.onNodeWithText("当前可用余额 31.87 元").assertIsDisplayed()
         capture("credited", true)
         click("完成")
+        click("更多")
         click("退出住理")
         await("登录住理")
         ui.onNodeWithText("31.87 元").assertDoesNotExist()
@@ -279,8 +296,7 @@ class ZhuliConnectedCampusUiTest {
         await("余额归属不符，请退出住理后重新关联")
         ui.onNodeWithText("8.01 元").assertDoesNotExist()
         ui.onNodeWithText("9.23 元").assertDoesNotExist()
-        click("充值")
-        ui.onNodeWithText("当前未连接住理充值服务", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("充值").assertIsNotEnabled()
         ui.onNodeWithText("钱包充值（支付宝）").assertDoesNotExist()
         assertTrue(provider.orders.isEmpty())
     }
@@ -354,8 +370,11 @@ class ZhuliConnectedCampusUiTest {
         ZhuliWallet.write(context, local, original)
         render()
         await("0.00 元")
+        ui.onNodeWithText("18.73 元").assertDoesNotExist()
+        click("更多")
         ui.onNodeWithText("18.73 元").assertIsDisplayed()
         ui.onNodeWithText("非实时", substring = true).assertIsDisplayed()
+        click("返回钱包")
         click("充值")
         ui.onNodeWithText("当前未连接住理充值服务", substring = true).assertIsDisplayed()
         ui.onNodeWithText("确认并前往支付宝").assertDoesNotExist()

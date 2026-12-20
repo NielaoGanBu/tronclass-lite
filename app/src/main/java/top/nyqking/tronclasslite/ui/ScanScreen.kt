@@ -93,6 +93,7 @@ import top.nyqking.tronclasslite.data.SessionExpiredException
 fun ScanScreen(
     app: AppState,
     target: ScanTarget,
+    onDeviceCode: ((String) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     ImmersiveBars()
@@ -146,6 +147,10 @@ fun ScanScreen(
     }
 
     fun handleRawQr(raw: String) {
+        if (target == ScanTarget.BathDevice) {
+            if (onDeviceCode != null) onDeviceCode(raw) else safeClose()
+            return
+        }
         if (target == ScanTarget.Smart) {
             ShareCodec.payloadFromText(raw)?.let { payload ->
                 app.pendingScheduleShare = payload
@@ -198,12 +203,13 @@ fun ScanScreen(
             controller.bindToLifecycle(lifecycleOwner)
             controller.setImageAnalysisAnalyzer(executor) { analyze(it) }
         }.onFailure {
-            errorMsg = "相机启动失败：${it.message ?: "设备不支持"}"
+            errorMsg = "相机启动失败，请检查权限后重试"
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            handled.set(true)
             runCatching { controller.clearImageAnalysisAnalyzer() }
             runCatching { controller.unbind() }
             executor.shutdown()
@@ -277,7 +283,7 @@ fun ScanScreen(
             }
         }
         if (granted && errorMsg == null) Text(
-            if (target == ScanTarget.Smart) "对准签到或课表分享二维码" else "对准教室大屏上的签到二维码", modifier = Modifier.align(Alignment.BottomCenter)
+            if (target == ScanTarget.BathDevice) "对准浴室水控设备二维码" else if (target == ScanTarget.Smart) "对准签到或课表分享二维码" else "对准教室大屏上的签到二维码", modifier = Modifier.align(Alignment.BottomCenter)
                 .navigationBarsPadding().padding(bottom = 64.dp),
             color = Color.White.copy(alpha = .84f), style = MaterialTheme.typography.bodyMedium,
         )
@@ -301,7 +307,7 @@ fun ScanScreen(
             ) {
                 LiteIconView(LiteIcon.Close, tint = Color.White, size = 18.dp)
             }
-            Text(if (target == ScanTarget.Smart) "扫一扫" else "扫一扫点名二维码", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text(if (target == ScanTarget.BathDevice) "扫码关联水控设备" else if (target == ScanTarget.Smart) "扫一扫" else "扫一扫点名二维码", color = Color.White, style = MaterialTheme.typography.titleMedium)
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -318,6 +324,13 @@ fun ScanScreen(
             }
         }
 
+        if (target == ScanTarget.BathDevice) {
+            androidx.compose.material3.TextButton(
+                onClick = { safeClose() },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                    .padding(bottom = if (errorMsg == null) 8.dp else 94.dp),
+            ) { Text("手动输入设备编号", color = Color.White) }
+        }
         errorMsg?.let { msg ->
             Surface(
                 shape = RoundedCornerShape(14.dp),

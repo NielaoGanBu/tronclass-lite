@@ -39,7 +39,7 @@ python -B scripts/verify_campus_apk.py --unsigned-beta
 
 ## 设备授权与续期契约
 
-- 客户端只向构建时指定的 IP 拨号。9444 与 9443 均按服务域名发送 SNI 并启用 HTTPS 主机名校验。内层始终使用 `ssgl.usst.edu.cn` 的名称、Host 与独立系统信任上下文。签发客户端无学校 Cookie、设备证书或 Authorization 头，禁跟随重定向。
+- 免码申请和续期优先使用接入域名的 HTTPS 443（/usst-device/v1/challenge 和 /usst-device/v1/enroll），仅在挑战获取失败时回退到预置 IP 的 9444。配对码模式固定使用 9444，申请不跨端口重放。443 必须连接同一签发服务，关闭缓存、访问日志与重定向，并仅允许两个固定的 POST 路径。宿舍数据通道固定直拨 9443。所有端口均按服务域名发送 SNI 并校验主机名。内层始终使用 `ssgl.usst.edu.cn` 的名称、Host 与独立系统信任上下文。签发客户端无学校 Cookie、设备证书或 Authorization 头，禁跟随重定向。
 - 每个账号和服务使用独立 AndroidKeyStore EC P-256 密钥。需要管理员预授权时，可点「仅在手机生成公钥指纹」，将界面显示的 SPKI DER SHA-256 小写十六进制指纹交给管理员核对。另一种方式是使用管理员提供的 20 位十六进制单次配对码，去空格并转换为小写，15 分钟内有效。服务端负责单次消费、限流、授权及撤销。
 - `POST /v1/challenge` 发送 `{}`。成功为 HTTP 200 JSON，`challenge` 是 64 位小写十六进制的一次性随机字符串。两次 POST 均带 `Content-Type: application/json`，消息体不超过 4096 字节。
 - `POST /v1/enroll` 发送 `challenge`、`publicKey`、`signature` 和可选 `code`。publicKey 为 SPKI DER 标准 Base64，signature 为对 UTF-8 字符串 `usst-dorm-v1:` 紧接原 challenge 使用 SHA256withECDSA 签出的 DER，再使用标准 Base64，无换行。管理员预授权和后续续签均省略 code。
@@ -60,4 +60,4 @@ python -B scripts/verify_campus_apk.py --unsigned-beta
 python3 -B deploy/usst-dorm/loopback_test.py --nginx /path/to/nginx --client-classpath schedule/build/reports/dorm-probe/classpath.txt
 ~~~
 
-实现参考 [NGINX stream TLS](https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html)、[NGINX stream TCP 上游](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html)、[Android Keystore](https://developer.android.com/privacy-and-security/keystore)、[Android KeyChain](https://developer.android.com/reference/android/security/KeyChain)、[Netty SslHandler](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html)。
+实现参考 [NGINX stream TLS](https://nginx.org/en/docs/stream/ngx_stream_ssl_module.html)、[NGINX stream TCP 上游](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html)、[Android Keystore](https://developer.android.com/privacy-and-security/keystore)、[Android KeyChain](https://developer.android.com/reference/android/security/KeyChain)、[OkHttp](https://square.github.io/okhttp/)。

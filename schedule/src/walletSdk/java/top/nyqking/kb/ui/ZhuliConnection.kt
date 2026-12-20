@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
@@ -72,7 +73,7 @@ fun ProvideZhuliWallet(access: WalletAccess?, content: @Composable () -> Unit) {
 // The optional build retains the injection boundary even before a partner is linked.
 @Keep
 @Composable
-internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCount: Int): ZhuliPanel? {
+internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCount: Int, connectivity: Int = 0): ZhuliPanel? {
     val access = LocalWalletAccess.current ?: return null
     if (profile.isNullOrBlank() || profile != access.profile) return null
     val activity = LocalActivity.current ?: return null
@@ -111,7 +112,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
         }
         when {
             current is WalletLogin.Connected && chosen != null && chosen != current.owner.project ->
-                ZhuliPanel(current, summary = {
+                ZhuliPanel(current, showRecharge = false, summary = {
                     Text("住理项目与所选项目不一致", color = colors.mustInk)
                     TextButton(onClick = disconnect, enabled = !working) { Text("退出住理") }
                 })
@@ -133,17 +134,33 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                         if (pending) controller.poll()
                     }
                 }
+                var observedNetwork by remember { mutableIntStateOf(connectivity) }
+                LaunchedEffect(connectivity, foreground, state.busy, state.unresolved) {
+                    if (!foreground || observedNetwork == connectivity || state.busy) return@LaunchedEffect
+                    observedNetwork = connectivity
+                    // Never restart a payment or interfere with an in-flight reconciliation.
+                    if (!state.unresolved && state.balance?.availableFen == null &&
+                        state.problem in setOf(WalletProblem.BALANCE, WalletProblem.OFFERS)) {
+                        kotlinx.coroutines.delay(500)
+                        if (!controller.state.value.unresolved && !controller.state.value.busy) controller.refresh()
+                    }
+                }
                 val recheck: () -> Unit = { connectedScope.launch { controller.checkOrder() } }
                 val canUse = foreground && !working && !state.busy
                 // A mismatched owner may still refresh or sign out, but never create or pay an order.
                 val canTransact = canUse && state.problem != WalletProblem.IDENTITY
                 ZhuliPanel(
                     identity = current,
+                    exit = disconnect.takeIf { canUse },
+                    device = if (access is top.nyqking.wallet.BathDeviceAccess) ({
+                        BathDeviceButton(access, current, canTransact && !state.unresolved)
+                    }) else null,
+                    chargeEnabled = canTransact && !state.unresolved,
                     summary = {
                         ConnectedBalance(
                             current.project, state, canUse,
                             refresh = { connectedScope.launch { controller.refresh() } },
-                            checkOrder = recheck, disconnect = disconnect,
+                            checkOrder = recheck,
                         )
                         summaryError()
                     },
@@ -181,8 +198,9 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                 val loginStep = when {
                     needsProjectBind -> "选择住理项目"
                     needsAuthBindPhone -> "前往住理验证手机"
-                    else -> "登录住理"
+                    else -> if (access.supportsInAppRecharge) "支付宝授权登录住理" else "登录住理"
                 }
+                var passwordSheet by remember(current) { mutableStateOf(false) }
                 var picking by remember(current) { mutableStateOf(needsProjectBind) }
                 var bindMode by remember(current) { mutableIntStateOf(0) }
                 var bindPhone by remember(current) { mutableStateOf("") }
@@ -190,22 +208,28 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                 var bindPassword by remember(current) { mutableStateOf("") }
                 var codeRequested by remember(current) { mutableStateOf(false) }
                 LaunchedEffect(current) { if (current == WalletLogin.SignedOut) chosen = null }
-                ZhuliPanel(current, summary = {
+                ZhuliPanel(current, showRecharge = false, summary = {
                     if (current == WalletLogin.VerifyPhone && phoneBinding != null) {
                         Text("首次支付宝登录 · 绑定手机号", color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text("该支付宝尚未关联住理手机号。验证后会在本应用内继续登录。", color = colors.muted, fontSize = 13.sp, lineHeight = 19.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("请选择验证方式，绑定后自动登录。", color = colors.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("短信验证码绑定", "账号密码绑定").forEachIndexed { index, label ->
-                                TextButton(enabled = foreground && !working, onClick = {
+                                androidx.compose.material3.FilterChip(
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = colors.accentSoft, selectedLabelColor = colors.accent,
+                                    ),
+                                    selected = bindMode == index, enabled = foreground && !working, onClick = {
+                                    if (bindMode != index) bindPassword = ""
                                     bindMode = index
                                     feedback = null
-                                }) {
+                                }, label = {
                                     Text(
                                         label,
                                         color = if (bindMode == index) colors.accent else colors.muted,
                                         fontWeight = if (bindMode == index) FontWeight.Bold else FontWeight.Normal,
                                     )
-                                }
+                                })
                             }
                         }
                         OutlinedTextField(
@@ -213,6 +237,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                             enabled = foreground && !working, label = { Text("手机号") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
                         )
                         if (bindMode == 0) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -220,7 +245,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                                     value = smsCode, onValueChange = { smsCode = it }, singleLine = true,
                                     enabled = foreground && !working, label = { Text("短信验证码") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
                                 )
                                 TextButton(
                                     enabled = foreground && !working && bindPhone.isNotBlank(),
@@ -230,6 +255,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                             OutlinedTextField(
                                 value = bindPassword, onValueChange = { bindPassword = it }, singleLine = true,
                                 enabled = foreground && !working, label = { Text("设置/确认登录密码（可选）") },
+                                shape = RoundedCornerShape(14.dp),
                                 visualTransformation = PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 modifier = Modifier.fillMaxWidth(),
@@ -237,12 +263,14 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                             Button(
                                 enabled = foreground && !working && bindPhone.isNotBlank() && smsCode.isNotBlank(),
                                 onClick = { perform({ phoneBinding.bindPhoneByCode(bindPhone, smsCode, bindPassword) }) },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(14.dp),
                             ) { Text(if (working) "正在绑定…" else "绑定并登录") }
                         } else {
                             OutlinedTextField(
                                 value = bindPassword, onValueChange = { bindPassword = it }, singleLine = true,
                                 enabled = foreground && !working, label = { Text("住理登录密码（6 位）") },
+                                shape = RoundedCornerShape(14.dp),
                                 visualTransformation = PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 modifier = Modifier.fillMaxWidth(),
@@ -250,21 +278,36 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                             Button(
                                 enabled = foreground && !working && bindPhone.isNotBlank() && bindPassword.isNotBlank(),
                                 onClick = { perform({ phoneBinding.bindPhoneByPassword(bindPhone, bindPassword) }) },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(14.dp),
                             ) { Text(if (working) "正在绑定…" else "绑定并登录") }
                         }
                         if (codeRequested) Text("已请求短信验证码，请查收。", color = colors.muted, fontSize = 13.sp)
                         TextButton(onClick = disconnect, enabled = !working) { Text("取消关联") }
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("钱包未连接", color = colors.muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                            TextButton(enabled = foreground && !working, onClick = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("钱包未连接", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.text)
+                            Text(when (current) {
+                                is WalletLogin.ChooseProject -> "选择所在校区，查看对应的洗浴钱包。"
+                                WalletLogin.VerifyPhone -> "验证手机号后即可查看余额。"
+                                else -> if (access.supportsInAppRecharge) "登录后可查看洗浴余额、补贴和充值状态。" else "登录后可查看洗浴余额。"
+                            }, color = colors.muted, fontSize = 14.sp, lineHeight = 21.sp)
+                            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(15.dp),
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                                enabled = foreground && !working, onClick = {
                                 when (current) {
                                     is WalletLogin.ChooseProject -> picking = true
                                     WalletLogin.VerifyPhone -> perform { access.verifyPhone(activity) }
                                     else -> perform { access.signIn(activity) }
                                 }
                             }) { Text(if (working) "正在处理…" else loginStep) }
+                            if (current == WalletLogin.SignedOut && access is top.nyqking.wallet.PasswordLoginAccess) {
+                                TextButton(enabled = foreground && !working,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    onClick = { passwordSheet = true }) { Text("手机号密码登录") }
+                                if (passwordSheet) PasswordLoginSheet(access, foreground) { passwordSheet = false }
+                            }
                         }
                         if (current == WalletLogin.VerifyPhone) {
                             Text("请在住理提供的页面完成验证。", color = colors.muted, fontSize = 13.sp)
@@ -291,24 +334,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                             TextButton(onClick = disconnect, enabled = !working) { Text("退出住理") }
                         }
                     } else summaryError()
-                }, recharge = if (access.supportsInAppRecharge) ({ dismiss ->
-                    Text("钱包充值（支付宝）", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.text)
-                    Text("全部步骤在本应用内完成，不再跳转外部应用。", color = colors.muted, fontSize = 14.sp, lineHeight = 20.sp)
-                    when (current) {
-                        WalletLogin.VerifyPhone -> Text("请先在上方卡片完成手机号绑定。", color = colors.text, fontSize = 14.sp)
-                        is WalletLogin.ChooseProject -> Text("请先返回校园卡片选择并绑定住理项目。", color = colors.text, fontSize = 14.sp)
-                        WalletLogin.SignedOut -> {
-                            Text("使用支付宝官方授权登录住理账号；首次登录需绑定一次手机号。", color = colors.text, fontSize = 14.sp, lineHeight = 20.sp)
-                            Button(
-                                enabled = foreground && !working,
-                                onClick = { perform { access.signIn(activity) } },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text(if (working) "正在处理…" else "支付宝授权登录住理") }
-                        }
-                        is WalletLogin.Connected -> Unit
-                    }
-                    TextButton(onClick = dismiss) { Text("返回校园") }
-                }) else null)
+                })
             }
         }
     }

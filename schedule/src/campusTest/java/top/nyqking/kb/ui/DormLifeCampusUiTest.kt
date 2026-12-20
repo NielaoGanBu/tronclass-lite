@@ -291,6 +291,9 @@ class DormLifeCampusUiTest {
             }
         }
         ui.onNodeWithText("申请校外查询").assertIsDisplayed()
+        for (secret in listOf("relay.example.org", "8.8.8.8", "9444", "9443", "443 /")) {
+            ui.onNodeWithText(secret, substring = true).assertDoesNotExist()
+        }
         assertEquals(0, generated)
         assertEquals(0, sent)
         ui.onNodeWithText("申请校外查询").performClick()

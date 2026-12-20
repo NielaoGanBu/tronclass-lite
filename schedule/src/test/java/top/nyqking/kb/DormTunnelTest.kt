@@ -80,6 +80,16 @@ class DormTunnelTest {
         fun leaf(identity: Identity) = Base64.getEncoder().encodeToString(identity.cert.encoded)
         const val RESULT = """{"Status":200,"Success":true,"Data":{"StudentId":"sample","SurplusZM":"2.00 度"}}"""
 
+        fun trustFor(identity: Identity): javax.net.ssl.X509TrustManager {
+            val store = KeyStore.getInstance("PKCS12").apply {
+                load(null, null)
+                setCertificateEntry("local", identity.cert)
+            }
+            return TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+                init(store)
+            }.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().single()
+        }
+
         fun context(identity: Identity?, trust: Identity, client: Boolean = false, conscrypt: Boolean = false): SSLContext {
             val keyManagers: Array<out KeyManager>? = when {
                 identity == null -> emptyArray()
@@ -205,6 +215,51 @@ class DormTunnelTest {
         }
     }
 
+    @Test fun fallbackOnlyForChallengeNeverReplaysEnrollment() {
+        val calls = mutableListOf<String>()
+        val route = EnrollmentRoute(DormIssuer { path, _ ->
+            calls.add("primary$path")
+            throw DormAccessFailure(DormProblem.ENROLL_NETWORK)
+        }, DormIssuer { path, _ ->
+            calls.add("secondary$path")
+            if (path.endsWith("enroll")) throw DormAccessFailure(DormProblem.ENROLL_TIMEOUT)
+            json("{}")
+        })
+        route.post("/v1/challenge", "{}")
+        assertThrows(DormAccessFailure::class.java) { route.post("/v1/enroll", "{}") }
+        assertThrows(IllegalStateException::class.java) { route.post("/v1/enroll", "{}") }
+        assertEquals(listOf("primary/v1/challenge", "secondary/v1/challenge", "secondary/v1/enroll"), calls)
+    }
+
+    @Test fun primaryDenialNeverSwitchesRoute() {
+        for (code in listOf(403, 429)) {
+            val route = EnrollmentRoute(DormIssuer { _, _ -> json("{}", code) },
+                DormIssuer { _, _ -> error("unexpected fallback") })
+            assertEquals(code, route.post("/v1/challenge", "{}").status)
+        }
+    }
+
+    @Test fun enrollmentNeverPostsToTrustedCertificateForWrongHost() {
+        val listener = context(badId, phoneId).listen()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val received = executor.submit<Boolean> {
+                (listener.accept() as SSLSocket).use { socket ->
+                    socket.soTimeout = 4000
+                    runCatching { socket.startHandshake(); socket.inputStream.read() >= 0 }.getOrDefault(false)
+                }
+            }
+            val client = DeviceIssuer(relayId.name, InetSocketAddress(loopback, listener.localPort),
+                {}, trustFor(badId))
+            val failure = assertThrows(DormAccessFailure::class.java) { client.post("/v1/challenge", "{}") }
+            assertEquals(DormProblem.ENROLL_TLS, failure.problem)
+            assertFalse(received.get(6, TimeUnit.SECONDS))
+        } finally {
+            listener.close()
+            executor.shutdownNow()
+        }
+    }
+
     @Test fun challengeEnrollmentAndRelayHandshakeAreOneFlowWithoutSchoolInformation() {
         val issuer = context(relayId, phoneId).listen()
         val executor = Executors.newSingleThreadExecutor()
@@ -219,7 +274,7 @@ class DormTunnelTest {
                     assertEquals("POST $path HTTP/1.1", reader.readLine())
                     val headers = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }
                         .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
-                    assertEquals("${relayId.name}:9444", headers["host"])
+                    assertEquals("${relayId.name}:${issuer.localPort}", headers["host"])
                     assertEquals("application/json", headers["content-type"])
                     for (name in listOf("cookie", "authorization", "referer", "origin", "user-agent")) {
                         assertFalse(name in headers)
@@ -253,8 +308,8 @@ class DormTunnelTest {
         }
         try {
             PairOfServers().use { pair ->
-                val client = DormTunnel.issuer(
-                    pair.endpoint, {}, context(null, relayId), InetSocketAddress(loopback, issuer.localPort),
+                val client = DeviceIssuer(
+                    pair.endpoint.host, InetSocketAddress(loopback, issuer.localPort), {}, trustFor(relayId),
                 )
                 var cached: String? = null
                 val cert = DormPairing.acquire(
@@ -450,7 +505,8 @@ class DormTunnelTest {
             assertEquals(0, pair.hits.get())
         }
         PairOfServers(requireCertificate = false).use { pair ->
-            assertThrows(DormAccessFailure::class.java) { pair.request() }
+            val rejected = assertThrows(DormAccessFailure::class.java) { pair.request() }
+            assertEquals(DormProblem.RELAY_NO_IDENTITY, rejected.problem)
             assertEquals(0, pair.hits.get())
             assertEquals(0, pair.captures.size())
         }
@@ -458,7 +514,7 @@ class DormTunnelTest {
 
     @Test fun validButWrongHostnameAndUnknownCaFailOnEitherLayerBeforeHttp() {
         PairOfServers(relay = badId).use { pair ->
-            assertEquals(DormProblem.RELAY_TLS, assertThrows(DormAccessFailure::class.java) { pair.request() }.problem)
+            assertEquals(DormProblem.RELAY_TRUST, assertThrows(DormAccessFailure::class.java) { pair.request() }.problem)
             assertEquals(0, pair.hits.get())
         }
         PairOfServers(school = badId).use { pair ->
@@ -484,6 +540,15 @@ class DormTunnelTest {
             )) assertThrows(IllegalArgumentException::class.java) { pair.request(target = target) }
             assertEquals(0, pair.hits.get())
         }
+    }
+
+    @Test fun importedProfileMustMatchTheProvisionedDigest() {
+        val endpoint = checkNotNull(DormEndpoint.parse("relay.example.org", "9443", "8.8.8.8"))
+        val digest = RelayProfile.digest(endpoint)
+        assertEquals(endpoint.host, RelayProfile.parse("relay.example.org|8.8.8.8", digest)?.host)
+        assertNull(RelayProfile.parse("relay.example.org|8.8.4.4", digest))
+        assertNull(RelayProfile.parse("other.example.org|8.8.8.8", digest))
+        assertNull(RelayProfile.parse("relay.example.org|8.8.8.8|123", digest))
     }
 
     @Test fun endpointIsANameAndOptionalPublicIpv4NeverChangesTheTlsName() {

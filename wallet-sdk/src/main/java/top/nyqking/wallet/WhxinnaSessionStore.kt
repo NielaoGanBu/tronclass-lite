@@ -21,6 +21,8 @@ interface WhxinnaSessionPersistence {
     fun read(): WhxinnaSession?
     fun write(session: WhxinnaSession)
     fun clear()
+    fun readDevice(owner: WalletId): String? = null
+    fun writeDevice(owner: WalletId, id: String?) { error("设备存储不可用") }
 }
 
 class WhxinnaSessionStore(context: Context, private val profile: String) : WhxinnaSessionPersistence {
@@ -47,8 +49,36 @@ class WhxinnaSessionStore(context: Context, private val profile: String) : Whxin
         prefs.edit().putString(key, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
     }
 
+    private val deviceKey get() = "device_" + key
+
+    private fun deviceOwner(owner: WalletId) =
+        listOf(profile, owner.account, owner.project, owner.wallet, owner.merchant)
+            .joinToString("") { "${it.length}:$it" }.toByteArray()
+
+    override fun readDevice(owner: WalletId): String? = runCatching {
+        val encoded = prefs.getString(deviceKey, null) ?: return null
+        val body = Base64.decode(encoded, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, existingKey() ?: return null, GCMParameterSpec(128, body.copyOfRange(0, IV)))
+        cipher.updateAAD(deviceOwner(owner))
+        cipher.doFinal(body, IV, body.size - IV).toString(Charsets.UTF_8)
+    }.getOrNull()
+
+    override fun writeDevice(owner: WalletId, id: String?) {
+        if (id == null) {
+            prefs.edit().remove(deviceKey).apply()
+            return
+        }
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, createOrLoadKey())
+        cipher.updateAAD(deviceOwner(owner))
+        val bytes = cipher.iv + cipher.doFinal(id.toByteArray())
+        prefs.edit().putString(deviceKey, Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
+    }
+
     override fun clear() {
-        prefs.edit().remove(key).apply()
+        prefs.edit().remove(key).remove(deviceKey).apply()
     }
 
     companion object {

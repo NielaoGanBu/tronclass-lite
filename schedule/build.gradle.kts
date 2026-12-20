@@ -59,9 +59,9 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     // 使用宿主已有的严格流式 JSON 解析器，避免 Android JSONObject 的宽松语法和类型转换。
     implementation("com.google.code.gson:gson:2.15.0")
-    // 两层独立的系统 SSLEngine，HTTP 仅在通过校方主机名验证的内层发送。
-    implementation("io.netty:netty-codec-http:4.1.142.Final")
-    implementation("io.netty:netty-handler:4.1.142.Final")
+    // 两层独立的系统 TLS 连接，HTTP 仅在通过校方主机名验证的内层发送。
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.caverock:androidsvg-aar:1.4")
     // 内置中文模型，用户选择的住理余额截图无需上传或临时下载模型。
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")

@@ -119,7 +119,7 @@ def publish(sha, name, code, notes, files):
     check_tag(tag, sha)
     draft = json.loads(gh("api", "--method", "POST", f"{API}/releases",
                           "-f", f"tag_name={tag}", "-f", f"target_commitish={sha}",
-                          "-f", f"name=畅课 Lite {tag}", "-f", f"body={notes}",
+                          "-f", f"name=上理助手 {tag}", "-f", f"body={notes}",
                           "-F", "draft=true", "-F", "prerelease=false"))
     release_id = draft["id"]
     require(type(release_id) is int and release_id > 0, "invalid draft id")

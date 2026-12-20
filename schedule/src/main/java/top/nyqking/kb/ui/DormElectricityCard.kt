@@ -82,6 +82,8 @@ internal fun rememberDormPanel(
     onPairingRequested: (() -> Unit)? = null,
     retryAfterPairing: Boolean = false,
     consumeRetry: () -> Unit = {},
+    foreground: Boolean = true,
+    connectivity: Int = 0,
 ): DormPanel {
     val context = LocalContext.current.applicationContext
     if (student == "" && BuildConfig.DEBUG) {
@@ -115,8 +117,13 @@ internal fun rememberDormPanel(
         var loading by remember { mutableStateOf(false) }
         var showLogin by remember { mutableStateOf(false) }
         var cached by remember { mutableStateOf(true) }
+        var startedOn by remember { mutableStateOf(connectivity) }
+        var prompted by remember(visible) { mutableStateOf(false) }
+        val latestNetwork by rememberUpdatedState(connectivity)
+        val canPrompt by rememberUpdatedState(visible && foreground)
         fun refresh(afterWebLogin: Boolean, callback: String? = null) {
             if (loading) return
+            startedOn = latestNetwork
             loading = true
             problem = null
             cached = true
@@ -132,9 +139,13 @@ internal fun rememberDormPanel(
                         }
                         is DormResult.Failed -> {
                             problem = result.problem
-                            if ((network == DormNetwork.Direct && result.problem == DormProblem.UNREACHABLE) ||
-                                (network is DormNetwork.Automatic && result.problem == DormProblem.PENDING_APPROVAL)
-                            ) requestPairing?.invoke()
+                            if (canPrompt && !prompted && startedOn == latestNetwork &&
+                                ((network == DormNetwork.Direct && result.problem == DormProblem.UNREACHABLE) ||
+                                    (network is DormNetwork.Automatic && result.problem in approvalIssues))
+                            ) {
+                                prompted = true
+                                requestPairing?.invoke()
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -146,10 +157,21 @@ internal fun rememberDormPanel(
                 }
             }
         }
-        LaunchedEffect(visible) { if (!visible) showLogin = false }
-        LaunchedEffect(visible, retryAfterPairing) {
-            if (visible && retryAfterPairing && network is DormNetwork.Automatic) {
-                consumeRetry()
+        LaunchedEffect(visible, foreground) {
+            if (!visible) showLogin = false
+            if (!visible || !foreground) cached = true
+        }
+        LaunchedEffect(visible, foreground, retryAfterPairing, connectivity, loading) {
+            if (!visible || !foreground || loading || showLogin) return@LaunchedEffect
+            val retry = retryAfterPairing && network is DormNetwork.Automatic
+            val changed = startedOn != connectivity && problem in retryableNetworkIssues
+            // Refresh stale data on entry only after the owner has enabled the private connection.
+            val stale = network is DormNetwork.Automatic && cached && problem == null &&
+                (last?.let { System.currentTimeMillis() - it.checkedAt >= 300_000L } ?: true)
+            if (retry || changed || stale) {
+                if (changed) kotlinx.coroutines.delay(500)
+                if (loading || showLogin) return@LaunchedEffect
+                if (retry) consumeRetry()
                 refresh(afterWebLogin = false)
             }
         }
@@ -169,24 +191,29 @@ internal fun rememberDormPanel(
             DormProblem.NO_READINGS -> "宿舍系统暂未返回读数，请稍后再试。"
             DormProblem.INVALID_RESPONSE -> "宿舍系统返回的数据无法核实，请稍后重试。"
             DormProblem.UNREACHABLE -> if (network is DormNetwork.Relay) "无法连接校方认证站，请检查网络后重试。"
+                else if (requestPairing != null) "学校直连失败。请接入校园网后重试，或点上方「校外查询」。"
                 else "学校直连失败。请接入校园网后重试，或在电费网络中设置私有接入。"
             DormProblem.VERIFY_STUDENT -> "需要重新同步课表，核实本人学号。"
             DormProblem.DEVICE_CERTIFICATE, DormProblem.RELAY_UNREACHABLE, DormProblem.RELAY_TLS,
+            DormProblem.RELAY_TRUST, DormProblem.RELAY_TIMEOUT, DormProblem.RELAY_NO_IDENTITY,
             DormProblem.SCHOOL_TLS, DormProblem.INVALID_NETWORK, DormProblem.DEVICE_KEY, DormProblem.PAIRING_REQUIRED,
-            DormProblem.ENROLL_TLS, DormProblem.RATE_LIMITED, DormProblem.ENROLL_FAILED,
+            DormProblem.ENROLL_TLS, DormProblem.ENROLL_NETWORK, DormProblem.ENROLL_TIMEOUT, DormProblem.RATE_LIMITED, DormProblem.ENROLL_FAILED,
             DormProblem.PENDING_APPROVAL, DormProblem.APPROVAL_TIMEOUT -> privateNetworkMessage(issue)
             null -> when {
                 last != null -> null
                 network is DormNetwork.Relay -> "通过个人专用连接查询本人的照明与空调余量。"
+                requestPairing != null -> "使用移动网络时，可点上方「校外查询」申请接入。"
                 else -> "查询本人照明和空调余额。校外可在电费网络中设置私有接入。"
             }
         }
+        val reopen = requestPairing != null && network is DormNetwork.Automatic && issue in approvalIssues
         val auth = issue == DormProblem.SIGN_IN || issue == DormProblem.ACCOUNT_MISMATCH
         DormPanel(
             snapshot = last.takeUnless { issue == DormProblem.ACCOUNT_MISMATCH || issue == DormProblem.VERIFY_STUDENT },
             message = message, cached = cached, busy = loading, warning = issue != null,
             action = when {
                 loading -> "查询中"
+                reopen -> "查看授权"
                 auth -> "学校认证"
                 issue == DormProblem.VERIFY_STUDENT -> "同步课表"
                 issue != null -> "重试"
@@ -195,6 +222,7 @@ internal fun rememberDormPanel(
             },
             onAction = {
                 when {
+                    reopen -> requestPairing?.invoke()
                     auth -> showLogin = true
                     issue == DormProblem.VERIFY_STUDENT -> onVerifyStudent()
                     else -> refresh(afterWebLogin = false)
@@ -203,6 +231,9 @@ internal fun rememberDormPanel(
         )
     }
 }
+
+private val approvalIssues = setOf(DormProblem.PENDING_APPROVAL, DormProblem.PAIRING_REQUIRED)
+private val retryableNetworkIssues = setOf(DormProblem.UNREACHABLE, DormProblem.RELAY_UNREACHABLE, DormProblem.RELAY_TIMEOUT, DormProblem.ENROLL_NETWORK, DormProblem.ENROLL_TIMEOUT)
 
 private val dormTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.CHINA)
 

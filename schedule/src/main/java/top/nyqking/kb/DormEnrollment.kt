@@ -246,7 +246,7 @@ internal object DormEnrollment {
             val key = loadOrGenerate(alias)
             val previous = prefs(context).getString(alias, null)
             val certificate = DormPairing.acquire(
-                key, DormTunnel.issuer(network.endpoint, ::guard), previous, code, System::currentTimeMillis, ::guard,
+                key, DormTunnel.issuer(network.endpoint, ::guard, code.isNotBlank()), previous, code, System::currentTimeMillis, ::guard,
             ) { encoded ->
                 synchronized(this@DormEnrollment) {
                     guard()

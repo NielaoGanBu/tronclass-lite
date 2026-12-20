@@ -664,7 +664,6 @@ class WhxinnaApi(
     ): AgreementRequestResult {
         if (channel == 1) {
             val url = buildAlipayWithholdSignUrl(type = "alipayWithhold")
-            debugLogger?.invoke("[API] ALIPAY_SIGN_URL -> $url")
             return AgreementRequestResult(signUrl = url, rawData = url)
         }
         val params = linkedMapOf<String, Any?>("channel" to channel)
@@ -978,6 +977,7 @@ class WhxinnaApi(
         path: String,
         params: Map<String, Any?>
     ): JsonElement {
+        require(platformBaseUrl.startsWith("https://", ignoreCase = true))
         val signedParams = WhxinnaSigner.signRequestParams(
             rawParams = params,
             secretKey = WhxinnaSigner.PLATFORM_SECRET
@@ -990,7 +990,7 @@ class WhxinnaApi(
             }
             signedParams.forEach { (k, v) -> parameter(k, v) }
         }
-        return parseEnvelope(path, signedParams, response, verifySignSecret = null)
+        return parseEnvelope(path, response, verifySignSecret = null)
     }
 
     private suspend fun requestProject(
@@ -1035,22 +1035,19 @@ class WhxinnaApi(
             contentType(ContentType.Application.Json)
             signedParams.forEach { (k, v) -> parameter(k, v) }
         }
-        return parseEnvelope(path, signedParams, response, verifySignSecret = secretKey.ifBlank { null })
+        return parseEnvelope(path, response, verifySignSecret = secretKey.ifBlank { null })
     }
 
     private suspend fun parseEnvelope(
         path: String,
-        sentParams: Map<String, String>,
         response: HttpResponse,
         verifySignSecret: String?
     ): JsonElement {
         val statusCode = response.status.value
         val rawBody = response.bodyAsText()
-        val safeParams = sentParams.entries
-            .filterNot { it.key in REDACTED_PARAM_KEYS }
-            .joinToString(",") { "${it.key}=${it.value.take(64)}" }
+        // Never emit URLs, request values, payment payloads or any response bytes.
+        if (!path.startsWith("/webapi/users/")) debugLogger?.invoke("HTTP $statusCode")
         if (statusCode == 401) {
-            debugLogger?.invoke("[API] GET $path params={$safeParams} -> HTTP 401")
             throw WhxinnaApiException(
                 errMsg = "login_timeout",
                 message = "登录状态已失效，请重新登录 (http_401)",
@@ -1059,7 +1056,6 @@ class WhxinnaApi(
             )
         }
         if (statusCode !in 200..299) {
-            debugLogger?.invoke("[API] GET $path params={$safeParams} -> HTTP $statusCode body=${rawBody.take(200)}")
             throw WhxinnaApiException(
                 errMsg = "http_$statusCode",
                 message = "网络请求失败 (HTTP $statusCode)",
@@ -1070,14 +1066,12 @@ class WhxinnaApi(
         val envelope = try {
             sharedJson.parseToJsonElement(rawBody).jsonObject
         } catch (_: Exception) {
-            debugLogger?.invoke("[API] GET $path params={$safeParams} -> HTTP $statusCode raw=${rawBody.take(180)}")
             return JsonPrimitive(rawBody)
         }
 
         val errMsg = envelope.str("err_msg")
         val msg = envelope.str("msg")
         if (errMsg in LOGOUT_ERR_MSGS || msg == "登录信息已失效，请重新登录！") {
-            debugLogger?.invoke("[API] LOGOUT $path params={$safeParams} -> err=$errMsg msg=$msg")
             val codeTag = errMsg.ifBlank { "session_expired" }
             throw WhxinnaApiException(
                 errMsg = errMsg,
@@ -1087,7 +1081,6 @@ class WhxinnaApi(
         }
 
         if (verifySignSecret != null && !WhxinnaSigner.checkSign(envelope, verifySignSecret)) {
-            debugLogger?.invoke("[API] SIGN_ERR $path params={$safeParams}")
             throw WhxinnaApiException(
                 errMsg = "api_sign_error",
                 message = "服务端响应签名校验失败 (api_sign_error)",
@@ -1097,7 +1090,6 @@ class WhxinnaApi(
 
         val result = envelope["result"]?.jsonPrimitive?.booleanOrNull
         if (result == false) {
-            debugLogger?.invoke("[API] FAIL $path params={$safeParams} -> err=$errMsg msg=$msg")
             val humanMsg = when {
                 msg.isNotBlank() && errMsg.isNotBlank() && msg != errMsg -> "$msg ($errMsg)"
                 msg.isNotBlank() -> msg
@@ -1117,7 +1109,6 @@ class WhxinnaApi(
         } else {
             dataElement
         }
-        debugLogger?.invoke("[API] OK $path params={$safeParams} -> ${decoded.toString().take(320)}")
         return decoded
     }
 
@@ -1556,7 +1547,6 @@ class WhxinnaApi(
             "coupon" to "代金券"
         )
 
-        private val REDACTED_PARAM_KEYS = setOf("pwd", "password", "sign", "identitycode")
 
         private val LOGOUT_ERR_MSGS = setOf(
             "error_user_id",
@@ -1574,6 +1564,7 @@ class WhxinnaApi(
         }
 
         fun defaultHttpClient(): HttpClient = HttpClient {
+            followRedirects = false
             install(ContentNegotiation) {
                 json(sharedJson)
             }

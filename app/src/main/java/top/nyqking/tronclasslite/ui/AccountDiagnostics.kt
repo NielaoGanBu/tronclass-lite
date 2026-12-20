@@ -47,14 +47,18 @@ internal fun AccountDiagnostics(app: AppState) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("设备标识 deviceId", color = p.ink, style = MaterialTheme.typography.titleSmall)
-                    Text(id, color = p.ink2, style = MaterialTheme.typography.bodySmall)
+                    Text("设备标识（仅显示末四位）", color = p.ink, style = MaterialTheme.typography.titleSmall)
+                    Text("•••• " + id.takeLast(4), color = p.ink2, style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = {
                     context.getSystemService(ClipboardManager::class.java)
-                        ?.setPrimaryClip(ClipData.newPlainText("deviceId", id))
+                        ?.setPrimaryClip(ClipData.newPlainText("deviceId", id).apply {
+                            if (Build.VERSION.SDK_INT >= 33) description.extras = android.os.PersistableBundle().apply {
+                                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        })
                     if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制设备标识", Toast.LENGTH_SHORT).show()
-                }) { Text("复制") }
+                }) { Text("复制完整标识") }
             }
             HorizontalDivider(color = p.line)
             Row(verticalAlignment = Alignment.CenterVertically) {

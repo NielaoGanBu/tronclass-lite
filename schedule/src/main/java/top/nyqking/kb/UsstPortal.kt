@@ -14,6 +14,7 @@ internal class UsstPortal(
     private val transport: Transport = SchoolHttps(),
     private val ensureCurrent: () -> Unit = {},
 ) {
+    class HttpFailure(val status: Int) : IOException("学校服务响应异常")
     class SignInRequired : IOException("学校需要再次确认身份")
     class Response(
         val status: Int,
@@ -90,8 +91,11 @@ internal class UsstPortal(
         require(if (dorm) body == null && trustedDorm(url) else trusted(url))
         val response = transport.send(url, body, transport.getCookies(url))
         ensureCurrent()
-        if (response.status == 401 || response.status == 403) throw SignInRequired()
-        if (response.status !in 200..399) throw IOException("校方服务暂不可用")
+        // 正方教务对未认证的 XMLHttpRequest 返回空正文 901。只对教务站执行一次 SSO 恢复。
+        if (response.status == 401 || response.status == 403 ||
+            (response.status == 901 && URI(url).host == Service.ACADEMIC.host)
+        ) throw SignInRequired()
+        if (response.status !in 200..399) throw HttpFailure(response.status)
         for (header in response.setCookies) {
             ensureCurrent()
             // 宿舍业务站的 Cookie 不能扩展到学校父域，也不能覆盖教务、畅课或认证站。

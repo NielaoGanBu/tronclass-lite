@@ -113,8 +113,8 @@ internal fun AutomaticPairing(
             stop("应用已离开前台，自动检查已停止。")
         }
     }
-    LaunchedEffect(paired, network) {
-        if (paired) {
+    LaunchedEffect(paired, network, fromFailure) {
+        if (paired && fromFailure) {
             try {
                 digest = fingerprint()
             } catch (e: CancellationException) {
@@ -139,7 +139,6 @@ internal fun AutomaticPairing(
         else "申请时仅用本机匿名公钥和签名登记设备指纹，无需填写学校资料。管理员核对后即可查询。校方密码与会话不会交给接入服务。",
         color = c.muted, fontSize = 13.sp, lineHeight = 20.sp,
     )
-    Text("接入服务  ${network.endpoint.host}", color = c.muted, fontSize = 12.sp, lineHeight = 17.sp)
     digest?.let { value ->
         Column(
             Modifier.fillMaxWidth().background(c.surfaceSubtle, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp)

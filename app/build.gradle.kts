@@ -6,12 +6,9 @@ plugins {
 // 独立的 API 35 原生渲染回归套件。常规单测无需下载 Android 运行时镜像。
 val campusUiTests = providers.gradleProperty("campusUiTests").orNull == "true"
 
-// 可选的个人版接入点，只接受公网域名与 IPv4 的字面字符。密钥、证书、配对码均不进入构建。
-val relayHost = providers.environmentVariable("USST_RELAY_HOST").orNull.orEmpty().trim().lowercase()
-val relayIp = providers.environmentVariable("USST_RELAY_IP").orNull.orEmpty().trim()
-require(relayHost.isEmpty() == relayIp.isEmpty()) { "USST_RELAY_HOST 和 USST_RELAY_IP 需同时设置或同时留空" }
-require(relayHost.length <= 253 && relayHost.matches(Regex("[a-z0-9.-]*")) &&
-    relayIp.length <= 15 && relayIp.matches(Regex("[0-9.]*"))) { "私有接入地址格式无效" }
+// The endpoint itself is provisioned on the phone, never compiled into the APK.
+val relayDigest = providers.environmentVariable("USST_RELAY_DIGEST").orNull.orEmpty()
+require(relayDigest.isEmpty() || relayDigest.matches(Regex("[0-9a-f]{64}")))
 
 // Release credentials must be provisioned outside the checkout, never inferred from nearby files.
 fun signingValue(env: String, property: String): String? =
@@ -35,10 +32,9 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 305
+        versionCode = 312
         versionName = "3.0.0"
-        buildConfigField("String", "USST_RELAY_HOST", "\"\"")
-        buildConfigField("String", "USST_RELAY_IP", "\"\"")
+        buildConfigField("String", "USST_RELAY_DIGEST", "\"\"")
 
         ndk {
             // This distribution ships only to arm64 phones, not ChromeOS.
@@ -64,11 +60,10 @@ android {
     buildTypes {
         create("beta") {
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta.6"
-            buildConfigField("String", "USST_RELAY_HOST", "\"$relayHost\"")
-            buildConfigField("String", "USST_RELAY_IP", "\"$relayIp\"")
+            versionNameSuffix = "-beta.12"
+            buildConfigField("String", "USST_RELAY_DIGEST", "\"$relayDigest\"")
             isDebuggable = false
-            // 移除未使用的 Netty 服务端 TLS 探测代码及其示例私钥。Beta 保持类名，便于回归排错。
+            // Beta 保持类名，便于回归排错。
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-beta.pro")
             matchingFallbacks += listOf("release")
@@ -92,7 +87,6 @@ android {
         buildConfig = true
         compose = true
     }
-    packaging.resources.merges += "META-INF/io.netty.versions.properties"
     // 独立 JAR 的类路径索引在合并的 Android DEX 中无效。
     packaging.resources.excludes += "META-INF/INDEX.LIST"
     packaging.resources.excludes += "META-INF/services/reactor.blockhound.integration.BlockHoundIntegration"

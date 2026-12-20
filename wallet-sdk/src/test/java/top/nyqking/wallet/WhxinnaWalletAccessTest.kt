@@ -58,6 +58,91 @@ class WhxinnaWalletAccessTest {
         """{"rows":[{"id":"q20","quota":20.0,"gift":1.0,"label":"二十元"}]}""",
     )
 
+    @Test fun bathCodesAreDataNotNavigation() {
+        val id = "DEV-123456"
+        for (text in listOf(id, "https://zhuli.whxinna.com/?device_id=$id",
+            "https://uc-zhuli.whxinna.com/#/bath?deviceId=$id", "https://zhuli.whxinna.com/device/$id",
+            """{"deviceId":"$id"}""")) {
+            assertEquals(id, BathReference.parse(text)?.value)
+        }
+        assertEquals("12:34:56:AB:CD:EF", BathReference.parse("https://zhuli.whxinna.com/?mac=123456abcdef")?.value)
+        for (invalid in listOf("https://whxinna.com.example/device/$id", "javascript:alert(1)",
+            "https://zhuli.whxinna.com/?deviceId=$id&mac=123456abcdef", "https://other.example/?id=123",
+            "https://zhuli.whxinna.com/?deviceId=123%0A456", "x".repeat(4096))) {
+            assertNull(BathReference.parse(invalid))
+        }
+    }
+
+    @Test fun deviceLookupOnlyReadsTheExpectedDeviceAndDoesNotForwardOtherFields() = runBlocking {
+        val calls = mutableListOf<String>()
+        val api = api { path, query ->
+            calls += path
+            assertFalse(query.contains("not-forwarded"))
+            when (path) {
+                "/webapi/oauth/login" -> envelope(connectedData)
+                "/webapi/v1/device/get_by_id" -> envelope("""{"device_id":"1001","device_name":"示例淋浴","room_name":"01"}""")
+                else -> error("unexpected operation")
+            }
+        }
+        val access = WhxinnaWalletAccess("test", api, MemoryStore())
+        try {
+            access.acceptAuthCode("test")
+            val owner = (access.login.value as WalletLogin.Connected).owner
+            val ref = checkNotNull(BathReference.parse("https://zhuli.whxinna.com/?deviceId=1001&token=not-forwarded"))
+            assertEquals("示例淋浴", access.findBathDevice(owner, ref).name)
+            assertTrue(runCatching { access.findBathDevice(owner.copy(project = "wrong"), ref) }.isFailure)
+            assertTrue(runCatching { access.findBathDevice(owner, checkNotNull(BathReference.parse("7777"))) }.isFailure)
+            assertEquals(listOf("/webapi/oauth/login", "/webapi/v1/device/get_by_id", "/webapi/v1/device/get_by_id"), calls)
+        } finally { access.close() }
+    }
+
+    @Test fun passwordLoginSupportsChallengeAndRestoresWallet() = runBlocking {
+        val store = MemoryStore()
+        var attempts = 0
+        val api = api { path, _ ->
+            when (path) {
+                "/webapi/users/login" -> if (++attempts == 1)
+                    """{"result":false,"msg":"请填写验证码","err_msg":"captcha"}""" else envelope(connectedData)
+                "/webapi/users/get_login_code" -> envelope("""{"code_img":"image-fixture"}""")
+                "/webapi/v1/staff/wallet" -> walletEnvelope(3550)
+                else -> error("unexpected network request")
+            }
+        }
+        val access = WhxinnaWalletAccess("user", api, store)
+        try {
+            assertEquals(PasswordResult.REJECTED, access.loginWithPassword("bad", "test", ""))
+            assertEquals(0, attempts)
+            assertEquals(PasswordResult.CAPTCHA, access.loginWithPassword("13800138000", "test", ""))
+            assertEquals(WalletLogin.SignedOut, access.login.value)
+            assertNull(store.read())
+            assertEquals("image-fixture", access.loginCaptcha("13800138000"))
+            assertEquals(PasswordResult.CONNECTED, access.loginWithPassword("13800138000", "test", "example"))
+            val owner = (access.login.value as WalletLogin.Connected).owner
+            assertEquals(3550L, access.balance(owner).availableFen)
+            assertTrue(store.read()?.isLoggedIn == true)
+            assertEquals(2, attempts)
+        } finally { access.close() }
+    }
+
+    @Test fun wrongPasswordIsNotRetriedOrLogged() = runBlocking {
+        val store = MemoryStore()
+        var attempts = 0
+        val api = api { _, _ ->
+            attempts++
+            """{"result":false,"msg":"wrong test-value","err_msg":"bad_password"}"""
+        }
+        val log = mutableListOf<String>()
+        api.debugLogger = { log.add(it) }
+        val access = WhxinnaWalletAccess("user", api, store)
+        try {
+            assertEquals(PasswordResult.REJECTED, access.loginWithPassword("13800138000", "test-value", ""))
+            assertEquals(1, attempts)
+            assertTrue(log.isEmpty())
+            assertNull(store.read())
+            assertEquals(WalletLogin.SignedOut, access.login.value)
+        } finally { access.close() }
+    }
+
     @Test fun alipaySessionBalanceFixedOfferCreatePayReceiptAndRestore() = runBlocking {
         var balance = 1_284
         var polls = 0
@@ -379,6 +464,20 @@ class WhxinnaWalletAccessTest {
             paths,
         )
         access.close()
+    }
+
+    @Test fun offlineSessionBalanceIsNotAFreshReading() = runBlocking {
+        val session = connectedData.replace("\"staff_id\":\"s1\"", "\"staff_id\":\"s1\",\"balance_fen\":7654")
+        val api = apiDetailed { path, _ ->
+            if (path == "/webapi/oauth/login") HttpStatusCode.OK to envelope(session)
+            else HttpStatusCode.ServiceUnavailable to "offline"
+        }
+        val access = WhxinnaWalletAccess("school-profile", api, MemoryStore())
+        try {
+            access.acceptAuthCode("temporary-auth-code")
+            val owner = (access.login.value as WalletLogin.Connected).owner
+            assertTrue(runCatching { access.balance(owner) }.isFailure)
+        } finally { access.close() }
     }
 
     @Test fun zeroWalletSourcesUsePositiveSessionBalanceAndCouponCount() = runBlocking {

@@ -59,11 +59,15 @@ import top.nyqking.kb.ZhuliApp
 import top.nyqking.kb.ZhuliReceiptReader
 import top.nyqking.kb.ZhuliWallet
 
-private enum class WalletTab(val label: String) { BALANCE("记余额"), CHARGE("充值"), RECORDS("本机账单") }
+private enum class WalletTab(val label: String) { BALANCE("记余额"), CHARGE("充值"), RECORDS("本机账单"), MORE("更多") }
 
 /** Only the opt-in source set can supply these slots after verifying the active school profile. */
 internal class ZhuliPanel(
     val identity: Any,
+    val exit: (() -> Unit)? = null,
+    val device: (@Composable () -> Unit)? = null,
+    val showRecharge: Boolean = true,
+    val chargeEnabled: Boolean = true,
     val summary: @Composable () -> Unit,
     val recharge: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
 )
@@ -87,6 +91,7 @@ internal fun ZhuliWalletCard(
     onSignIn: () -> Unit,
     onNotice: (String) -> Unit,
     foreground: Boolean = true,
+    connectivity: Int = 0,
 ) {
     val context = LocalContext.current.applicationContext
     val c = LocalKbColors.current
@@ -98,7 +103,7 @@ internal fun ZhuliWalletCard(
     }
     val owner = profile?.takeUnless { demo || it.isBlank() }
     val canWrite = owner != null && !offline
-    val panel = rememberZhuliPanel(owner?.takeIf { canWrite && visible }, foreground, resumeCount)
+    val panel = rememberZhuliPanel(owner?.takeIf { canWrite && visible }, foreground, resumeCount, connectivity)
     var entries by remember(owner) { mutableStateOf(ZhuliWallet.read(context, owner)) }
     val last = entries.firstOrNull { it.kind == WalletKind.BALANCE }
     var tab by remember(owner, visible, offline, panel?.identity) { mutableStateOf<WalletTab?>(null) }
@@ -107,7 +112,7 @@ internal fun ZhuliWalletCard(
         ZhuliWallet.write(context, owner, next)
         entries = next
     }
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.border, shape)
             .padding(horizontal = 16.dp).padding(top = 4.dp),
@@ -116,7 +121,11 @@ internal fun ZhuliWalletCard(
             MenuIcon(MenuGlyph.WATER, c.accent, 21.dp)
             Spacer(Modifier.width(8.dp))
             Text("住理生活", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Box(
+            if (panel != null) {
+                TextButton(onClick = { tab = WalletTab.MORE }) {
+                    Text("更多", color = c.muted, fontSize = 14.sp)
+                }
+            } else Box(
                 Modifier.heightIn(min = 48.dp).clip(CircleShape).bouncyClick(role = Role.Button) {
                     if (!ZhuliApp.open(context, install)) {
                         tab = WalletTab.CHARGE
@@ -141,7 +150,7 @@ internal fun ZhuliWalletCard(
                 }
             }
         }
-        if (kmp == ZhuliApp.Install.READY) {
+        if (panel == null && kmp == ZhuliApp.Install.READY) {
             OutlinedButton(onClick = openKmp, modifier = Modifier.fillMaxWidth()) {
                 Text("打开住理洗浴（开源版）")
             }
@@ -157,25 +166,42 @@ internal fun ZhuliWalletCard(
                 },
                 color = c.muted, fontSize = 13.sp, lineHeight = 19.sp,
             )
-        } else if (last != null) {
+        } else if (last != null && panel == null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("本机记录", color = c.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text("${ZhuliWallet.money(last.cents)} 元", color = c.text, fontSize = 23.sp, fontWeight = FontWeight.Bold, style = TabNumStyle)
             }
-            val prefix = if (panel == null) "钱包未连接 · " else ""
+            val prefix = "钱包未连接 · "
             Text("$prefix${last.source.label} · ${last.time()} · 非实时", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, style = TabNumStyle)
         }
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider(color = c.divider)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            WalletTab.entries.forEachIndexed { index, item ->
-                if (index > 0) Spacer(Modifier.width(1.dp).height(15.dp).background(c.divider))
-                Box(
-                    Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                        .bouncyClick(role = Role.Button) { tab = item },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(item.label, color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(10.dp))
+        if (panel != null) {
+            if (panel.showRecharge) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    panel.device?.let { content -> Box(Modifier.weight(1f)) { content() } }
+                    Button(
+                        onClick = { tab = WalletTab.CHARGE },
+                        enabled = panel.chargeEnabled && foreground,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                        shape = RoundedCornerShape(15.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text("充值", fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        } else {
+            HorizontalDivider(color = c.divider)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                listOf(WalletTab.BALANCE, WalletTab.CHARGE, WalletTab.RECORDS).forEachIndexed { index, item ->
+                    if (index > 0) Spacer(Modifier.width(1.dp).height(15.dp).background(c.divider))
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                            .bouncyClick(role = Role.Button) { tab = item },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(item.label, color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    }
                 }
             }
         }
@@ -186,6 +212,28 @@ internal fun ZhuliWalletCard(
         KbSheet({ tab = null }, secure = true) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (page) {
+                    WalletTab.MORE -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("住理生活", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = c.text)
+                            TextButton(onClick = { tab = null }) { Text("返回钱包") }
+                        }
+                        Text("本机记录", color = c.muted, fontSize = 13.sp)
+                        last?.let {
+                            Text("${ZhuliWallet.money(it.cents)} 元", style = TabNumStyle, fontSize = 23.sp,
+                                fontWeight = FontWeight.Bold, color = c.text)
+                            Text("${it.source.label} · ${it.time()} · 非实时", fontSize = 13.sp, color = c.muted)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = { tab = WalletTab.BALANCE }, modifier = Modifier.weight(1f)) { Text("记余额") }
+                            OutlinedButton(onClick = { tab = WalletTab.RECORDS }, modifier = Modifier.weight(1f)) { Text("本机账单") }
+                        }
+                        panel?.exit?.let { logout ->
+                            HorizontalDivider(color = c.divider)
+                            TextButton(onClick = { tab = null; logout() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("退出住理", color = c.mustInk)
+                            }
+                        }
+                    }
                     WalletTab.CHARGE -> panel?.recharge?.invoke { tab = null } ?: OfficialRecharge(
                         install = install,
                         kmp = kmp,
