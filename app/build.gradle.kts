@@ -35,7 +35,7 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 304
+        versionCode = 305
         versionName = "3.0.0"
         buildConfigField("String", "USST_RELAY_HOST", "\"\"")
         buildConfigField("String", "USST_RELAY_IP", "\"\"")
@@ -64,7 +64,7 @@ android {
     buildTypes {
         create("beta") {
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta.5"
+            versionNameSuffix = "-beta.6"
             buildConfigField("String", "USST_RELAY_HOST", "\"$relayHost\"")
             buildConfigField("String", "USST_RELAY_IP", "\"$relayIp\"")
             isDebuggable = false

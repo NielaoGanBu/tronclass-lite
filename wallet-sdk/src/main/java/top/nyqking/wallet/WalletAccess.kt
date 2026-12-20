@@ -70,8 +70,20 @@ sealed interface WalletLogin {
 interface WalletAccess : WalletService {
     val profile: String
     val login: StateFlow<WalletLogin>
+    /** True only for a provider whose real service supports in-app order creation and cashier. */
+    val supportsInAppRecharge: Boolean get() = false
     suspend fun signIn(activity: Activity)
     suspend fun verifyPhone(activity: Activity)
     suspend fun bindProject(projectId: String)
     suspend fun disconnect()
+}
+
+/**
+ * Optional follow-up to [WalletLogin.VerifyPhone], for providers whose first Alipay sign-in has
+ * to bind an existing phone account. Credentials stay in the provider's own API calls.
+ */
+interface PhoneBindingAccess {
+    suspend fun sendBindCode(phone: String)
+    suspend fun bindPhoneByCode(phone: String, smsCode: String, password: String = "")
+    suspend fun bindPhoneByPassword(phone: String, password: String)
 }

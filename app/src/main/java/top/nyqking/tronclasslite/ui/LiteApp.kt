@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -100,6 +101,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.nyqking.kb.CampusSession
+import top.nyqking.kb.ui.ProvideZhuliWallet
 import top.nyqking.kb.ui.ScheduleHost
 import top.nyqking.kb.ui.SchedulePages
 import top.nyqking.tronclasslite.BuildConfig
@@ -129,6 +131,7 @@ import top.nyqking.tronclasslite.data.UpdateCheckResult
 import top.nyqking.tronclasslite.data.UserInfo
 import top.nyqking.tronclasslite.data.accountKey
 import top.nyqking.tronclasslite.data.refreshError
+import top.nyqking.wallet.WhxinnaWalletAccess
 
 /** Re-evaluate the latest notification after session verification or update dismissal. */
 internal class RollcallNavigation {
@@ -729,7 +732,15 @@ internal fun ClassroomContent(
         val classroomProfile = remember(usst, app.site, app.user?.id) {
             app.user?.id?.takeIf { usst && it > 0 }?.let { accountKey(app.site, it) }
         }
-        ScheduleHost(
+        val walletContext = LocalContext.current.applicationContext
+        val walletAccess = remember(classroomProfile) {
+            classroomProfile?.let { WhxinnaWalletAccess(walletContext, it) }
+        }
+        DisposableEffect(walletAccess) {
+            onDispose { walletAccess?.close() }
+        }
+        val hostContent: @Composable () -> Unit = {
+            ScheduleHost(
             enabled = usst,
             relayHost = relayHost,
             relayIp = relayIp,
@@ -756,11 +767,15 @@ internal fun ClassroomContent(
                 if (app.user == null || (current != null && current != app.selectedSemesterId)) null
                 else findClassroomCourse(slot, app.courses)?.let { course -> { app.openCourse(course) } }
             },
-        ) { campus ->
-            CompositionLocalProvider(LocalCampusTimeMillis provides campus.timeMillis) {
-                CampusContent(app, campus, usst, rollcallRequest, requestedPage, onPageHandled, onNotificationRefresh)
+            ) { campus ->
+                CompositionLocalProvider(LocalCampusTimeMillis provides campus.timeMillis) {
+                    CampusContent(app, campus, usst, rollcallRequest, requestedPage, onPageHandled, onNotificationRefresh)
+                }
             }
         }
+        // Keep one stable composition branch while login changes; swapping wrapper composables here
+        // would discard ScheduleHost's in-flight offline rollcall and editor state.
+        ProvideZhuliWallet(walletAccess, hostContent)
     }
 }
 

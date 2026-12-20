@@ -2,7 +2,7 @@
 
 面向上海理工大学的原生 Android 应用。学校统一身份认证后，默认打开「今天」，下一节课、正在进行的点名、最近一项作业截止时间和考试都在同一页。点按底栏、拖动或左右滑动即可切换 **今天、课表、学习、校园**。四个一级页都能从顶栏直接签到。
 
-当前测试版为 **v3.0.0-beta.4（303）**，包名为 `top.nyqking.tronclasslite.beta`。查看[宿舍生活与校外接入说明](docs/usst/beta4/README.md)、[新版界面预览](docs/usst/beta4/preview.html)、[四栏入口对照](docs/usst/beta3/README.md)和[历史集成记录](docs/usst/README.md)。
+当前测试版为 **v3.0.0-beta.6（305）**，包名为 `top.nyqking.tronclasslite.beta`。查看[应用内住理钱包说明](docs/usst/beta6/README.md)、[宿舍电费与校园功能说明](docs/usst/beta4/README.md)、[历史界面预览](docs/usst/beta4/preview.html)和[集成记录](docs/usst/README.md)。
 
 - 使用学校 WebView 完成认证，畅课和教务分别直连学校。应用复用校方会话，无需在应用内另填教务账号密码。若学校要求验证码或会话已失效，再由校方页面确认。
 - 有本机缓存时可以离线查看课表、考试、成绩和个人待办。旧版上理课表备份可以从登录页右上角菜单恢复。导出的 JSON 可能含学号和成绩，请妥善保管。
@@ -16,10 +16,11 @@
 - **宿舍电费与空调费**
   - 在「校园」首屏点「查询余额」或「刷新电费」，同时查看照明和空调各自的余额、剩余度数和更新时间。首次使用需要同步教务课表核实学号。无需填学号、宿舍或房间号。
   - 默认直连。个人版在校外直连失败时点「申请校外查询」，与管理员核对设备指纹后即可免填码接入。管理员批准后，前台会继续查询。手机无需安装 Tailscale 或导入证书。保留一次性配对码和自有服务手动配置。学校认证仍在校方页面完成，读数仅保留本人最近一次有效结果和查询时间。
-- **住理生活**
-  - 在「校园 → 宿舍生活」查看本机记录的住理钱包余额，支持手动填写或选择本人截图在本机识别并确认。来源与记录时间始终标明。
-  - 点「充值」查看官方应用交接方式，在住理生活中自行支付并核对到账。支持安装检测、商店下载回退、记录充值与消费、按月查看本机记录合计。账单不会推算余额，退出时清除本机记录。
-  - [可选钱包接入](docs/usst/beta4/WALLET.md)适配住理项目选择、余额与充值界面。当前未配置获准的住理服务，两种构建都会提示「钱包未连接」。开启 `-PwalletSdk=true` 只增加接入代码和支付宝 SDK，不能凭学校登录获取住理余额或创建支付订单。
+- **住理生活 · 应用内支付宝授权、余额查询与充值**
+  - 在「校园 → 宿舍生活」点「登录住理」，应用直接拉起支付宝授权并把临时授权码交给住理账号平台；首次登录可在卡片内用短信验证码或原住理密码绑定手机号，再选择要使用的学校项目。整个授权流程不需跳转住理应用。
+  - 连接后实时显示住理账户的可用余额、补贴、代金券、冻结金额与查询时间，可随时刷新。学校登录只决定本机账号隔离，学校 Cookie、学号、密码不会发送给住理。
+  - 点「充值」可查看并选择住理服务下发的固定档位，也可输入自定义金额；二次确认后在本应用内拉起支付宝收银台。支付结果只用住理同一笔订单的回执核实，到账后重新读取真实余额，不按本机账单推算。完整流程、错误边界和上游协议限制见 [beta6 说明](docs/usst/beta6/README.md)。
+  - 住理会话与学校登录相互独立，使用 AndroidKeyStore 保护的 AES-256-GCM 加密保存，退出学校、切换账号或退出住理时清除。手动记余额、截图 OCR 与本地收支记录仍保留，永远标为“本机记录 / 非实时”，不会冒充实时余额。
 - **提醒与桌面**
   - 可按需启用课前提醒、重要课程强提醒、上课勿扰和日历同步。提供 10 个桌面组件与下一节课快捷磁贴。
 - **实时点名与扫码签到**
@@ -40,21 +41,22 @@
 
 ## 本地构建
 
-开发前可查阅[当前集成说明与验收记录](docs/usst/beta4/README.md)、[私有接入与回环验证](deploy/usst-dorm/README.md)和[原畅课接口指南](docs/DEVELOPMENT_AND_API_GUIDE.md)。
+开发前可查阅[当前 beta6 钱包说明](docs/usst/beta6/README.md)、[宿舍电费与历史校园功能说明](docs/usst/beta4/README.md)、[私有接入与回环验证](deploy/usst-dorm/README.md)和[原畅课接口指南](docs/DEVELOPMENT_AND_API_GUIDE.md)。
 
 JDK 17，Android SDK Platform 37.0、Build Tools 37.0.0。Debug 使用独立包名，无需正式签名配置；PR 只读验证，不会发布。
 
 ```bash
 sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
-./gradlew --no-daemon -PcampusUiTests=true :app:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest' :schedule:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest'
-./gradlew --no-daemon :app:testDebugUnitTest :schedule:testDebugUnitTest :app:lintDebug :schedule:lintDebug :app:assembleDebug
+./gradlew --no-daemon :wallet-sdk:testDebugUnitTest :app:testDebugUnitTest :schedule:testDebugUnitTest
+./gradlew --no-daemon -PcampusUiTests=true :app:testDebugUnitTest :schedule:testDebugUnitTest
+./gradlew --no-daemon :app:lintDebug :schedule:lintDebug :wallet-sdk:lintDebug :app:assembleDebug
 python3 scripts/verify_campus_apk.py
 python3 scripts/verify_release.py latest.json releases
 ```
 
-Debug APK 输出在 `app/build/outputs/apk/debug/app-debug.apk`。安装后可在登录页右上角选择「加载演示数据」查看离线教务功能。真实签到和作业仍需要学校会话。
+`:wallet-sdk`、支付宝 SDK 和真实住理提供方默认编入 Debug/Beta，无需额外属性。Debug APK 输出在 `app/build/outputs/apk/debug/app-debug.apk`。安装后可在登录页右上角选择「加载演示数据」查看离线教务功能；真实签到、作业与住理资金操作仍需要各自会话。
 
-测试版使用 `./gradlew :app:assembleBeta`，用 `python3 scripts/verify_campus_apk.py --unsigned-beta` 离线检查签名前的包体。输出文件为 `app/build/outputs/apk/beta/app-beta-unsigned.apk`，需由维护者签名后才能安装。构建个人版时在同一终端中设置 `USST_RELAY_HOST` 和 `USST_RELAY_IP`，验包脚本会核对是否已注入。两者同时留空则生成通用版。
+测试版使用 `./gradlew :app:assembleBeta`，用 `python3 scripts/verify_campus_apk.py --unsigned-beta` 离线检查签名前的包体。输出文件为 `app/build/outputs/apk/beta/app-beta-unsigned.apk`，需由维护者签名后才能安装。本次 beta.6 的[本机已签名交付包与验签记录](docs/usst/beta6/README.md)使用与官方 beta5 相同的证书。构建个人版时在同一终端中设置 `USST_RELAY_HOST` 和 `USST_RELAY_IP`，验包脚本会核对是否已注入。两者同时留空则生成通用版。
 
 ## 正式发布
 

@@ -17,7 +17,7 @@ DEFAULT_APK = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
 BETA_APK = ROOT / "app/build/outputs/apk/beta/app-beta-unsigned.apk"
 
 
-def source_digest(variant="debug", wallet_sdk=False):
+def source_digest(variant="debug"):
     """Digest of local bytes and POSIX paths, to identify the working tree used for a run."""
     files = [ROOT / path for path in (
         "build.gradle.kts", "settings.gradle.kts", "gradle.properties",
@@ -25,11 +25,9 @@ def source_digest(variant="debug", wallet_sdk=False):
     )]
     if variant == "beta":
         files.extend((ROOT / "app/proguard-rules.pro", ROOT / "app/proguard-beta.pro"))
-    modules = ["app", "schedule"]
-    if wallet_sdk:
-        modules.append("wallet-sdk")
-        files.extend((ROOT / "wallet-sdk/build.gradle.kts", ROOT / "wallet-sdk/consumer-rules.pro"))
-    adapter = ROOT / "schedule/src" / ("walletSdk" if wallet_sdk else "walletLocal")
+    modules = ["app", "schedule", "wallet-sdk"]
+    files.extend((ROOT / "wallet-sdk/build.gradle.kts", ROOT / "wallet-sdk/consumer-rules.pro"))
+    adapter = ROOT / "schedule/src/walletSdk"
     files.extend(p for p in adapter.rglob("*") if p.is_file())
     for module in modules:
         for source_set in ("main", variant if module == "app" or variant == "debug" else "release"):
@@ -41,7 +39,7 @@ def source_digest(variant="debug", wallet_sdk=False):
     return digest.hexdigest()
 
 
-def verify(apk, tools, unsigned_beta=False, expected_wallet_sdk=None):
+def verify(apk, tools, unsigned_beta=False):
     def dump(kind, *args):
         return subprocess.check_output(
             [tools / ("aapt2.exe" if os.name == "nt" else "aapt2"), "dump", kind, apk, *args],
@@ -74,10 +72,8 @@ def verify(apk, tools, unsigned_beta=False, expected_wallet_sdk=None):
     launcher = re.findall(r"^launchable-activity: name='([^']+)'", info, re.M)
     manifest = dump("xmltree", "--file", "AndroidManifest.xml")
     wallet_sdk = "com.alipay.sdk.app.H5PayActivity" in manifest
-    if expected_wallet_sdk is not None:
-        require(wallet_sdk == expected_wallet_sdk, "unexpected wallet SDK build mode")
-    require(("com.eg.android.AlipayGphone" in manifest) == wallet_sdk,
-            "inconsistent wallet SDK package visibility")
+    require(wallet_sdk and "com.eg.android.AlipayGphone" in manifest,
+            "the in-app Alipay login and recharge SDK must be present")
     require(launcher == [PACKAGE + ".MainActivity"] and
             manifest.count('="android.intent.category.LAUNCHER"') == 1, "expected one host launcher")
     require("ScheduleActivity" not in manifest, "found a second schedule activity")
@@ -95,10 +91,9 @@ def verify(apk, tools, unsigned_beta=False, expected_wallet_sdk=None):
         require(archive.testzip() is None, "damaged APK entry")
         assets = {"course-schedule-LICENSE.txt": "main", "calendar.json": "main"}
         for notice in ("whxinna-kmp-LICENSE.txt", "whxinna-kmp-DISCLAIMER.md"):
-            require(("assets/" + notice in names) == wallet_sdk, "unexpected or missing " + notice)
-            if wallet_sdk:
-                original = ROOT / "wallet-sdk/src/main/assets" / notice
-                require(archive.read("assets/" + notice) == original.read_bytes(), "asset mismatch for " + notice)
+            require("assets/" + notice in names, "missing " + notice)
+            original = ROOT / "wallet-sdk/src/main/assets" / notice
+            require(archive.read("assets/" + notice) == original.read_bytes(), "asset mismatch for " + notice)
         relay_checked = False
         if unsigned_beta:
             require("assets/kb_demo.json" not in names and "androidx.activity.ComponentActivity" not in manifest,
@@ -116,20 +111,21 @@ def verify(apk, tools, unsigned_beta=False, expected_wallet_sdk=None):
                 require(any("/Hani_ctc/" in name for name in names) and
                         "lib/arm64-v8a/libmlkit_google_ocr_pipeline.so" in names, "missing bundled Chinese OCR model")
                 dex = [archive.read(name) for name in names if name.endswith(".dex")]
-                for symbol in (b"Lcom/alipay/sdk/app/PayTask;", b"Ltop/nyqking/wallet/WalletController;",
-                               b"Ltop/nyqking/wallet/AlipayCashier;", "登录住理".encode(),
+                for symbol in (b"Lcom/alipay/sdk/app/PayTask;", b"Lcom/alipay/sdk/app/AuthTask;",
+                               b"Ltop/nyqking/wallet/WalletController;", b"Ltop/nyqking/wallet/WhxinnaWalletAccess;",
+                               b"Lcom/whxinna/kmp/network/WhxinnaApi;", b"Lcom/whxinna/kmp/crypto/WhxinnaSigner;",
+                               "登录住理".encode(), "支付宝授权登录住理".encode(), "自定义金额（元）".encode(),
                                "确认并前往支付宝".encode(), "充值已到账".encode()):
-                    require(any(symbol in data for data in dex) == wallet_sdk,
-                            "wallet SDK does not match manifest: " + symbol.decode())
-                test_or_private = (b"ZhuliConnectedCampusUiTest", b"NOT-A-PAYMENT",
-                                   b"Lcom/whxinna/kmp/network/WhxinnaApi;",
-                                   b"Lcom/whxinna/kmp/crypto/WhxinnaSigner;")
-                require(not any(marker in data for marker in test_or_private for data in dex),
-                        "test wallet implementation or upstream private client found")
+                    require(any(symbol in data for data in dex), "missing in-app wallet symbol: " + symbol.decode())
+                test_markers = (b"ZhuliConnectedCampusUiTest", b"NOT-A-PAYMENT", b"synthetic-ledger")
+                require(not any(marker in data for marker in test_markers for data in dex),
+                        "test wallet implementation found in beta DEX")
                 require(not any(re.search(br"-----BEGIN (?:EC |RSA |ENCRYPTED )?PRIVATE KEY-----", data) for data in dex),
                         "unexpected private key block in beta DEX")
                 required = ("https://ssgl.usst.edu.cn/api/Voucher/GetDormElectricityFees", "/v1/challenge", "/v1/enroll",
-                            "usst-dorm-v1:", "AndroidKeyStore", "com.whxinna.userplatform", "SurplusKTMoney", "SurplusZMMoney")
+                            "usst-dorm-v1:", "AndroidKeyStore", "com.whxinna.userplatform", "SurplusKTMoney", "SurplusZMMoney",
+                            "https://pm.whxinna.com", "/webapi/oauth/login", "/webapi/v1/staff/wallet",
+                            "/webapi/v1/recharge/list_recharge_quota", "/webapi/v1/recharge/createorder")
                 require(all(any(text.encode() in data for data in dex) for text in required), "missing campus protocol")
                 host, address = (os.environ.get(key, "").strip().lower() for key in ("USST_RELAY_HOST", "USST_RELAY_IP"))
                 require(bool(host) == bool(address), "supply both relay environment variables or neither")
@@ -163,8 +159,8 @@ def verify(apk, tools, unsigned_beta=False, expected_wallet_sdk=None):
         "licenseSha256": hashlib.sha256((ROOT / "schedule/src/main/assets/course-schedule-LICENSE.txt").read_bytes()).hexdigest(),
         "sizeBytes": apk.stat().st_size, "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
         **({"unsigned": True, "zipalign16KiB": True, "relayBuildParametersVerified": relay_checked,
-            "localBetaSourceSha256": source_digest("beta", wallet_sdk)}
-           if unsigned_beta else {"localDebugSourceSha256": source_digest(wallet_sdk=wallet_sdk)}),
+            "localBetaSourceSha256": source_digest("beta")}
+           if unsigned_beta else {"localDebugSourceSha256": source_digest()}),
     }
 
 
@@ -172,13 +168,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path, nargs="?")
     parser.add_argument("--unsigned-beta", action="store_true", help="Check the unsigned arm64 beta before signing.")
-    parser.add_argument("--wallet-sdk", action=argparse.BooleanOptionalAction, default=None,
-                        help="Require the optional wallet SDK to be present or absent (default: auto-detect).")
     parser.add_argument("--tools", type=Path, default=Path(os.environ.get("ANDROID_HOME", "")) /
                         "build-tools" / "37.0.0")
     args = parser.parse_args()
     apk = args.apk or (BETA_APK if args.unsigned_beta else DEFAULT_APK)
-    print(json.dumps(verify(apk, args.tools, args.unsigned_beta, args.wallet_sdk), ensure_ascii=False, indent=2))
+    print(json.dumps(verify(apk, args.tools, args.unsigned_beta), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

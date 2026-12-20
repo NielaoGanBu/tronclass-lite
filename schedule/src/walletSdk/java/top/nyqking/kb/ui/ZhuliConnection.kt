@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,10 +52,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import top.nyqking.wallet.AlipayCashier
 import top.nyqking.wallet.Cashier
+import top.nyqking.wallet.PhoneBindingAccess
 import top.nyqking.wallet.ProjectItem
 import top.nyqking.wallet.WalletAccess
 import top.nyqking.wallet.WalletController
 import top.nyqking.wallet.WalletLogin
+import top.nyqking.wallet.WalletProblem
 
 private val LocalWalletAccess = staticCompositionLocalOf<WalletAccess?> { null }
 internal val LocalWalletCashier = staticCompositionLocalOf<Cashier?> { null }
@@ -58,7 +65,7 @@ internal val LocalWalletCashier = staticCompositionLocalOf<Cashier?> { null }
 /** Call around ScheduleHost only from the host's trusted, account-scoped composition. */
 @Keep
 @Composable
-fun ProvideZhuliWallet(access: WalletAccess, content: @Composable () -> Unit) {
+fun ProvideZhuliWallet(access: WalletAccess?, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalWalletAccess provides access, content = content)
 }
 
@@ -75,15 +82,19 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
         val scope = rememberCoroutineScope()
         var working by remember { mutableStateOf(false) }
         var error by remember(login) { mutableStateOf(false) }
+        var feedback by remember(login) { mutableStateOf<String?>(null) }
         var chosen by remember { mutableStateOf<String?>(null) }
         val inFront by rememberUpdatedState(foreground)
         fun perform(action: suspend () -> Unit) {
             if (working || !inFront || activity.isFinishing || activity.isDestroyed) return
             working = true
             error = false
+            feedback = null
             scope.launch {
                 try {
-                    if (access.profile == profile && access.login.value === current) action()
+                    if (access.profile == profile && access.login.value === current) {
+                        action()
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -124,6 +135,8 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                 }
                 val recheck: () -> Unit = { connectedScope.launch { controller.checkOrder() } }
                 val canUse = foreground && !working && !state.busy
+                // A mismatched owner may still refresh or sign out, but never create or pay an order.
+                val canTransact = canUse && state.problem != WalletProblem.IDENTITY
                 ZhuliPanel(
                     identity = current,
                     summary = {
@@ -135,43 +148,130 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                         summaryError()
                     },
                     // A provider with read-only access must still hand recharge over to the official app.
-                    recharge = if (!state.busy && !state.unresolved && state.offers.isEmpty() && state.settlement == null) null else ({ dismiss ->
-                        RechargeContent(current.project, state, canUse, recheck, dismiss) { offer ->
-                            if (canUse) connectedScope.launch {
-                                controller.pay(offer) { checkout ->
-                                    check(inFront && !activity.isFinishing && !activity.isDestroyed)
-                                    cashier.open(checkout)
+                    // An actual in-app service (Whxinna) always keeps the native flow available, including custom amounts.
+                    recharge = if (!access.supportsInAppRecharge && !state.busy && !state.unresolved &&
+                        state.offers.isEmpty() && state.settlement == null) null else ({ dismiss ->
+                        RechargeContent(
+                            project = current.project, state = state, enabled = canTransact,
+                            checkOrder = recheck, dismiss = dismiss,
+                            onRecharge = { offer ->
+                                if (canTransact) connectedScope.launch {
+                                    controller.pay(offer) { checkout ->
+                                        check(inFront && !activity.isFinishing && !activity.isDestroyed)
+                                        cashier.open(checkout)
+                                    }
                                 }
-                            }
-                        }
+                            },
+                            onCustomRecharge = if (access.supportsInAppRecharge) ({ amountFen ->
+                                if (canTransact) connectedScope.launch {
+                                    controller.payCustom(amountFen) { checkout ->
+                                        check(inFront && !activity.isFinishing && !activity.isDestroyed)
+                                        cashier.open(checkout)
+                                    }
+                                }
+                            }) else null,
+                        )
                     }),
                 )
             }
             else -> {
                 val needsProjectBind = current is WalletLogin.ChooseProject
                 val needsAuthBindPhone = current == WalletLogin.VerifyPhone
+                val phoneBinding = access as? PhoneBindingAccess
                 val loginStep = when {
                     needsProjectBind -> "选择住理项目"
                     needsAuthBindPhone -> "前往住理验证手机"
                     else -> "登录住理"
                 }
                 var picking by remember(current) { mutableStateOf(needsProjectBind) }
+                var bindMode by remember(current) { mutableIntStateOf(0) }
+                var bindPhone by remember(current) { mutableStateOf("") }
+                var smsCode by remember(current) { mutableStateOf("") }
+                var bindPassword by remember(current) { mutableStateOf("") }
+                var codeRequested by remember(current) { mutableStateOf(false) }
                 LaunchedEffect(current) { if (current == WalletLogin.SignedOut) chosen = null }
                 ZhuliPanel(current, summary = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("钱包未连接", color = colors.muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        TextButton(enabled = foreground && !working, onClick = {
-                            when (current) {
-                                is WalletLogin.ChooseProject -> picking = true
-                                WalletLogin.VerifyPhone -> perform { access.verifyPhone(activity) }
-                                else -> perform { access.signIn(activity) }
+                    if (current == WalletLogin.VerifyPhone && phoneBinding != null) {
+                        Text("首次支付宝登录 · 绑定手机号", color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text("该支付宝尚未关联住理手机号。验证后会在本应用内继续登录。", color = colors.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("短信验证码绑定", "账号密码绑定").forEachIndexed { index, label ->
+                                TextButton(enabled = foreground && !working, onClick = {
+                                    bindMode = index
+                                    feedback = null
+                                }) {
+                                    Text(
+                                        label,
+                                        color = if (bindMode == index) colors.accent else colors.muted,
+                                        fontWeight = if (bindMode == index) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                }
                             }
-                        }) { Text(if (working) "正在处理…" else loginStep) }
-                    }
-                    if (current == WalletLogin.VerifyPhone) {
-                        Text("请在住理提供的页面完成验证。", color = colors.muted, fontSize = 13.sp)
+                        }
+                        OutlinedTextField(
+                            value = bindPhone, onValueChange = { bindPhone = it }, singleLine = true,
+                            enabled = foreground && !working, label = { Text("手机号") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (bindMode == 0) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = smsCode, onValueChange = { smsCode = it }, singleLine = true,
+                                    enabled = foreground && !working, label = { Text("短信验证码") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    enabled = foreground && !working && bindPhone.isNotBlank(),
+                                    onClick = { perform { phoneBinding.sendBindCode(bindPhone); codeRequested = true } },
+                                ) { Text(if (working) "正在处理…" else "获取验证码") }
+                            }
+                            OutlinedTextField(
+                                value = bindPassword, onValueChange = { bindPassword = it }, singleLine = true,
+                                enabled = foreground && !working, label = { Text("设置/确认登录密码（可选）") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                enabled = foreground && !working && bindPhone.isNotBlank() && smsCode.isNotBlank(),
+                                onClick = { perform({ phoneBinding.bindPhoneByCode(bindPhone, smsCode, bindPassword) }) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(if (working) "正在绑定…" else "绑定并登录") }
+                        } else {
+                            OutlinedTextField(
+                                value = bindPassword, onValueChange = { bindPassword = it }, singleLine = true,
+                                enabled = foreground && !working, label = { Text("住理登录密码（6 位）") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Button(
+                                enabled = foreground && !working && bindPhone.isNotBlank() && bindPassword.isNotBlank(),
+                                onClick = { perform({ phoneBinding.bindPhoneByPassword(bindPhone, bindPassword) }) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(if (working) "正在绑定…" else "绑定并登录") }
+                        }
+                        if (codeRequested) Text("已请求短信验证码，请查收。", color = colors.muted, fontSize = 13.sp)
                         TextButton(onClick = disconnect, enabled = !working) { Text("取消关联") }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("钱包未连接", color = colors.muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            TextButton(enabled = foreground && !working, onClick = {
+                                when (current) {
+                                    is WalletLogin.ChooseProject -> picking = true
+                                    WalletLogin.VerifyPhone -> perform { access.verifyPhone(activity) }
+                                    else -> perform { access.signIn(activity) }
+                                }
+                            }) { Text(if (working) "正在处理…" else loginStep) }
+                        }
+                        if (current == WalletLogin.VerifyPhone) {
+                            Text("请在住理提供的页面完成验证。", color = colors.muted, fontSize = 13.sp)
+                            TextButton(onClick = disconnect, enabled = !working) { Text("取消关联") }
+                        }
                     }
+                    feedback?.let { Text(it, color = colors.muted, fontSize = 13.sp) }
                     if (picking && current is WalletLogin.ChooseProject) {
                         KbSheet({ picking = false }, secure = true) {
                             Text("选择住理项目", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.text)
@@ -191,7 +291,24 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                             TextButton(onClick = disconnect, enabled = !working) { Text("退出住理") }
                         }
                     } else summaryError()
-                })
+                }, recharge = if (access.supportsInAppRecharge) ({ dismiss ->
+                    Text("钱包充值（支付宝）", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.text)
+                    Text("全部步骤在本应用内完成，不再跳转外部应用。", color = colors.muted, fontSize = 14.sp, lineHeight = 20.sp)
+                    when (current) {
+                        WalletLogin.VerifyPhone -> Text("请先在上方卡片完成手机号绑定。", color = colors.text, fontSize = 14.sp)
+                        is WalletLogin.ChooseProject -> Text("请先返回校园卡片选择并绑定住理项目。", color = colors.text, fontSize = 14.sp)
+                        WalletLogin.SignedOut -> {
+                            Text("使用支付宝官方授权登录住理账号；首次登录需绑定一次手机号。", color = colors.text, fontSize = 14.sp, lineHeight = 20.sp)
+                            Button(
+                                enabled = foreground && !working,
+                                onClick = { perform { access.signIn(activity) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(if (working) "正在处理…" else "支付宝授权登录住理") }
+                        }
+                        is WalletLogin.Connected -> Unit
+                    }
+                    TextButton(onClick = dismiss) { Text("返回校园") }
+                }) else null)
             }
         }
     }

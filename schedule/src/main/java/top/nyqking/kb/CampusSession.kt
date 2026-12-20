@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import top.nyqking.wallet.WhxinnaSessionStore
 
 /**
  * 三个服务共享校方浏览器登录，但业务请求只使用各自域名的会话。
@@ -60,6 +61,7 @@ object CampusSession {
         expireOnlineSession()
         DormNetworkStore.clear(context)
         ZhuliWallet.clear(context)
+        WhxinnaSessionStore.clearAll(context)
         prefs(context).edit { remove(HAS_SESSION).remove(DORM_OWNER).remove(DORM_READING) }
     }
 
@@ -68,6 +70,7 @@ object CampusSession {
         expireOnlineSession()
         DormNetworkStore.clear(context)
         ZhuliWallet.clear(context)
+        WhxinnaSessionStore.clearAll(context)
         prefs(context).edit { remove(PROFILE).remove(HAS_SESSION).remove(DORM_OWNER).remove(DORM_READING) }
     }
 

@@ -1,0 +1,363 @@
+/*
+ * The real Whxinna (住理) account, balance and recharge protocol is adapted from
+ * KazemiyaMione/whxinna-kmp @ 03050abd (MIT, Copyright (c) 2026 KazemiyaMione).
+ * See assets/whxinna-kmp-LICENSE.txt and assets/whxinna-kmp-DISCLAIMER.md.
+ */
+package top.nyqking.wallet
+
+import android.app.Activity
+import android.content.Context
+import android.os.Build
+import com.whxinna.kmp.model.ProjectInfo
+import com.whxinna.kmp.model.WhxinnaApiException
+import com.whxinna.kmp.model.WhxinnaSession
+import com.whxinna.kmp.network.WhxinnaApi
+import java.util.Locale
+import kotlin.math.roundToLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeout
+
+/**
+ * In-app Whxinna provider. It owns the upstream signed protocol and presents it through the same
+ * WalletAccess boundary as the rest of the campus UI. Nothing is sent to a new third-party server:
+ * requests go directly to pm.whxinna.com and the project server returned by that platform.
+ */
+class WhxinnaWalletAccess internal constructor(
+    override val profile: String,
+    private val createApi: () -> WhxinnaApi,
+    private val store: WhxinnaSessionPersistence,
+    private val authorize: AuthorizationLauncher = AuthorizationLauncher { _, _ -> error("未配置支付宝授权") },
+    private val deviceModel: String = "Android",
+    private val systemVersion: String = "14",
+    private val now: () -> Long = System::currentTimeMillis,
+    private val requestTimeoutMs: Long = REQUEST_TIMEOUT_MS,
+) : WalletAccess, PhoneBindingAccess {
+    private var apiInstance: WhxinnaApi? = null
+    private val api: WhxinnaApi get() = apiInstance ?: createApi().also { apiInstance = it }
+
+    constructor(context: Context, profile: String) : this(
+        profile = profile,
+        createApi = { WhxinnaApi() },
+        store = WhxinnaSessionStore(context.applicationContext, profile),
+        authorize = AlipayAuthorizer,
+        deviceModel = Build.MODEL ?: "Android",
+        systemVersion = Build.VERSION.RELEASE ?: "14",
+        now = System::currentTimeMillis,
+    )
+
+    internal constructor(
+        profile: String,
+        api: WhxinnaApi,
+        store: WhxinnaSessionPersistence,
+        authorize: AuthorizationLauncher = AuthorizationLauncher { _, _ -> error("未配置支付宝授权") },
+        deviceModel: String = "Android",
+        systemVersion: String = "14",
+        now: () -> Long = System::currentTimeMillis,
+        requestTimeoutMs: Long = REQUEST_TIMEOUT_MS,
+    ) : this(profile, { api }, store, authorize, deviceModel, systemVersion, now, requestTimeoutMs)
+
+    private val _login = MutableStateFlow<WalletLogin>(WalletLogin.SignedOut)
+    override val login: StateFlow<WalletLogin> = _login.asStateFlow()
+    override val supportsInAppRecharge: Boolean = true
+    private var pendingAuthCode: String = ""
+
+    init {
+        val saved = store.read()
+        if (saved?.isLoggedIn == true && saved.hasProject) {
+            api.updateSession(saved)
+            connected(saved)
+        } else if (saved != null) {
+            store.clear()
+        }
+    }
+
+    fun close() {
+        apiInstance?.close()
+        apiInstance = null
+    }
+
+    /** Exchange a temporary Alipay auth_code with the Whxinna platform and enter the next step. */
+    internal suspend fun acceptAuthCode(authCode: String) {
+        try {
+            val session = call {
+                oauthLogin(
+                    authCode = authCode,
+                    oauthType = "alipay_app",
+                    deviceModel = deviceModel,
+                    systemVersion = systemVersion,
+                )
+            }
+            pendingAuthCode = ""
+            adopt(session)
+        } catch (e: WhxinnaApiException) {
+            if (isUnboundAccount(e)) {
+                pendingAuthCode = authCode
+                _login.value = WalletLogin.VerifyPhone
+                return
+            }
+            throw e
+        }
+    }
+
+    override suspend fun signIn(activity: Activity) {
+        val authInfo = call { getAlipayAuthInfo() }
+        check(authInfo.isNotBlank()) { "服务器未返回支付宝授权参数" }
+        val result = authorize.authorize(activity, authInfo)
+        check(result.success && result.authCode.isNotBlank()) {
+            result.memo.ifBlank { "支付宝授权取消或失败" }
+        }
+        acceptAuthCode(result.authCode)
+    }
+
+    /** Phone binding is rendered inside the campus sheet; the legacy Activity entry stays unused. */
+    override suspend fun verifyPhone(activity: Activity) {
+        error("请填写手机号和验证码完成住理绑定")
+    }
+
+    override suspend fun sendBindCode(phone: String) {
+        val code = pendingAuthCode
+        check(code.isNotBlank()) { "支付宝授权已失效，请重新登录" }
+        call { getOauthBindCode(phone = phone.trim(), authCode = code, oauthType = "alipay_app") }
+    }
+
+    override suspend fun bindPhoneByCode(phone: String, smsCode: String, password: String) {
+        val code = pendingAuthCode
+        check(code.isNotBlank()) { "支付宝授权已失效，请重新登录" }
+        call {
+            authBindPhoneByCode(
+                phone = phone.trim(),
+                smsCode = smsCode.trim(),
+                authCode = code,
+                password = password.trim(),
+                oauthType = "alipay_app",
+                deviceModel = deviceModel,
+                systemVersion = systemVersion,
+            )
+        }
+        acceptAuthCode(code)
+    }
+
+    override suspend fun bindPhoneByPassword(phone: String, password: String) {
+        val code = pendingAuthCode
+        check(code.isNotBlank()) { "支付宝授权已失效，请重新登录" }
+        call {
+            authBindPhoneByPassword(
+                phone = phone.trim(),
+                password = password.trim(),
+                authCode = code,
+                oauthType = "alipay_app",
+                deviceModel = deviceModel,
+                systemVersion = systemVersion,
+            )
+        }
+        acceptAuthCode(code)
+    }
+
+    override suspend fun bindProject(projectId: String) {
+        val current = api.currentSession() ?: error("住理登录已失效，请重新登录")
+        val choice = (_login.value as? WalletLogin.ChooseProject)?.choices?.firstOrNull { it.id == projectId }
+        val updated = call { bindProject(phone = current.userInfo.phone, projectId = projectId) }
+        pair(updated, choice)
+    }
+
+    override suspend fun disconnect() {
+        invalidate()
+    }
+
+    override suspend fun balance(owner: WalletId): Balance {
+        verifyOwner(owner)
+        val wallet = call { queryStaffWallet() }
+        return Balance(
+            owner = owner,
+            // The upstream home page calls effectiveTotalFen the account balance. Missing and zero
+            // remain explicit; gift, frozen and coupons are shown separately by ConnectedBalance.
+            availableFen = wallet.effectiveTotalFen.toLong(),
+            details = WalletInfo(
+                balanceFen = wallet.balanceFen.toLong(),
+                giftBalanceFen = wallet.giftBalanceFen.toLong(),
+                totalBalanceFen = wallet.effectiveTotalFen.toLong(),
+                frozenBalanceFen = wallet.frozenBalanceFen.toLong(),
+                cashCouponCount = wallet.cashCouponCount,
+            ),
+            observedAtMillis = now(),
+        )
+    }
+
+    override suspend fun rechargeOptions(owner: WalletId, requestId: String?): RechargeOptions? {
+        verifyOwner(owner)
+        val raw = call { listRechargeQuotas() }
+        return RechargeOptions(
+            owner = owner,
+            quotas = raw.map { quota ->
+                RechargeQuotaItem(
+                    id = quota.id,
+                    quotaFen = yuanToFen(quota.quotaYuan),
+                    giftFen = yuanToFen(quota.giftYuan),
+                    label = quota.label,
+                    isCustom = quota.isCustom,
+                )
+            },
+            // Whxinna has no idempotent create or recharge-order recovery endpoint. A checkout can
+            // only become pending after the server returned its out_trade_no in this process.
+            pending = null,
+        )
+    }
+
+    override suspend fun create(purchase: Purchase): Checkout {
+        verifyOwner(purchase.owner)
+        val result = try {
+            call {
+                createRechargeOrder(
+                    moneyYuan = purchase.amountFen / 100.0,
+                    rechargeMethod = "alipay",
+                    quotaId = purchase.quotaId,
+                    staffId = api.currentSession()?.userInfo?.effectiveStaffId.orEmpty(),
+                )
+            }
+        } catch (e: WhxinnaApiException) {
+            // Only an explicit business rejection proves that no order was created. HTTP errors,
+            // signed-envelope failures, malformed responses, transport failures and timeouts are
+            // ambiguous: keep the purchase outstanding and require reconciliation before retrying.
+            if (e.httpStatus == 200 && !e.requiresLogout) {
+                throw CheckoutUnavailable(e.message, e)
+            }
+            throw e
+        }
+        // Once createorder returned an identifiable result, a blank or malformed payload is not
+        // proof that no order exists. These ordinary failures therefore keep the purchase
+        // outstanding in Wallet instead of becoming a retryable CheckoutUnavailable.
+        check(result.orderContent.isNotBlank()) { "服务器未返回支付宝支付参数" }
+        val id = result.orderId.ifBlank { result.outTradeNo }
+        val tradeNo = result.outTradeNo.ifBlank { result.orderId }
+        if (id.isBlank() || tradeNo.isBlank()) throw CheckoutUnavailable("服务器未返回充值订单号")
+        return Checkout(Order(purchase, id, tradeNo, "CNY"), result.orderContent)
+    }
+
+    override suspend fun receipt(order: Order): Receipt {
+        verifyOwner(order.purchase.owner)
+        val status = try {
+            call {
+                getRechargeOrderByOutTradeNo(
+                    outTradeNo = order.tradeNo,
+                    staffId = api.currentSession()?.userInfo?.effectiveStaffId.orEmpty(),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The upstream page keeps polling after a read failure. A network glitch is not a
+            // payment result; a later poll or the manual "核对订单" action queries the same order.
+            return Receipt(order, Settlement.PENDING)
+        }
+        if (status.outTradeNo.isNotBlank() && status.outTradeNo != order.tradeNo) {
+            return Receipt(order, Settlement.PENDING)
+        }
+        val state = when (status.tradeStatus.trim().lowercase(Locale.ROOT)) {
+            "trade_success", "payed" -> {
+                if (status.rechargeValueFen > 0 && status.rechargeValueFen.toLong() != order.purchase.amountFen) {
+                    return Receipt(order, Settlement.PENDING)
+                }
+                return Receipt(order, Settlement.CREDITED, ledgerId = "alipay:${order.tradeNo}")
+            }
+            "trade_closed" -> Settlement.CLOSED
+            else -> Settlement.PENDING
+        }
+        return Receipt(order, state)
+    }
+
+    private suspend fun adopt(session: WhxinnaSession) {
+        check(session.isLoggedIn) { "住理登录未返回令牌" }
+        if (session.hasProject) {
+            pair(session, null)
+            return
+        }
+        val projects = call { listProjects() }.map {
+            ProjectItem(
+                id = it.id,
+                name = it.name.ifBlank { it.address }.ifBlank { "项目 ${it.id}" },
+                address = it.address,
+                areaName = it.areaName,
+            )
+        }
+        _login.value = WalletLogin.ChooseProject(projects)
+    }
+
+    private fun pair(session: WhxinnaSession, choice: ProjectItem?) {
+        val project = projectOf(session).let { determined ->
+            if (choice != null && choice.id == determined.id && determined.name == FALLBACK_PROJECT) choice else determined
+        }
+        store.write(session)
+        _login.value = WalletLogin.Connected(ownerOf(session, project), project)
+    }
+
+    private fun connected(session: WhxinnaSession) {
+        val project = projectOf(session)
+        _login.value = WalletLogin.Connected(ownerOf(session, project), project)
+    }
+
+    private fun projectOf(session: WhxinnaSession): ProjectItem {
+        val info = session.projectInfo
+        val id = info.projectId.ifBlank { info.serverId }.ifBlank { info.serverAppid }
+            .ifBlank { info.effectiveServerAddr }.ifBlank { "zhuli-project" }
+        return ProjectItem(
+            id = id,
+            name = info.projectName.ifBlank { FALLBACK_PROJECT },
+            address = info.address,
+        )
+    }
+
+    private fun ownerOf(session: WhxinnaSession, project: ProjectItem) = WalletId(
+        account = session.userInfo.id.ifBlank { session.userInfo.effectiveStaffId }.ifBlank { "whxinna-account" },
+        project = project.id,
+        wallet = session.userInfo.effectiveStaffId.ifBlank { session.userInfo.id }.ifBlank { "whxinna-wallet" },
+        merchant = session.projectInfo.serverAppid.ifBlank { session.projectInfo.serverId }.ifBlank { "whxinna-merchant" },
+    )
+
+    private fun currentOwner(): WalletId? = api.currentSession()?.takeIf { it.isLoggedIn && it.hasProject }?.let {
+        ownerOf(it, projectOf(it))
+    }
+
+    private fun verifyOwner(owner: WalletId) {
+        if (currentOwner() != owner) throw WalletOwnerMismatch()
+    }
+
+    private suspend fun <T> call(block: suspend WhxinnaApi.() -> T): T {
+        try {
+            return withTimeout(requestTimeoutMs) { api.block() }
+        } catch (e: WhxinnaApiException) {
+            if (e.requiresLogout) invalidate()
+            throw e
+        }
+    }
+
+    private fun invalidate() {
+        pendingAuthCode = ""
+        store.clear()
+        api.updateSession(null)
+        _login.value = WalletLogin.SignedOut
+    }
+
+    private fun isUnboundAccount(e: WhxinnaApiException): Boolean {
+        val msg = e.message
+        val err = e.errMsg
+        return msg.contains("授权信息未找到") ||
+            msg.contains("openid错误", ignoreCase = true) ||
+            msg.contains("未绑定") ||
+            err.contains("not_found", ignoreCase = true) ||
+            err.contains("openid", ignoreCase = true) ||
+            err.contains("unbind", ignoreCase = true)
+    }
+
+    private fun yuanToFen(value: Double): Long {
+        if (!value.isFinite() || value < 0.0 || value > 9_999_999.99) return -1L
+        return (value * 100.0).roundToLong()
+    }
+
+    private companion object {
+        private const val REQUEST_TIMEOUT_MS = 15_000L
+        const val FALLBACK_PROJECT = "住理生活"
+    }
+}
