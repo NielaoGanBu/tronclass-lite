@@ -207,7 +207,8 @@ class CampusUiTest {
             ui.onNodeWithText("学校直连").assertIsDisplayed()
             ui.onNodeWithText("住理生活").assertIsDisplayed()
             ui.onNodeWithText("钱包未连接", substring = true).assertIsDisplayed()
-            ui.onNodeWithText("登录住理").assertDoesNotExist()
+            // Beta 6 ships the real in-app account entry instead of the old local-only placeholder.
+            ui.onNodeWithText("登录住理").assertIsDisplayed()
             ui.onNodeWithText("确认并前往支付宝").assertDoesNotExist()
             ui.onNodeWithText("充值").assertIsDisplayed()
             ui.capture("campus-cached")
@@ -646,7 +647,8 @@ class ScheduleCampusUiTest {
         assertEquals("oled", top.nyqking.kb.AppearanceStore.load(ui.activity).themeMode.name.lowercase())
         ui.onNodeWithText("关于与开源许可").performScrollTo().performClick()
         ui.onNodeWithText("NielaoGanBu/course-schedule").assertIsDisplayed()
-        ui.onNodeWithText("MIT License", substring = true).assertIsDisplayed()
+        // The about sheet keeps both upstream licenses: course-schedule and whxinna-kmp.
+        ui.onAllNodesWithText("MIT License", substring = true).assertCountEquals(2)
     }
 
     @Test fun offlineTabsDoNotExposeClassroomData() {

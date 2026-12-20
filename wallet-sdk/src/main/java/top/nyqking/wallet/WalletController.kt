@@ -88,6 +88,26 @@ class WalletController(
         ) }
     }
 
+    /**
+     * Pay an amount chosen in the UI when the authorized provider supports the same free-form
+     * top-up as its official app. Fixed offers continue to use [pay].
+     */
+    suspend fun payCustom(amountFen: Long, cashier: Cashier) = action {
+        if (mutable.value.unresolved || amountFen <= 0L || amountFen > MAX_CUSTOM_AMOUNT_FEN) return@action
+        val purchase = Purchase(owner, UUID.randomUUID().toString(), amountFen, null)
+        mutable.update { it.copy(offers = emptyList(), settlement = null) }
+        try {
+            request(WalletProblem.CREATE) { wallet.pay(purchase, cashier) }
+        } finally {
+            mutable.update { it.copy(
+                awaitingOrder = wallet.awaitingOrder,
+                settlement = if (wallet.pending == null) null else Settlement.PENDING,
+                problem = if (wallet.pending != null) null else it.problem,
+            ) }
+            if (wallet.pending == null && mutable.value.problem == WalletProblem.CREATE) loadOffers()
+        }
+    }
+
     suspend fun refresh() = action {
         loadBalance()
         if (!mutable.value.unresolved) loadOffers()
@@ -106,6 +126,7 @@ class WalletController(
                 settlement = if (wallet.pending == null) null else Settlement.PENDING,
                 problem = if (wallet.pending != null) null else it.problem,
             ) }
+            if (wallet.pending == null && mutable.value.problem == WalletProblem.CREATE) loadOffers()
         }
     }
 
@@ -147,5 +168,11 @@ class WalletController(
             checkOrder(retryNetworkFailure = attempt < 5)
             if (state.value.problem in setOf(WalletProblem.RECEIPT, WalletProblem.IDENTITY)) return
         }
+    }
+
+    private companion object {
+        // The input UI caps this at two decimal places; refuse nonsensical amounts before creating
+        // anything. The actual merchant limit remains authoritative on the provider side.
+        const val MAX_CUSTOM_AMOUNT_FEN = 99_999_999_99L
     }
 }

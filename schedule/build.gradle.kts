@@ -4,7 +4,6 @@ plugins {
 }
 
 val campusUiTests = providers.gradleProperty("campusUiTests").orNull == "true"
-val walletSdk = providers.gradleProperty("walletSdk").orNull == "true"
 
 // 只集成上理版。应用 ID、版本、签名、启动图标和更新均由 :app 负责。
 android {
@@ -38,18 +37,16 @@ android {
 }
 
 androidComponents.onVariants { variant ->
-    variant.sources.kotlin?.addStaticSourceDirectory(
-        if (walletSdk) "src/walletSdk/java" else "src/walletLocal/java"
-    )
+    variant.sources.kotlin?.addStaticSourceDirectory("src/walletSdk/java")
     if (!campusUiTests) return@onVariants
     variant.hostTests.values.forEach {
         it.sources.kotlin?.addStaticSourceDirectory("src/campusTest/java")
-        if (walletSdk) it.sources.kotlin?.addStaticSourceDirectory("src/walletCampusTest/java")
+        it.sources.kotlin?.addStaticSourceDirectory("src/walletCampusTest/java")
     }
 }
 
 dependencies {
-    if (walletSdk) api(project(":wallet-sdk"))
+    api(project(":wallet-sdk"))
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime:2.11.1")

@@ -1,6 +1,11 @@
 # 住理钱包接入与验收
 
-**当前应用显示「钱包未连接」。** 工程没有配置住理授权服务或上理商户项目。校园页仍能保存本人核对的余额，在官方应用内登录、查余额、充值和核实到账。返回助手不会自动改余额。学校登录、校外电费、手记账单和住理钱包各自使用自己的数据来源。
+> **历史文档。** 以下是 beta.4/beta.5 的“只交接官方应用 + 可选 SDK 空边界”设计记录。
+> beta.6 已默认编入真实住理提供方，在应用内完成支付宝授权、余额查询和充值，见
+> [应用内住理钱包说明](../beta6/README.md)。本文的 `-PwalletSdk=true`、钱包未连接及
+> “未移植认证/签名”等描述不再代表当前版本。
+
+**beta.4/beta.5 默认应用显示「钱包未连接」。** 当时工程没有配置住理授权服务或上理商户项目。校园页仍能保存本人核对的余额，在官方应用内登录、查余额、充值和核实到账。返回助手不会自动改余额。学校登录、校外电费、手记账单和住理钱包各自使用自己的数据来源。
 
 [辛纳产品说明](https://www.whxinna.com/device/info/28)提及第三方应用对接，[住理用户协议](https://zhuli.whxinna.com/privacy-policy.html)第 2.8 和 7.5 条对未授权第三方工具有明确限制。未确认本应用有可用的上理项目授权。[支付宝 App 支付](https://opendocs.alipay.com/open/204/01dcc0)要求商户服务端提供支付参数。[支付成功判定](https://opendocs.alipay.com/support/01ray9)与住理钱包入账分开核实。
 
@@ -8,7 +13,7 @@
 
 | 构建条件 | 实际内容 |
 | --- | --- |
-| 默认 | [本地入口](../../../schedule/src/walletLocal/java/top/nyqking/kb/ui/ZhuliConnection.kt)与[原有卡片](../../../schedule/src/main/java/top/nyqking/kb/ui/ZhuliWalletCard.kt)。不包含支付宝 SDK、不展示住理认证和原生支付按钮。 |
+| 默认（beta.4/beta.5 历史源码） | [本地入口（beta.5 快照）](https://github.com/NielaoGanBu/tronclass-lite/blob/v3.0.0-beta.5/schedule/src/walletLocal/java/top/nyqking/kb/ui/ZhuliConnection.kt)与[原有卡片](../../../schedule/src/main/java/top/nyqking/kb/ui/ZhuliWalletCard.kt)。当时不包含支付宝 SDK、不展示住理认证和原生支付按钮；该空壳已在 beta.6 删除。 |
 | `-PwalletSdk=true` | `:schedule` 编入[可选界面](../../../schedule/src/walletSdk/java/top/nyqking/kb/ui/)和 [wallet-sdk](../../../wallet-sdk/) 及支付宝 SDK 15.8.43。没有注入受信服务时，仍使用官方应用交接。 |
 | 再加 `-PcampusUiTests=true` | 仅在主机单元测试源集编译[合成服务和收银台](../../../schedule/src/walletCampusTest/java/top/nyqking/kb/ui/ZhuliConnectedCampusUiTest.kt)，通过 Robolectric API 35 操作真实 Compose 卡片。任何 APK 都不会装入这些测试实现。 |
 
@@ -60,4 +65,4 @@ python -B scripts/verify_campus_apk.py --unsigned-beta --no-wallet-sdk
 | [ProjectItem](https://github.com/KazemiyaMione/whxinna-kmp/blob/03050abd8d928cb3be6d5023ffdca440b49efacb/shared/src/commonMain/kotlin/com/whxinna/kmp/model/WhxinnaModels.kt#L68-L79)、[WalletInfo](https://github.com/KazemiyaMione/whxinna-kmp/blob/03050abd8d928cb3be6d5023ffdca440b49efacb/shared/src/commonMain/kotlin/com/whxinna/kmp/model/WhxinnaModels.kt#L318-L328)和[RechargeQuotaItem](https://github.com/KazemiyaMione/whxinna-kmp/blob/03050abd8d928cb3be6d5023ffdca440b49efacb/shared/src/commonMain/kotlin/com/whxinna/kmp/model/WhxinnaModels.kt#L435-L442) | 提取展示字段，金额改用 Long 整数分，允许余额字段缺失。订单继续使用现有 Purchase、Order、Checkout、Receipt。 |
 | [ProfileScreen 余额区](https://github.com/KazemiyaMione/whxinna-kmp/blob/03050abd8d928cb3be6d5023ffdca440b49efacb/androidApp/src/main/kotlin/com/whxinna/app/ui/screens/ProfileScreen.kt#L859-L899)和[充值弹窗](https://github.com/KazemiyaMione/whxinna-kmp/blob/03050abd8d928cb3be6d5023ffdca440b49efacb/androidApp/src/main/kotlin/com/whxinna/app/ui/screens/ProfileScreen.kt#L1317-L1470) | [ZhuliPayment](../../../schedule/src/walletSdk/java/top/nyqking/kb/ui/ZhuliPayment.kt)沿用余额摘要、档位选择和赠额提示。取消预设金额兜底，按档位 ID 选择，支付前二次确认。 |
 
-保留 [MIT 原文](../../../wallet-sdk/src/main/assets/whxinna-kmp-LICENSE.txt) 与 [免责声明](../../../wallet-sdk/src/main/assets/whxinna-kmp-DISCLAIMER.md)。上游声明仅限学习与技术研究，且没有厂商授权。SDK 版的「关于与开源许可」中可查阅来源。未移植私有认证、厂商签名逻辑、设备、代扣、云卡或其他业务。
+保留 [MIT 原文](../../../wallet-sdk/src/main/assets/whxinna-kmp-LICENSE.txt) 与 [免责声明](../../../wallet-sdk/src/main/assets/whxinna-kmp-DISCLAIMER.md)。上游声明仅限学习与技术研究，且没有厂商授权。SDK 版的「关于与开源许可」中可查阅来源。beta.4 阶段只做了边界和界面，没有移植上游协议；beta.6 的实际范围见[当前说明](../beta6/README.md)。

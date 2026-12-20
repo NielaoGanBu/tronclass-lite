@@ -70,6 +70,9 @@ class AlipayCashier(private val activity: Activity) : Cashier {
 }
 
 /** One coordinator per wallet. Keep the pending reference until the service resolves it. */
+class CheckoutUnavailable(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
+/** One coordinator per wallet. Keep the pending reference until the service resolves it. */
 class Wallet(
     private val owner: WalletId,
     private val service: WalletService,
@@ -159,7 +162,14 @@ class Wallet(
                 check(offers.any { it.id == purchase.quotaId && it.quotaFen == purchase.amountFen })
             }
             outstanding = purchase
-            val checkout = request { service.create(purchase) }
+            val checkout = try {
+                request { service.create(purchase) }
+            } catch (e: CheckoutUnavailable) {
+                // The provider could not obtain a signed checkout. No cashier was opened, so this
+                // is not an unresolved payment and the user may try again.
+                outstanding = null
+                throw e
+            }
             val order = checkout.order
             validateOrder(order)
             check(order.purchase == purchase && checkout.signedPayload.isNotBlank())

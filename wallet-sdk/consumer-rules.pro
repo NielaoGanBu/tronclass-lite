@@ -1,6 +1,7 @@
-# Only included in -PwalletSdk=true builds. Preserve the public provider boundary
-# in integration builds that intentionally have no concrete provider installed.
+# Bundled in every beta6 build. Preserve the public provider boundary alongside the
+# in-app Whxinna provider and keep reflection-free data constructors for R8.
 -keep interface top.nyqking.wallet.WalletAccess { public *; }
+-keep interface top.nyqking.wallet.PhoneBindingAccess { public *; }
 -keep interface top.nyqking.wallet.WalletService { public *; }
 -keep interface top.nyqking.wallet.WalletLogin
 -keep class top.nyqking.wallet.WalletLogin$* { public <init>(...); public static *** INSTANCE; }
