@@ -125,6 +125,7 @@ private suspend fun afterDataChanged(app: Context, syncCalendar: Boolean = true)
 @Composable
 fun ScheduleHost(
     enabled: Boolean,
+    relayDigest: String,
     relayHost: String,
     relayIp: String,
     classroomProfile: String?,
@@ -355,8 +356,8 @@ fun ScheduleHost(
                 else syncFailure = "教务会话尚未建立，请在校方页面完成认证后重试"
             } catch (e: ScheduleApi.Rejected) {
                 syncFailure = e.message
-            } catch (_: Exception) {
-                syncFailure = "暂时无法连接教务系统，已保留本地数据"
+            } catch (e: Exception) {
+                syncFailure = CampusSession.academicFailure(e)
             } finally {
                 loadingDemo = false
             }
@@ -392,40 +393,47 @@ fun ScheduleHost(
 
     CampusPalette(dark, appearance) {
         val colors = LocalKbColors.current
-        val provisioned = remember(enabled, relayHost, relayIp) {
-            if (enabled && relayIp.isNotBlank()) DormEndpoint.parse(relayHost, "9443", relayIp) else null
+        var profileRevision by remember { mutableStateOf(0) }
+        val provisioned by androidx.compose.runtime.produceState<DormEndpoint?>(
+            initialValue = if (enabled && relayIp.isNotBlank()) DormEndpoint.parse(relayHost, "9443", relayIp) else null,
+            enabled, relayDigest, relayHost, relayIp, profileRevision,
+        ) {
+            value = when {
+                !enabled -> null
+                relayIp.isNotBlank() -> DormEndpoint.parse(relayHost, "9443", relayIp)
+                else -> withContext(Dispatchers.IO) { DormNetworkStore.endpointFor(appContext, relayDigest) }
+            }
         }
         var network by remember(enabled, classroomProfile, provisioned) {
             mutableStateOf(DormNetworkStore.read(appContext, classroomProfile.takeIf { enabled }, provisioned))
         }
         var networkSheet by remember(enabled, showingCampus, classroomProfile) { mutableStateOf(false) }
         var offerPairing by remember(showingCampus, classroomProfile) { mutableStateOf(false) }
+        var openAutomatic by remember(showingCampus, classroomProfile) { mutableStateOf(false) }
         var retryAfterPairing by remember(showingCampus, classroomProfile) { mutableStateOf(false) }
-        var offered by remember(classroomProfile) { mutableStateOf(false) }
+        val connectivity = rememberCampusConnectivity(enabled && foreground && showingCampus && !offlineRestore && !demo)
         val canConfigure = classroomProfile != null && !offlineRestore && !demo
         val automatic = remember(provisioned, classroomProfile, canConfigure) {
-            if (canConfigure && provisioned != null) {
-                DormNetwork.Automatic(provisioned, classroomProfile)
-            } else null
+            if (canConfigure) provisioned?.let { DormNetwork.Automatic(it, classroomProfile) } else null
         }
         val dorm = if (enabled) rememberDormPanel(
             student = currentSaved?.username, profile = classroomProfile, offline = offlineRestore,
             sync = sync, visible = showingCampus, onVerifyStudent = { fetch() }, network = network,
-            onPairingRequested = {
-                if (automatic != null && foreground && showingCampus && !offered) {
-                    offered = true
-                    if (!networkSheet) {
-                        offerPairing = true
-                        networkSheet = true
-                    }
+            foreground = foreground && !networkSheet,
+            connectivity = connectivity,
+            onPairingRequested = if (automatic == null) null else ({
+                if (foreground && showingCampus && !networkSheet) {
+                    offerPairing = true
+                    networkSheet = true
                 }
-            },
+            }),
             retryAfterPairing = retryAfterPairing,
             consumeRetry = { retryAfterPairing = false },
         ) else null
         val dormContent: @Composable (() -> Unit) -> Unit = { onSignIn ->
             if (dorm != null) Column {
-                DormNetworkBar(network) {
+                DormNetworkBar(network, automatic != null) {
+                    openAutomatic = automatic != null && network == DormNetwork.Direct
                     offerPairing = false
                     networkSheet = true
                 }
@@ -434,15 +442,18 @@ fun ScheduleHost(
                 ZhuliWalletCard(
                     profile = classroomProfile, offline = offlineRestore, demo = demo, visible = showingCampus,
                     resumeCount = resumeCount, onSignIn = onSignIn, onNotice = onShowToast, foreground = foreground,
+                    connectivity = connectivity,
                 )
             }
         }
         if (enabled && networkSheet && showingCampus) {
             DormNetworkSheet(
                 current = network,
+                importDigest = relayDigest.takeIf { provisioned == null && canConfigure }.orEmpty(),
+                onImported = { profileRevision++; openAutomatic = true },
                 canConfigure = canConfigure,
                 automatic = automatic,
-                startPairing = offerPairing,
+                startPairing = offerPairing, preferAutomatic = openAutomatic,
                 foreground = foreground,
                 onChange = { choice ->
                     if (classroomProfile != null) {

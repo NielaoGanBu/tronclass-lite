@@ -174,6 +174,7 @@ sealed interface Route {
 }
 
 sealed interface ScanTarget {
+    data object BathDevice : ScanTarget
     data object Smart : ScanTarget
     data class RollcallQr(val rollcallId: Long, val courseName: String) : ScanTarget
 }
@@ -724,8 +725,8 @@ internal fun ClassroomContent(
     onPageHandled: () -> Unit = {},
     foreground: Boolean = true,
     onNotificationRefresh: () -> Unit = {},
-    relayHost: String = BuildConfig.USST_RELAY_HOST,
-    relayIp: String = BuildConfig.USST_RELAY_IP,
+    relayHost: String = "",
+    relayIp: String = "",
 ) {
     TronClassLiteTheme(themeMode = app.themeMode, courseTones = app.courseTones) {
         val usst = CampusSession.isUsst(app.site)
@@ -742,6 +743,7 @@ internal fun ClassroomContent(
         val hostContent: @Composable () -> Unit = {
             ScheduleHost(
             enabled = usst,
+            relayDigest = BuildConfig.USST_RELAY_DIGEST,
             relayHost = relayHost,
             relayIp = relayIp,
             classroomProfile = classroomProfile ?: app.offlineProfile,
@@ -775,7 +777,20 @@ internal fun ClassroomContent(
         }
         // Keep one stable composition branch while login changes; swapping wrapper composables here
         // would discard ScheduleHost's in-flight offline rollcall and editor state.
-        ProvideZhuliWallet(walletAccess, hostContent)
+        val bathScanner: top.nyqking.kb.ui.BathScanner = { accept, close ->
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = close,
+                properties = androidx.compose.ui.window.DialogProperties(
+                    usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+                    securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn,
+                ),
+            ) {
+                ScanScreen(app, ScanTarget.BathDevice, onDeviceCode = accept, onClose = close)
+            }
+        }
+        androidx.compose.runtime.CompositionLocalProvider(top.nyqking.kb.ui.LocalBathScanner provides bathScanner) {
+            ProvideZhuliWallet(walletAccess, hostContent)
+        }
     }
 }
 

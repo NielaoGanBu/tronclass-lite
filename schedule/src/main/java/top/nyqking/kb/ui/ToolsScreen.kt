@@ -65,6 +65,7 @@ fun ToolsScreen(
     }
 
     val colors = LocalKbColors.current
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 660
     val gpa = state.gpa
     val offDays = nextOff?.let { ChronoUnit.DAYS.between(schoolDate, it) }
     val holiday = when {
@@ -76,14 +77,18 @@ fun ToolsScreen(
     ElasticOverscrollBox(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
         ) {
             ElasticCard(index = 0, totalCount = 5) { dormCard() }
             ElasticCard(index = 1, totalCount = 5) {
-                ToolRow(
-                    glyph = MenuGlyph.EXAM, title = "考试安排", detail = exam.second,
-                    status = exam.first, urgent = exam.third, onClick = onOpenExams,
-                )
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!compact) Text("考试与教务", modifier = Modifier.padding(top = 10.dp), color = colors.text,
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    ToolRow(
+                        glyph = MenuGlyph.EXAM, title = "考试安排", detail = exam.second,
+                        status = exam.first, urgent = exam.third, onClick = onOpenExams,
+                    )
+                }
             }
             ElasticCard(index = 2, totalCount = 5) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -100,19 +105,23 @@ fun ToolsScreen(
                 }
             }
             ElasticCard(index = 3, totalCount = 5) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ToolTile(
-                        glyph = MenuGlyph.TASK, title = "个人待办", modifier = Modifier.weight(1f),
-                        detail = openTasks.firstOrNull()?.let {
-                            "${openTasks.size} 项 · ${countdownLabel(now.toLocalDateTime(), it.dueAt)}"
-                        } ?: "记录日程和截止时间",
-                        onClick = onOpenAgenda,
-                    )
-                    ToolTile(
-                        glyph = MenuGlyph.COMPARE, title = "和同学对比", modifier = Modifier.weight(1f),
-                        detail = if (state.friendCount > 0) "已导入 ${state.friendCount} 位同学" else "找共同空闲时间",
-                        onClick = onOpenCompare,
-                    )
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!compact) Text("日程与分享", modifier = Modifier.padding(top = 10.dp), color = colors.text,
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ToolTile(
+                            glyph = MenuGlyph.TASK, title = "个人待办", modifier = Modifier.weight(1f),
+                            detail = openTasks.firstOrNull()?.let {
+                                "${openTasks.size} 项 · ${countdownLabel(now.toLocalDateTime(), it.dueAt)}"
+                            } ?: "记录日程和截止时间",
+                            onClick = onOpenAgenda,
+                        )
+                        ToolTile(
+                            glyph = MenuGlyph.COMPARE, title = "和同学对比", modifier = Modifier.weight(1f),
+                            detail = if (state.friendCount > 0) "已导入 ${state.friendCount} 位同学" else "找共同空闲时间",
+                            onClick = onOpenCompare,
+                        )
+                    }
                 }
             }
             ElasticCard(index = 4, totalCount = 5) {

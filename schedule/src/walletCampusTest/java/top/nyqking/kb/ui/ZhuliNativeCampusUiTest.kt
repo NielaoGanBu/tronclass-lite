@@ -14,6 +14,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.core.view.drawToBitmap
+import org.robolectric.shadows.ShadowDialog
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -33,12 +36,17 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import top.nyqking.wallet.BathDevice
+import top.nyqking.wallet.BathDeviceAccess
+import top.nyqking.wallet.BathReference
 import top.nyqking.wallet.Balance
 import top.nyqking.wallet.Cashier
 import top.nyqking.wallet.Checkout
 import top.nyqking.wallet.ClientResult
 import top.nyqking.wallet.Order
 import top.nyqking.wallet.PhoneBindingAccess
+import top.nyqking.wallet.PasswordLoginAccess
+import top.nyqking.wallet.PasswordResult
 import top.nyqking.wallet.ProjectItem
 import top.nyqking.wallet.Purchase
 import top.nyqking.wallet.Receipt
@@ -65,7 +73,25 @@ class ZhuliNativeCampusUiTest {
     private val local = "synthetic-native-profile"
     private val access = NativeAccess()
 
-    private inner class NativeAccess : WalletAccess, PhoneBindingAccess {
+    private inner class NativeAccess : WalletAccess, PhoneBindingAccess, PasswordLoginAccess, BathDeviceAccess {
+        var associated: String? = null
+        override fun savedBathId(owner: WalletId) = associated
+        override fun saveBathDevice(owner: WalletId, device: BathDevice?) { associated = device?.id }
+        override suspend fun findBathDevice(owner: WalletId, reference: BathReference): BathDevice {
+            assertEquals(expectedOwner, owner)
+            return BathDevice(reference.value, "示例淋浴", "测试浴室 · 03", "正常")
+        }
+        var passwordAttempts = 0
+        override suspend fun loginWithPassword(phone: String, password: String, captcha: String): PasswordResult {
+            assertEquals("13800138000", phone)
+            assertEquals("fixture", password)
+            if (++passwordAttempts == 1) return PasswordResult.CAPTCHA
+            assertEquals("1234", captcha)
+            login.value = WalletLogin.Connected(expectedOwner, project)
+            return PasswordResult.CONNECTED
+        }
+        override suspend fun loginCaptcha(phone: String) =
+            """<svg xmlns="http://www.w3.org/2000/svg" width="120" height="45"><text x="1" y="20">1234</text></svg>"""
         override val profile = local
         override val login = MutableStateFlow<WalletLogin>(WalletLogin.Connected(expectedOwner, project))
         override val supportsInAppRecharge = true
@@ -128,9 +154,9 @@ class ZhuliNativeCampusUiTest {
         }
     }
 
-    private fun render() {
+    private fun render(scanner: BathScanner? = null) {
         ui.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(2f, 1f), LocalWalletCashier provides access.cashier) {
+            CompositionLocalProvider(LocalDensity provides Density(2f, 1f), LocalWalletCashier provides access.cashier, LocalBathScanner provides scanner) {
                 KbTheme(darkTheme = false) {
                     ProvideZhuliWallet(access) {
                         Column(
@@ -146,6 +172,18 @@ class ZhuliNativeCampusUiTest {
         ui.waitForIdle()
     }
 
+    private fun capture(name: String, dialog: Boolean = false) {
+        ui.waitForIdle()
+        val bitmap = ui.runOnIdle {
+            val window = if (dialog) checkNotNull(ShadowDialog.getLatestDialog().window) else ui.activity.window
+            window.decorView.drawToBitmap()
+        }
+        val file = java.io.File(System.getProperty("campus.artifacts"), "wallet-$name.png")
+        file.parentFile?.mkdirs()
+        file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+
     private fun click(text: String) {
         ui.onNodeWithText(text).performScrollTo().assertIsEnabled().performClick()
         ui.waitForIdle()
@@ -156,17 +194,56 @@ class ZhuliNativeCampusUiTest {
         ui.waitForIdle()
     }
 
-    @Test fun signedOutRechargeStaysInAppAndSmsBindingCompletesInsideTheCard() {
+    @Test fun bathCodeRequiresConfirmationAndMoreHasNoExternalActions() {
+        render { accept, _ ->
+            androidx.compose.runtime.LaunchedEffect(Unit) { accept("https://zhuli.whxinna.com/?deviceId=1234") }
+        }
+        await("12.34 元")
+        click("更多")
+        for (label in listOf("其他应用", "打开住理生活", "下载住理生活", "查看开源版发布页")) {
+            ui.onNodeWithText(label).assertDoesNotExist()
+        }
+        click("返回钱包")
+        click("扫码关联")
+        await("示例淋浴")
+        assertNull(access.associated)
+        capture("device", true)
+        click("确认关联")
+        assertEquals("1234", access.associated)
+        click("解除关联")
+        assertNull(access.associated)
+        assertTrue(access.orders.isEmpty())
+        assertEquals(0, access.launches)
+    }
+
+    @Test fun passwordSignInAsksForCaptchaThenShowsBalanceWithoutPayment() {
         access.login.value = WalletLogin.SignedOut
         render()
-        await("登录住理")
-        click("充值")
-        ui.onNodeWithText("全部步骤在本应用内完成，不再跳转外部应用。").assertIsDisplayed()
-        ui.onNodeWithText("支付宝授权登录住理").assertIsDisplayed()
-        ui.onNodeWithText("当前未连接住理充值服务", substring = true).assertDoesNotExist()
-        click("支付宝授权登录住理")
+        click("手机号密码登录")
+        ui.onNodeWithText("登录住理").assertIsNotEnabled()
+        capture("password-login", true)
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("13800138000")
+        ui.onAllNodes(hasSetTextAction())[1].performTextInput("fixture")
+        click("登录住理")
+        await("请填写图片中的验证码")
+        ui.onAllNodes(hasSetTextAction())[2].performTextInput("1234")
+        click("登录住理")
+        await("12.34 元")
+        assertEquals(2, access.passwordAttempts)
+        assertEquals(0, access.launches)
+        assertTrue(access.orders.isEmpty())
+    }
 
+    @Test fun signedOutShowsSingleLoginAndSmsBindingCompletesInsideTheCard() {
+        access.login.value = WalletLogin.SignedOut
+        render()
+        await("支付宝授权登录住理")
+        capture("login")
+        ui.onNodeWithText("充值").assertDoesNotExist()
+        ui.onNodeWithText("去下载").assertDoesNotExist()
+        click("支付宝授权登录住理")
         await("首次支付宝登录 · 绑定手机号")
+        capture("phone")
         ui.onAllNodes(hasSetTextAction()).assertCountEquals(3)
         ui.onAllNodes(hasSetTextAction())[0].performTextInput("13800138000")
         ui.waitForIdle()
@@ -187,8 +264,8 @@ class ZhuliNativeCampusUiTest {
     @Test fun passwordBindingCompletesInsideTheCard() {
         access.login.value = WalletLogin.SignedOut
         render()
-        await("登录住理")
-        click("登录住理")
+        await("支付宝授权登录住理")
+        click("支付宝授权登录住理")
         await("首次支付宝登录 · 绑定手机号")
         click("账号密码绑定")
         await("住理登录密码（6 位）")
@@ -209,6 +286,7 @@ class ZhuliNativeCampusUiTest {
         await("12.34 元")
         click("充值")
         await("¥20.00 送¥1.00 · 二十元")
+        capture("amount", true)
         ui.onNodeWithText("自定义金额（元）").assertIsDisplayed()
         ui.onAllNodes(hasSetTextAction()).assertCountEquals(1)
         ui.onAllNodes(hasSetTextAction())[0].performTextInput("25.50")
@@ -239,13 +317,12 @@ class ZhuliNativeCampusUiTest {
         render()
         await("余额归属不符，请退出住理后重新关联")
         ui.onNodeWithText("12.34 元").assertDoesNotExist()
-        click("充值")
-        ui.onAllNodesWithText("余额归属不符，请退出住理后重新关联").assertCountEquals(2)
+        ui.onNodeWithText("充值").assertIsNotEnabled()
         ui.onNodeWithText("自定义金额（元）").assertDoesNotExist()
         ui.onNodeWithText("快捷金额").assertDoesNotExist()
-        click("返回校园")
+        click("更多")
         click("退出住理")
-        await("登录住理")
+        await("支付宝授权登录住理")
         assertEquals(WalletLogin.SignedOut, access.login.value)
         assertTrue(access.orders.isEmpty())
         assertEquals(0, access.launches)
@@ -261,7 +338,7 @@ class ZhuliNativeCampusUiTest {
         click("核对充值金额")
         ui.onNodeWithText("充值金额 ¥20.00").assertIsDisplayed()
         click("确认并前往支付宝")
-        val warning = "充值订单结果待核实，请勿重复支付；可稍后核对或退出住理后查账单"
+        val warning = "充值订单结果待核实，请勿重复支付，可稍后核对或退出住理后查账单"
         await(warning)
         assertEquals(1, access.createCalls)
         assertEquals(0, access.launches)
@@ -273,8 +350,9 @@ class ZhuliNativeCampusUiTest {
         assertEquals(1, access.createCalls)
         assertEquals(0, access.launches)
         click("稍后再查")
+        click("更多")
         click("退出住理")
-        await("登录住理")
+        await("支付宝授权登录住理")
         assertEquals(1, access.createCalls)
     }
 }

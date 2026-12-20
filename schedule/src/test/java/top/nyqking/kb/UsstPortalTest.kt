@@ -158,6 +158,19 @@ class UsstPortalTest {
         }
     }
 
+    @Test fun academic901RequiresReauthenticationWithoutMisclassifyingServiceFailure() {
+        val expired = FakeSchool { _, _ -> UsstPortal.Response(901, null, "") }
+        assertThrows(UsstPortal.SignInRequired::class.java) {
+            UsstAcademicApi(UsstPortal(expired), date).bundle(student)
+        }
+        assertEquals(1, expired.trace.size)
+        val unavailable = FakeSchool { _, _ -> UsstPortal.Response(503, null, "") }
+        assertEquals(503, assertThrows(UsstPortal.HttpFailure::class.java) {
+            UsstAcademicApi(UsstPortal(unavailable), date).bundle(student)
+        }.status)
+        assertThrows(UsstPortal.HttpFailure::class.java) { UsstPortal(expired).dormFees() }
+    }
+
     @Test fun captchaAndExpiredSessionsReturnToSchoolPageWithoutPostingCredentials() {
         val mock = FakeSchool { _, _ -> ok("""<form id="casLoginForm"><input type="password"></form>""") }
         assertThrows(UsstPortal.SignInRequired::class.java) { UsstPortal(mock).resume(UsstPortal.Service.ACADEMIC) }

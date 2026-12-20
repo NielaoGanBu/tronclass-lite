@@ -23,6 +23,7 @@ jobs:
           sparse-checkout: |
             app
             schedule
+            wallet-sdk
             gradle
             scripts
             releases
@@ -41,14 +42,15 @@ jobs:
         run: >-
           ./gradlew --no-daemon -PcampusUiTests=true :app:testDebugUnitTest
           --tests '*CampusUiTest' --tests '*CampusIntegrationTest'
+          :schedule:testDebugUnitTest --tests '*CampusUiTest' --tests '*CampusIntegrationTest'
       - name: Test, lint and assemble debug
-        run: ./gradlew --no-daemon --continue :app:testDebugUnitTest :schedule:testDebugUnitTest :app:lintDebug :schedule:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon --continue :app:testDebugUnitTest :schedule:testDebugUnitTest :wallet-sdk:testDebugUnitTest :app:lintDebug :schedule:lintDebug :app:assembleDebug
       - name: Check launcher, widgets, providers, icons and USST assets in the packaged APK
         run: python3 scripts/verify_campus_apk.py
       - name: List all lint errors on failure
         if: failure()
         run: |
-          for module in app schedule; do
+          for module in app schedule wallet-sdk; do
             if test -d "$module/build"; then
               find "$module/build" -name lint-results-debug.txt -exec grep -E ': (Error|Fatal):' {} +
             fi

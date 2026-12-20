@@ -122,6 +122,15 @@ object CampusSession {
         }
     }
 
+    internal fun academicFailure(error: Exception): String = when (error) {
+        is java.net.UnknownHostException -> "无法解析学校域名，请检查网络或私人 DNS。已保留本地课表"
+        is java.net.SocketTimeoutException -> "教务请求超时，请稍后刷新。已保留本地课表"
+        is javax.net.ssl.SSLException -> "教务站 HTTPS 验证失败，请检查网络及系统时间。已保留本地课表"
+        is UsstPortal.HttpFailure -> "学校服务返回 HTTP ${error.status}，请稍后刷新。已保留本地课表"
+        is org.json.JSONException -> "教务返回的数据格式异常，已保留本地课表"
+        else -> "暂时无法连接教务系统，已保留本地数据"
+    }
+
     internal suspend fun sync(
         context: Context,
         expected: String?,
@@ -175,7 +184,7 @@ object CampusSession {
                     is CancellationException -> Status.Idle
                     is UsstPortal.SignInRequired -> Status.Failed("学校需要确认身份，请继续统一认证")
                     is ScheduleApi.Rejected -> Status.Failed(e.message ?: "教务数据异常，已保留原课表")
-                    else -> Status.Failed("暂时无法连接教务系统，已保留本地数据")
+                    else -> Status.Failed(academicFailure(e))
                 }
             }
             throw e

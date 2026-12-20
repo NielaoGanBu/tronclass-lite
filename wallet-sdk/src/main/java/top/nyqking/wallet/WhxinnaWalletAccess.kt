@@ -39,7 +39,7 @@ class WhxinnaWalletAccess internal constructor(
     private val systemVersion: String = "14",
     private val now: () -> Long = System::currentTimeMillis,
     private val requestTimeoutMs: Long = REQUEST_TIMEOUT_MS,
-) : WalletAccess, PhoneBindingAccess {
+) : WalletAccess, PhoneBindingAccess, PasswordLoginAccess, BathDeviceAccess {
     private var apiInstance: WhxinnaApi? = null
     private val api: WhxinnaApi get() = apiInstance ?: createApi().also { apiInstance = it }
 
@@ -107,6 +107,46 @@ class WhxinnaWalletAccess internal constructor(
         }
     }
 
+    override suspend fun loginWithPassword(
+        phone: String, password: String, captcha: String,
+    ): PasswordResult {
+        check(_login.value == WalletLogin.SignedOut)
+        val number = phone.trim()
+        if (!number.matches(Regex("1[0-9]{10}")) || password.isBlank()) return PasswordResult.REJECTED
+        pendingAuthCode = ""
+        return try {
+            val result = call {
+                login(number, password, captcha.trim(), deviceModel, systemVersion)
+            }
+            currentCoroutineContext().ensureActive()
+            check(_login.value == WalletLogin.SignedOut)
+            adopt(result)
+            PasswordResult.CONNECTED
+        } catch (e: WhxinnaApiException) {
+            val reason = e.errMsg + " " + e.message
+            when {
+                e.httpStatus >= 500 -> PasswordResult.NETWORK
+                reason.contains("验证码") || reason.contains("图形验证") ||
+                    reason.contains("captcha", true) || reason.contains("verify_code", true) ||
+                    reason.contains("login_code", true) || reason.contains("验证码错误") -> PasswordResult.CAPTCHA
+                else -> PasswordResult.REJECTED
+            }
+        } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            PasswordResult.NETWORK
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            PasswordResult.NETWORK
+        }
+    }
+
+    override suspend fun loginCaptcha(phone: String): String {
+        check(_login.value == WalletLogin.SignedOut)
+        require(phone.matches(Regex("1[0-9]{10}")))
+        return call { getLoginCode(phone) }
+    }
+
     override suspend fun signIn(activity: Activity) {
         val authInfo = call { getAlipayAuthInfo() }
         check(authInfo.isNotBlank()) { "服务器未返回支付宝授权参数" }
@@ -168,6 +208,33 @@ class WhxinnaWalletAccess internal constructor(
         pair(updated, choice)
     }
 
+    override suspend fun findBathDevice(owner: WalletId, reference: BathReference): BathDevice {
+        verifyOwner(owner)
+        val device = call {
+            if (reference.mac) getDeviceByMac(reference.value) else getDeviceById(reference.value)
+        }
+        currentCoroutineContext().ensureActive()
+        verifyOwner(owner)
+        require(device.deviceId.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+        if (reference.mac) {
+            require(device.bleMac.replace(":", "").replace("-", "").equals(reference.value.replace(":", ""), true))
+        } else require(device.deviceId.equals(reference.value, ignoreCase = true))
+        fun clean(value: String) = value.filterNot(Char::isISOControl).trim().take(80)
+        return BathDevice(device.deviceId, clean(device.deviceName).ifBlank { "水控设备" },
+            listOf(device.buildingName, device.floorName, device.roomName)
+                .map(::clean).filter(String::isNotBlank).joinToString(" · "), device.statusText)
+    }
+
+    override fun savedBathId(owner: WalletId): String? {
+        if (currentOwner() != owner) return null
+        return store.readDevice(owner)
+    }
+
+    override fun saveBathDevice(owner: WalletId, device: BathDevice?) {
+        verifyOwner(owner)
+        store.writeDevice(owner, device?.id)
+    }
+
     override suspend fun disconnect() {
         invalidate()
     }
@@ -207,7 +274,8 @@ class WhxinnaWalletAccess internal constructor(
                 ?.balanceFen?.toLong()?.takeIf { it > 0L }
         }
         val session = api.currentSession()
-        if (available == null) {
+        // Never timestamp the login snapshot as fresh if all live reads failed.
+        if (available == null && (wallet != null || related != null || methods.isNotEmpty())) {
             available = session?.userInfo?.balanceFen?.toLong()?.takeIf { it > 0L }
         }
         if (available == null && wallet == null) {

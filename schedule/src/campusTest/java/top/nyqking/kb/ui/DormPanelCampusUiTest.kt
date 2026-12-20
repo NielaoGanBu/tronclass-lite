@@ -64,6 +64,7 @@ class DormPanelCampusUiTest {
     private var profile by mutableStateOf<String?>("example-01")
     private var offline by mutableStateOf(false)
     private val calls = AtomicInteger()
+    private var networkChange by mutableStateOf(0)
     private var signIns = 0
     private var verifications = 0
     @Volatile private var reply = "ok"
@@ -120,7 +121,7 @@ class DormPanelCampusUiTest {
                     val panel = rememberDormPanel(
                         student, profile, offline, CampusSession.Status.Idle, visible = true,
                         onVerifyStudent = { verifications++ }, transport = fake, network = network,
-                        onPairingRequested = onPair,
+                        onPairingRequested = onPair, connectivity = networkChange,
                     )
                     Column(
                         Modifier.fillMaxSize().background(colors.bg).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -157,6 +158,31 @@ class DormPanelCampusUiTest {
         val bitmap = ui.runOnIdle { ui.activity.window.decorView.drawToBitmap() }
         output.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
+    }
+
+    @Test fun approvedConnectionRefreshesOnEntryAndRetriesOnceAfterNetworkChange() {
+        val endpoint = checkNotNull(DormEndpoint.parse("relay.example.org", "9443", "8.8.8.8"))
+        reply = "timeout"
+        render(network = DormNetwork.Automatic(endpoint, checkNotNull(profile)))
+        await("无法连接校方认证站")
+        assertEquals(1, calls.get())
+        reply = "ok"
+        ui.runOnIdle { networkChange++ }
+        ui.mainClock.advanceTimeBy(800)
+        await("更新于 ")
+        assertEquals(2, calls.get())
+        ui.runOnIdle { networkChange++ }
+        ui.mainClock.advanceTimeBy(800)
+        ui.waitForIdle()
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun directNetworkChangeDoesNotStartUnrequestedQueries() {
+        render()
+        ui.runOnIdle { networkChange++ }
+        ui.mainClock.advanceTimeBy(800)
+        ui.waitForIdle()
+        assertEquals(0, calls.get())
     }
 
     @Test fun explicitQueryThenOfflineRetainsOnlyTheMatchedTimestampedValues() {
@@ -286,8 +312,8 @@ class DormPanelCampusUiTest {
         reply = "anonymous"
         val endpoint = checkNotNull(DormEndpoint.parse("relay.example.org", "9443", "8.8.8.8"))
         render(network = DormNetwork.Automatic(endpoint, checkNotNull(profile)))
-        ui.onNodeWithText("查询余额").performClick()
         await("宿舍登录已失效")
+        assertEquals(3, calls.get())
         ui.onNodeWithText("学校认证").performClick()
         ui.onNodeWithText("学校统一身份认证").assertIsDisplayed()
         ui.onNodeWithText("我已登录").assertDoesNotExist()

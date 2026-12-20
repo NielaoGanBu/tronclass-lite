@@ -14,11 +14,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,48 +68,98 @@ private val queryTime = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA)
 @Composable
 internal fun ConnectedBalance(
     project: ProjectItem, state: WalletState, enabled: Boolean,
-    refresh: () -> Unit, checkOrder: () -> Unit, disconnect: () -> Unit,
+    refresh: () -> Unit, checkOrder: () -> Unit,
 ) {
-    val colors = LocalKbColors.current
+    val c = LocalKbColors.current
     val details = state.balance?.details
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceSubtle, contentColor = colors.text, modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(project.name, color = colors.muted, fontSize = 13.sp)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("可用余额", fontSize = 13.sp, color = colors.muted)
-                    val available = state.balance?.availableFen
-                    if (available != null) {
-                        Text("${money(available)} 元", style = TabNumStyle, color = colors.accent,
-                            fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                    } else Text(if (state.busy) "查询中…" else "暂未取得余额", color = colors.muted)
-                }
-                if (details != null) Column(horizontalAlignment = Alignment.End) {
-                    details.giftBalanceFen?.let { Text("补贴 ¥${money(it)}", fontSize = 13.sp, color = colors.muted) }
-                    details.cashCouponCount?.let { Text("代金券 $it 张", fontSize = 13.sp, color = colors.muted) }
-                    details.frozenBalanceFen?.takeIf { it > 0L }?.let {
-                        Text("冻结 ¥${money(it)}", fontSize = 13.sp, color = colors.muted)
+    val ink = Color.White
+    val quiet = Color(0xFFE0F2FF)
+    val start = if (c.dark) Color(0xFF172F57) else Color(0xFF173E94)
+    val end = if (c.dark) Color(0xFF125772) else Color(0xFF086C99)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(listOf(start, end)))
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                fun wave(y: Float, shift: Float, alpha: Float) {
+                    val path = Path().apply {
+                        moveTo(0f, h * y)
+                        cubicTo(w * .46f, h * (y - shift), w * .63f, h * (y + shift), w, h * (y - .32f))
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
                     }
+                    drawPath(path, Color(0xFF8EF5F3).copy(alpha = alpha))
                 }
+                wave(.83f, -.23f, .10f)
+                wave(.92f, .28f, .12f)
+                drawCircle(ink.copy(alpha = .12f), 6.dp.toPx(), Offset(.90f * w, .46f * h))
+                drawCircle(ink.copy(alpha = .15f), 3.dp.toPx(), Offset(.84f * w, .38f * h))
+            }.padding(start = 16.dp, end = 14.dp, bottom = 14.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(project.name, Modifier.weight(1f), color = quiet, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            TextButton(onClick = refresh, enabled = enabled,
+                contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text("刷新余额", color = if (enabled) ink else quiet.copy(alpha = .72f), fontSize = 13.sp)
             }
-            state.queriedAt?.let {
-                val stamp = Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(queryTime)
-                Text("住理查询 · $stamp", color = colors.muted, fontSize = 12.sp, style = TabNumStyle)
-            }
-            SettlementNote(state)
+        }
+        Text("可用余额", fontSize = 13.sp, color = quiet)
+        val available = state.balance?.availableFen
+        if (available != null) {
+            val amount = money(available)
+            Text("$amount 元", style = TabNumStyle, color = ink,
+                fontWeight = FontWeight.Bold, fontSize = (if (amount.length > 8) 26 else 34).sp, lineHeight = 42.sp)
+        } else Text(if (state.busy) "查询中…" else "暂未取得余额", color = ink,
+            fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 42.sp)
+        if (details != null) FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            details.giftBalanceFen?.let { Text("补贴 ¥${money(it)}", color = ink, fontSize = 13.sp) }
+            details.cashCouponCount?.let { Text("代金券 $it 张", color = ink, fontSize = 13.sp) }
+            details.frozenBalanceFen?.takeIf { it > 0L }?.let { Text("冻结 ¥${money(it)}", color = ink, fontSize = 13.sp) }
         }
     }
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = refresh, enabled = enabled) { Text("刷新余额") }
-        if (state.unresolved) TextButton(onClick = checkOrder, enabled = enabled) { Text("核对订单") }
-        TextButton(onClick = disconnect, enabled = enabled) { Text("退出住理") }
+    state.queriedAt?.let {
+        val stamp = Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(queryTime)
+        Text("更新于 $stamp", Modifier.padding(top = 8.dp), color = c.muted, fontSize = 12.sp, style = TabNumStyle)
+    }
+    SettlementNote(state)
+    if (state.unresolved) OutlinedButton(onClick = checkOrder, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text("核对订单")
+    }
+}
+
+@Composable
+private fun AmountGrid(labels: List<String>, selected: Int, enabled: Boolean, choose: (Int) -> Unit) {
+    val c = LocalKbColors.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = when {
+            LocalDensity.current.fontScale > 1.25f || labels.any { it.length > 18 } -> 1
+            labels.any { it.length > 7 } || maxWidth < 300.dp -> 2
+            else -> 3
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            labels.indices.chunked(columns).forEach { indices ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    indices.forEach { i ->
+                        val active = i == selected
+                        val shape = RoundedCornerShape(14.dp)
+                        Box(Modifier.weight(1f).clip(shape)
+                            .background(if (active) c.accentSoft else c.surfaceSubtle)
+                            .border(if (active) 2.dp else 1.dp, if (active) c.accent else c.border, shape)
+                            .selectable(selected = active, enabled = enabled, role = Role.RadioButton) { choose(i) }
+                            .heightIn(min = 62.dp).padding(horizontal = 8.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center) {
+                            Text(labels[i], style = TabNumStyle, textAlign = TextAlign.Center,
+                                lineHeight = 21.sp, fontSize = if (labels[i].length > 7) 15.sp else 18.sp,
+                                color = if (active) c.accent else c.text, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (indices.size > 1) repeat(columns - indices.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
     }
 }
 
@@ -101,7 +168,7 @@ private fun SettlementNote(state: WalletState) {
     val colors = LocalKbColors.current
     val message = when {
         state.problem == WalletProblem.IDENTITY -> "余额归属不符，请退出住理后重新关联"
-        state.awaitingOrder -> "充值订单结果待核实，请勿重复支付；可稍后核对或退出住理后查账单"
+        state.awaitingOrder -> "充值订单结果待核实，请勿重复支付，可稍后核对或退出住理后查账单"
         state.problem == WalletProblem.RECEIPT -> "订单核对未通过，请在住理核实，勿重复支付"
         state.settlement == Settlement.CREDITED && state.balance?.availableFen == null -> "充值已到账，余额待刷新"
         state.settlement == Settlement.CREDITED -> "充值已到账"
@@ -112,10 +179,17 @@ private fun SettlementNote(state: WalletState) {
         state.problem == WalletProblem.CREATE -> "充值订单未创建成功，可修改金额后重试"
         else -> null
     }
+    val credited = state.settlement == Settlement.CREDITED && state.problem == null
     if (message != null) Text(
-        message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        message, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            .background(if (state.problem != null) colors.mustSoft else if (credited) Color(0xff15835f).copy(alpha = .12f) else colors.accentSoft, RoundedCornerShape(12.dp))
+            .padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
         fontSize = 13.sp, lineHeight = 19.sp,
-        color = if (state.problem == WalletProblem.RECEIPT || state.problem == WalletProblem.IDENTITY) colors.mustInk else colors.text,
+        color = when {
+            state.problem != null -> colors.mustInk
+            credited -> if (colors.dark) Color(0xff81E4C1) else Color(0xff086344)
+            else -> colors.text
+        },
     )
 }
 
@@ -127,13 +201,24 @@ internal fun RechargeContent(
 ) {
     val colors = LocalKbColors.current
     val quotas = state.offers
+    val focus = LocalFocusManager.current
     var selected by remember(quotas) { mutableStateOf<RechargeQuotaItem?>(null) }
     var customAmount by remember(quotas) { mutableStateOf("") }
     var useCustom by remember(quotas) { mutableStateOf(false) }
     var confirming by remember(quotas) { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(state.unresolved) }
-    Text("钱包充值（支付宝）", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    Text(project.name, color = colors.muted, fontSize = 14.sp)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("钱包充值（支付宝）", modifier = Modifier.weight(1f), color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        if (!submitted && !state.unresolved && state.problem != WalletProblem.IDENTITY) {
+            Text(if (confirming) "2 / 2" else "1 / 2", color = colors.muted, style = TabNumStyle, fontSize = 13.sp)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(project.name, color = colors.muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        if (!submitted && !state.unresolved) state.balance?.availableFen?.let {
+            Text("余额 ¥${money(it)}", color = colors.muted, fontSize = 13.sp, style = TabNumStyle)
+        }
+    }
     if (state.unresolved) {
         SettlementNote(state)
         OutlinedButton(onClick = checkOrder, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
@@ -155,7 +240,8 @@ internal fun RechargeContent(
                     fontWeight = FontWeight.Bold, style = TabNumStyle)
             }
         }
-        Button(onClick = dismiss, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+        Button(onClick = dismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp)) { Text("完成") }
         return
     }
     if (quotas.isEmpty() && onCustomRecharge == null) {
@@ -167,11 +253,14 @@ internal fun RechargeContent(
     val amountFen = if (useCustom) customFen else fixed?.quotaFen
     if (quotas.isNotEmpty()) HorizontalDivider(color = colors.divider)
     if (confirming && amountFen != null) {
-        Text("充值金额 ¥${money(amountFen)}", color = colors.text, fontSize = 22.sp,
+        Text("充值金额 ¥${money(amountFen)}", color = colors.accent, fontSize = 26.sp,
+            modifier = Modifier.fillMaxWidth().background(colors.accentSoft, RoundedCornerShape(16.dp))
+                .padding(20.dp), textAlign = TextAlign.Center,
             fontWeight = FontWeight.Bold, style = TabNumStyle)
         if (fixed != null && fixed.giftFen > 0 && !useCustom) Text("另赠 ¥${money(fixed.giftFen)}", color = colors.accent)
-        Text("请核对上方项目和金额。确认后拉起支付宝，支付结果由住理订单核实。", color = colors.muted, lineHeight = 20.sp)
+        Text("请核对学校和金额，付款后返回这里查看到账状态。", color = colors.muted, lineHeight = 20.sp)
         Button(
+            shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             enabled = enabled, onClick = {
                 submitted = true
@@ -179,56 +268,41 @@ internal fun RechargeContent(
                 if (useCustom) onCustomRecharge?.invoke(amountFen) else fixed?.let(onRecharge)
             },
         ) { Text("确认并前往支付宝") }
-        TextButton(enabled = enabled, onClick = { confirming = false }) { Text("重新选择金额") }
+        TextButton(modifier = Modifier.fillMaxWidth(), enabled = enabled, onClick = { confirming = false }) { Text("重新选择金额") }
     } else {
         if (quotas.isNotEmpty()) {
             Text("选择金额", color = colors.text, fontWeight = FontWeight.SemiBold)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                quotas.forEach { quota ->
-                    val chipText = buildString {
+            AmountGrid(
+                quotas.map { quota ->
+                    buildString {
                         append("¥").append(money(quota.quotaFen))
                         if (quota.giftFen > 0) append(" 送¥").append(money(quota.giftFen))
                         if (quota.label.isNotBlank()) append(" · ").append(quota.label)
                     }
-                    FilterChip(
-                        selected = !useCustom && selected?.id == quota.id,
-                        enabled = enabled,
-                        onClick = {
-                            selected = quota
-                            useCustom = false
-                            confirming = false
-                        },
-                        label = { Text(chipText) },
-                    )
-                }
+                },
+                if (useCustom) -1 else quotas.indexOf(selected), enabled,
+            ) { i ->
+                focus.clearFocus()
+                selected = quotas[i]
+                useCustom = false
+                customAmount = ""
+                confirming = false
             }
         }
         if (onCustomRecharge != null) {
             if (quotas.isEmpty()) {
                 Text("快捷金额", color = colors.text, fontWeight = FontWeight.SemiBold)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(10, 20, 30, 50, 100).forEach { yuan ->
-                        FilterChip(
-                            selected = useCustom && customFen == yuan * 100L,
-                            enabled = enabled,
-                            onClick = {
-                                customAmount = yuan.toString()
-                                useCustom = true
-                                selected = null
-                                confirming = false
-                            },
-                            label = { Text("¥$yuan") },
-                        )
-                    }
+                val quick = listOf(10, 20, 30, 50, 100)
+                AmountGrid(quick.map { "¥$it" }, quick.indexOfFirst { useCustom && customFen == it * 100L }, enabled) { i ->
+                    focus.clearFocus()
+                    customAmount = quick[i].toString()
+                    useCustom = true
+                    selected = null
+                    confirming = false
                 }
             }
             OutlinedTextField(
+                shape = RoundedCornerShape(14.dp),
                 value = customAmount,
                 onValueChange = {
                     customAmount = it
@@ -250,7 +324,8 @@ internal fun RechargeContent(
             }
         }
         Button(
-            onClick = { confirming = true }, enabled = enabled && amountFen != null && amountFen > 0,
+            shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+            onClick = { focus.clearFocus(); confirming = true }, enabled = enabled && amountFen != null && amountFen > 0,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text("核对充值金额") }
     }

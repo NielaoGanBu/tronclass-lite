@@ -208,26 +208,33 @@ class CampusUiTest {
             ui.onNodeWithText("住理生活").assertIsDisplayed()
             ui.onNodeWithText("钱包未连接", substring = true).assertIsDisplayed()
             // Beta 6 ships the real in-app account entry instead of the old local-only placeholder.
-            ui.onNodeWithText("登录住理").assertIsDisplayed()
+            ui.onNodeWithText("支付宝授权登录住理").assertIsDisplayed()
             ui.onNodeWithText("确认并前往支付宝").assertDoesNotExist()
-            ui.onNodeWithText("充值").assertIsDisplayed()
+            ui.onNodeWithText("充值").assertDoesNotExist()
             ui.capture("campus-cached")
+            ui.onNodeWithText("更多").performClick()
             ui.onNodeWithText("记余额").performClick()
             ui.onNode(hasSetTextAction()).performTextInput("26.30")
             ui.onNodeWithText("保存手动余额").performClick()
+            ui.onNodeWithText("更多").performClick()
             ui.onNodeWithText("26.30 元").assertIsDisplayed()
             ui.onNodeWithText("非实时", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("返回钱包").performClick()
             ui.onNodeWithText("钱包未连接", substring = true).assertIsDisplayed()
             ui.runOnIdle { state.notice = null }
             ui.waitForIdle()
             ui.capture("campus-wallet")
             ui.runOnIdle { state.user = UserInfo(888, "另一位示例同学") }
             ui.onNodeWithText("36.50 元").assertDoesNotExist()
+            ui.onNodeWithText("更多").performClick()
             ui.onNodeWithText("26.30 元").assertDoesNotExist()
+            ui.onNodeWithText("返回钱包").performClick()
             ui.onNodeWithText("同步课表").assertIsDisplayed()
             ui.runOnIdle { state.user = UserInfo(777, "示例同学") }
             ui.onNodeWithText("36.50 元").assertIsDisplayed()
+            ui.onNodeWithText("更多").performClick()
             ui.onNodeWithText("26.30 元").assertIsDisplayed()
+            ui.onNodeWithText("返回钱包").performClick()
             ui.onNodeWithContentDescription("设置").performClick()
             ui.onNodeWithText("退出学校账号").performScrollTo().performClick()
             ui.onNodeWithText("确认退出").performClick()
@@ -258,14 +265,16 @@ class CampusUiTest {
         }
         try {
             ui.setContent { ClassroomContent(state, relayHost = host, relayIp = address.value) }
-            ui.onNodeWithText("自动接入").assertIsDisplayed()
+            ui.onNodeWithText("校外已启用").assertIsDisplayed()
+            ui.onNodeWithText("更多").performClick()
             ui.onNodeWithText("17.80 元").assertIsDisplayed()
             ui.onNodeWithText("截图核对", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("返回钱包").performClick()
             ui.onNodeWithText("同步课表").assertIsDisplayed()
             ui.capture("campus-personal")
             ui.runOnIdle { address.value = "8.8.4.4" }
-            ui.onNodeWithText("学校直连").assertIsDisplayed()
-            ui.onNodeWithText("自动接入").assertDoesNotExist()
+            ui.onNodeWithText("校外查询").assertIsDisplayed()
+            ui.onNodeWithText("校外已启用").assertDoesNotExist()
             ui.onNodeWithText("电费网络").performClick()
             ui.tab("自动配对").performClick()
             ui.onNodeWithText("申请校外查询").assertIsDisplayed()
@@ -761,6 +770,37 @@ class ScheduleCampusUiTest {
         ui.onNodeWithText("第一教学楼 102").assertIsDisplayed()
         ui.onNodeWithText("第 6 周").performClick()
         ui.onNodeWithText("找到 2 间空闲教室").assertDoesNotExist()
+    }
+
+    @Test fun campusTitlesTrackTheirFirstCardDuringOverscroll() {
+        loadDemo()
+        ui.tab("校园").performClick()
+        ui.waitForIdle()
+        fun y(label: String) = ui.onNodeWithText(label).fetchSemanticsNode().positionInRoot.y
+        val pairs = listOf("考试与教务" to "考试安排", "日程与分享" to "个人待办")
+        val gaps = pairs.map { (title, row) -> y(row) - y(title) }
+        val before = pairs.map { y(it.first) }
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onRoot().performTouchInput {
+                swipe(Offset(280f, 910f), Offset(280f, 180f), 300)
+            }
+            var maxStretch = 0f
+            repeat(12) {
+                ui.mainClock.advanceTimeByFrame()
+                ui.waitForIdle()
+                val deltas = pairs.mapIndexed { index, pair -> y(pair.first) - before[index] }
+                maxStretch = maxOf(maxStretch, kotlin.math.abs(deltas[0] - deltas[1]))
+                pairs.forEachIndexed { i, (title, row) ->
+                    assertEquals(gaps[i], y(row) - y(title), 1.1f)
+                }
+            }
+            assertTrue("expected elastic movement, got $maxStretch", maxStretch > 0.1f)
+            ui.mainClock.advanceTimeBy(1200)
+            pairs.forEachIndexed { i, (title, row) ->
+                assertEquals(gaps[i], y(row) - y(title), 1.1f)
+            }
+        } finally { ui.mainClock.autoAdvance = true }
     }
 
     @Test fun examDetailsAreAvailableOffline() {

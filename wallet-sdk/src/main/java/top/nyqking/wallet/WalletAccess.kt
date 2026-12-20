@@ -87,3 +87,10 @@ interface PhoneBindingAccess {
     suspend fun bindPhoneByCode(phone: String, smsCode: String, password: String = "")
     suspend fun bindPhoneByPassword(phone: String, password: String)
 }
+
+/** Independent login, never an Alipay account binding operation. */
+interface PasswordLoginAccess {
+    suspend fun loginWithPassword(phone: String, password: String, captcha: String): PasswordResult
+    suspend fun loginCaptcha(phone: String): String
+}
+enum class PasswordResult { CONNECTED, CAPTCHA, REJECTED, NETWORK }

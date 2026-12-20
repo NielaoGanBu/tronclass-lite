@@ -88,14 +88,40 @@ internal class DormAccessFailure(val problem: DormProblem) : IOException("宿舍
 internal object DormNetworkStore {
     private fun prefs(context: Context) = context.getSharedPreferences("dorm_transport", Context.MODE_PRIVATE)
 
+    @Synchronized
+    fun endpointFor(context: Context, digest: String): DormEndpoint? {
+        if (digest.isEmpty()) return null
+        val saved = prefs(context).all
+        if (saved["automatic"] == true) {
+            val host = saved["host"] as? String
+            val ip = saved["address"] as? String
+            if (host != null && ip != null) {
+                val matched = RelayProfile.parse("$host|$ip", digest)
+                if (matched != null) {
+                    runCatching { RelayProfile.save(context, matched) }.onSuccess {
+                        prefs(context).edit {
+                            remove("host"); remove("address"); remove("port")
+                            putString("endpointId", digest)
+                        }
+                    }
+                    return matched
+                }
+            }
+        }
+        return RelayProfile.load(context, digest)
+    }
+
     fun read(context: Context, profile: String?, provisioned: DormEndpoint? = null): DormNetwork {
         val settings = prefs(context).all
         if (profile.isNullOrBlank() || settings["owner"] != profile) return DormNetwork.Direct
         if (settings["automatic"] == true) {
             // 新版本替换接入服务后重新征得同意，旧的动态设备证书不发给新地址。
-            if (provisioned == null || settings["host"] != provisioned.host ||
-                settings["address"] != provisioned.ipv4
-            ) return DormNetwork.Direct
+            if (provisioned == null) return DormNetwork.Direct
+            val id = settings["endpointId"] as? String
+            if (id != null) {
+                if (id != RelayProfile.digest(provisioned)) return DormNetwork.Direct
+            } else if (settings["host"] != provisioned.host ||
+                settings["address"] != provisioned.ipv4) return DormNetwork.Direct
             return DormNetwork.Automatic(provisioned, profile)
         }
         val endpoint = DormEndpoint.parse(
@@ -105,6 +131,7 @@ internal object DormNetworkStore {
         return DormNetwork.Private(endpoint, alias)
     }
 
+    @Synchronized
     fun save(context: Context, profile: String, choice: DormNetwork) {
         require(profile.isNotBlank() && choice != DormNetwork.Invalid)
         if (choice !is DormNetwork.Automatic) DormEnrollment.clearSession(context)
@@ -112,20 +139,24 @@ internal object DormNetworkStore {
             clear()
             if (choice is DormNetwork.Relay) {
                 putString("owner", profile)
-                putString("host", choice.endpoint.host)
-                putString("port", choice.endpoint.port.toString())
-                putString("address", choice.endpoint.ipv4)
                 when (choice) {
                     is DormNetwork.Automatic -> {
                         require(choice.profile == profile)
                         putBoolean("automatic", true)
+                        putString("endpointId", RelayProfile.digest(choice.endpoint))
                     }
-                    is DormNetwork.Private -> putString("alias", choice.alias)
+                    is DormNetwork.Private -> {
+                        putString("host", choice.endpoint.host)
+                        putString("port", choice.endpoint.port.toString())
+                        putString("address", choice.endpoint.ipv4)
+                        putString("alias", choice.alias)
+                    }
                 }
             }
         }
     }
 
+    @Synchronized
     fun clear(context: Context) {
         prefs(context).edit { clear() }
         DormEnrollment.clearSession(context)

@@ -49,8 +49,13 @@ internal fun privateNetworkMessage(problem: DormProblem): String = when (problem
     DormProblem.APPROVAL_TIMEOUT -> "已等待约 2 分钟，自动检查已停止。管理员批准后可再试。"
     DormProblem.RATE_LIMITED -> "签发请求过于频繁，请稍后重试。"
     DormProblem.ENROLL_FAILED -> "暂时无法签发有效的设备证书，请稍后重试。"
-    DormProblem.ENROLL_TLS -> "签发服务的安全连接失败，请检查网络和手机时间。"
-    DormProblem.RELAY_TLS -> "私有接入身份验证失败，请检查服务域名和设备证书。"
+    DormProblem.ENROLL_NETWORK -> "设备授权服务连接中断，请切换网络后重试（E-NET）。"
+    DormProblem.ENROLL_TIMEOUT -> "设备授权服务响应超时，请切换网络后重试（E-TIME）。"
+    DormProblem.ENROLL_TLS -> "无法验证设备授权服务的安全连接（E-TLS）。请检查网络代理及系统时间。"
+    DormProblem.RELAY_TLS -> "设备认证握手未完成（R-TLS）。请切换网络后重试。"
+    DormProblem.RELAY_NO_IDENTITY -> "未能出示设备证书（R-ID）。请在电费网络中重新验证连接。"
+    DormProblem.RELAY_TRUST -> "无法验证中转服务器证书（R-CERT），已停止连接。"
+    DormProblem.RELAY_TIMEOUT -> "校外查询连接超时（R-TIME），请稍后重试。"
     DormProblem.SCHOOL_TLS -> "校方加密连接未建立。请检查私有接入到学校的网络及证书。"
     DormProblem.INVALID_NETWORK -> "接入配置不完整，请重新设置电费网络。"
     DormProblem.INVALID_RESPONSE -> "未收到预期的学校认证跳转，请核对接入服务。"
@@ -58,7 +63,7 @@ internal fun privateNetworkMessage(problem: DormProblem): String = when (problem
 }
 
 @Composable
-internal fun DormNetworkBar(network: DormNetwork, onClick: () -> Unit) {
+internal fun DormNetworkBar(network: DormNetwork, provisioned: Boolean = false, onClick: () -> Unit) {
     val c = LocalKbColors.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp),
@@ -75,9 +80,9 @@ internal fun DormNetworkBar(network: DormNetwork, onClick: () -> Unit) {
             Text("电费网络", color = c.muted, fontSize = 12.sp)
             Text(
                 when (network) {
-                    DormNetwork.Direct -> "学校直连"
+                    DormNetwork.Direct -> if (provisioned) "校外查询" else "学校直连"
                     DormNetwork.Invalid -> "待设置"
-                    is DormNetwork.Automatic -> "自动接入"
+                    is DormNetwork.Automatic -> "校外已启用"
                     is DormNetwork.Private -> "私有接入"
                 },
                 color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
@@ -93,6 +98,9 @@ internal fun DormNetworkSheet(
     canConfigure: Boolean,
     automatic: DormNetwork.Automatic?,
     startPairing: Boolean,
+    preferAutomatic: Boolean = false,
+    importDigest: String = "",
+    onImported: () -> Unit = {},
     onChange: (DormNetwork) -> Unit,
     onDismiss: () -> Unit,
     foreground: Boolean = true,
@@ -102,23 +110,54 @@ internal fun DormNetworkSheet(
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val saved = current as? DormNetwork.Private
-    val modes = listOfNotNull("学校直连", if (automatic != null) "自动配对" else null, "手动接入")
-    var selectedMode by remember(current, automatic, startPairing) {
+    val modes = listOfNotNull("学校直连", if (automatic != null) "自动配对" else null,
+        if (automatic == null || saved != null || current == DormNetwork.Invalid) "手动接入" else null)
+    var selectedMode by remember(current, automatic, startPairing, preferAutomatic) {
         mutableStateOf(when {
-            automatic != null && (startPairing || current is DormNetwork.Automatic) -> "自动配对"
+            automatic != null && (preferAutomatic || startPairing || current is DormNetwork.Automatic) -> "自动配对"
             saved != null || current == DormNetwork.Invalid -> "手动接入"
             else -> "学校直连"
         })
     }
     var host by remember { mutableStateOf(saved?.endpoint?.host.orEmpty()) }
-    var port by remember { mutableStateOf(saved?.endpoint?.port?.toString() ?: "9443") }
+    var port by remember { mutableStateOf(saved?.endpoint?.port?.toString().orEmpty()) }
     var address by remember { mutableStateOf(saved?.endpoint?.ipv4.orEmpty()) }
     var alias by remember { mutableStateOf(saved?.alias) }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
-    val endpoint = DormEndpoint.parse(host, port, address)
+    val endpoint = DormEndpoint.parse(host, port.ifEmpty { "9443" }, address)
     val identity = alias
     val choice = if (identity != null && endpoint != null) DormNetwork.Private(endpoint, identity) else null
+    var importError by remember { mutableStateOf(false) }
+    val importer = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    require(uri.scheme == "content")
+                    val text = checkNotNull(context.contentResolver.openInputStream(uri)).use { stream ->
+                        val buffer = ByteArray(513)
+                        var n = 0
+                        while (n < buffer.size) {
+                            val len = stream.read(buffer, n, buffer.size - n)
+                            if (len < 0) break
+                            require(len > 0)
+                            n += len
+                        }
+                        require(n < buffer.size)
+                        String(buffer, 0, n, Charsets.UTF_8)
+                    }
+                    val relay = checkNotNull(top.nyqking.kb.RelayProfile.parse(text, importDigest))
+                    top.nyqking.kb.RelayProfile.save(context, relay)
+                }.isSuccess
+            }
+            busy = false
+            importError = !ok
+            if (ok) onImported()
+        }
+    }
     fun edited() {
         // 已选择的设备证书只对刚才确认的地址有效，不能静默改发给另一个站点。
         alias = null
@@ -139,6 +178,11 @@ internal fun DormNetworkSheet(
                             .padding(vertical = 12.dp),
                     )
                 }
+            }
+            if (importDigest.isNotEmpty() && automatic == null && canConfigure) {
+                OutlinedButton(onClick = { importer.launch(arrayOf("*/*")) }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()) { Text("导入校外查询配置") }
+                if (importError) Text("配置无效或不适用于此版本", color = c.mustInk)
             }
             if (selectedMode == "学校直连") {
                 Text("直接访问学校宿舍系统。校外网络可能无法连接，可切换到本人配置的私有接入。",
@@ -169,6 +213,7 @@ internal fun DormNetworkSheet(
                 OutlinedTextField(
                     value = host,
                     onValueChange = { edited(); host = it.take(253) },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     label = { Text("服务域名") }, singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
                 )
@@ -176,6 +221,7 @@ internal fun DormNetworkSheet(
                     OutlinedTextField(
                         value = address,
                         onValueChange = { edited(); address = it.take(32) },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         label = { Text("公网 IPv4（可选）", fontSize = 13.sp) },
                         enabled = !busy, singleLine = true, modifier = Modifier.weight(1.85f),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
@@ -183,7 +229,8 @@ internal fun DormNetworkSheet(
                     OutlinedTextField(
                         value = port,
                         onValueChange = { edited(); port = it.take(6) },
-                        label = { Text("端口", fontSize = 13.sp) }, singleLine = true, enabled = !busy,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        label = { Text("端口（选填）", fontSize = 13.sp) }, singleLine = true, enabled = !busy,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                     )
@@ -210,7 +257,7 @@ internal fun DormNetworkSheet(
                                         else feedback = "已取消选择，未更改接入设置。"
                                     }
                                 },
-                                arrayOf("EC", "RSA"), null, endpoint.host, endpoint.port, alias,
+                                arrayOf("EC", "RSA"), null, null, -1, alias,
                             )
                         } catch (_: Exception) {
                             busy = false

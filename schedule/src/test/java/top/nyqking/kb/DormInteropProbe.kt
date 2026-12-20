@@ -32,7 +32,7 @@ object DormInteropProbe {
         val endpoint = checkNotNull(DormEndpoint.parse("relay.example.org", "9443", "8.8.8.8"))
         fun device() = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val key = device()
-        val api = DormTunnel.issuer(endpoint, {}, publicTls(), issuerAddress)
+        val api = DeviceIssuer(endpoint.host, issuerAddress, {}, managers.filterIsInstance<javax.net.ssl.X509TrustManager>().single())
         val input = checkNotNull(readLine())
         fun issue(code: String) = DormPairing.acquire(key, api, null, code, System::currentTimeMillis, {}) {}
         // 仅向当前回环测试的独立临时目录交付预期公钥指纹。测试管理员只核准这一枚指纹。
