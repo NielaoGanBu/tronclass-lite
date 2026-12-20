@@ -13,7 +13,7 @@
 
 | 构建条件 | 实际内容 |
 | --- | --- |
-| 默认（beta.4/beta.5 历史源码） | [本地入口（beta.5 快照）](https://github.com/NielaoGanBu/tronclass-lite/blob/v3.0.0-beta.5/schedule/src/walletLocal/java/top/nyqking/kb/ui/ZhuliConnection.kt)与[原有卡片](../../../schedule/src/main/java/top/nyqking/kb/ui/ZhuliWalletCard.kt)。当时不包含支付宝 SDK、不展示住理认证和原生支付按钮；该空壳已在 beta.6 删除。 |
+| 默认（beta.4/beta.5 历史源码） | [本地入口（beta.5 快照）](https://github.com/NielaoGanBu/usst-assistant/blob/v3.0.0-beta.5/schedule/src/walletLocal/java/top/nyqking/kb/ui/ZhuliConnection.kt)与[原有卡片](../../../schedule/src/main/java/top/nyqking/kb/ui/ZhuliWalletCard.kt)。当时不包含支付宝 SDK、不展示住理认证和原生支付按钮；该空壳已在 beta.6 删除。 |
 | `-PwalletSdk=true` | `:schedule` 编入[可选界面](../../../schedule/src/walletSdk/java/top/nyqking/kb/ui/)和 [wallet-sdk](../../../wallet-sdk/) 及支付宝 SDK 15.8.43。没有注入受信服务时，仍使用官方应用交接。 |
 | 再加 `-PcampusUiTests=true` | 仅在主机单元测试源集编译[合成服务和收银台](../../../schedule/src/walletCampusTest/java/top/nyqking/kb/ui/ZhuliConnectedCampusUiTest.kt)，通过 Robolectric API 35 操作真实 Compose 卡片。任何 APK 都不会装入这些测试实现。 |
 

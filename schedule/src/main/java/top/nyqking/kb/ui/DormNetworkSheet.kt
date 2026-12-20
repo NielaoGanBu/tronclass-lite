@@ -110,11 +110,16 @@ internal fun DormNetworkSheet(
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val saved = current as? DormNetwork.Private
-    val modes = listOfNotNull("学校直连", if (automatic != null) "自动配对" else null,
-        if (automatic == null || saved != null || current == DormNetwork.Invalid) "手动接入" else null)
-    var selectedMode by remember(current, automatic, startPairing, preferAutomatic) {
+    val offCampusTab = when {
+        automatic != null -> "自动配对"
+        importDigest.isNotEmpty() -> "校外接入"
+        else -> null
+    }
+    val modes = listOfNotNull("学校直连", offCampusTab,
+        if (offCampusTab == null || saved != null || current == DormNetwork.Invalid || automatic == null && canConfigure) "手动接入" else null)
+    var selectedMode by remember(current, automatic, startPairing, preferAutomatic, offCampusTab, canConfigure) {
         mutableStateOf(when {
-            automatic != null && (preferAutomatic || startPairing || current is DormNetwork.Automatic) -> "自动配对"
+            offCampusTab != null && (preferAutomatic || startPairing || current is DormNetwork.Automatic) -> offCampusTab
             saved != null || current == DormNetwork.Invalid -> "手动接入"
             else -> "学校直连"
         })
@@ -179,11 +184,6 @@ internal fun DormNetworkSheet(
                     )
                 }
             }
-            if (importDigest.isNotEmpty() && automatic == null && canConfigure) {
-                OutlinedButton(onClick = { importer.launch(arrayOf("*/*")) }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()) { Text("导入校外查询配置") }
-                if (importError) Text("配置无效或不适用于此版本", color = c.mustInk)
-            }
             if (selectedMode == "学校直连") {
                 Text("直接访问学校宿舍系统。校外网络可能无法连接，可切换到本人配置的私有接入。",
                     color = c.muted, fontSize = 14.sp, lineHeight = 21.sp)
@@ -197,6 +197,14 @@ internal fun DormNetworkSheet(
             } else if (!canConfigure) {
                 Text("登录本人的上理学校账号后可设置私有接入。演示模式不会发起请求。", color = c.muted, lineHeight = 21.sp)
                 SheetButton("知道了", true, onDismiss)
+            } else if (selectedMode == "校外接入") {
+                Text("校外查询宿舍电费", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("首次使用请导入管理员提供的 .usst 配置文件，再申请设备授权。测试版的配置和授权不会自动迁移到正式版。",
+                    color = c.muted, fontSize = 14.sp, lineHeight = 21.sp)
+                SheetButton(if (busy) "正在导入…" else "导入校外查询配置", !busy) {
+                    importer.launch(arrayOf("*/*"))
+                }
+                if (importError) Text("配置无效或不适用于此版本，请向管理员核对。", color = c.mustInk)
             } else if (selectedMode == "自动配对" && automatic != null) {
                 AutomaticPairing(
                     network = automatic, paired = current is DormNetwork.Automatic, fromFailure = startPairing,

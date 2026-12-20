@@ -416,12 +416,13 @@ fun ScheduleHost(
         val automatic = remember(provisioned, classroomProfile, canConfigure) {
             if (canConfigure) provisioned?.let { DormNetwork.Automatic(it, classroomProfile) } else null
         }
+        val showOffCampus = automatic != null || relayDigest.isNotEmpty()
         val dorm = if (enabled) rememberDormPanel(
             student = currentSaved?.username, profile = classroomProfile, offline = offlineRestore,
             sync = sync, visible = showingCampus, onVerifyStudent = { fetch() }, network = network,
             foreground = foreground && !networkSheet,
             connectivity = connectivity,
-            onPairingRequested = if (automatic == null) null else ({
+            onPairingRequested = if (!showOffCampus || !canConfigure) null else ({
                 if (foreground && showingCampus && !networkSheet) {
                     offerPairing = true
                     networkSheet = true
@@ -432,8 +433,8 @@ fun ScheduleHost(
         ) else null
         val dormContent: @Composable (() -> Unit) -> Unit = { onSignIn ->
             if (dorm != null) Column {
-                DormNetworkBar(network, automatic != null) {
-                    openAutomatic = automatic != null && network == DormNetwork.Direct
+                DormNetworkBar(network, showOffCampus) {
+                    openAutomatic = showOffCampus && network == DormNetwork.Direct
                     offerPairing = false
                     networkSheet = true
                 }
@@ -449,7 +450,7 @@ fun ScheduleHost(
         if (enabled && networkSheet && showingCampus) {
             DormNetworkSheet(
                 current = network,
-                importDigest = relayDigest.takeIf { provisioned == null && canConfigure }.orEmpty(),
+                importDigest = relayDigest.takeIf { provisioned == null }.orEmpty(),
                 onImported = { profileRevision++; openAutomatic = true },
                 canConfigure = canConfigure,
                 automatic = automatic,

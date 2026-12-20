@@ -1,5 +1,6 @@
 """Manual main-only GitHub publishing. No signing credentials or website access."""
 import argparse
+import zipfile
 import datetime
 import hashlib
 import json
@@ -13,7 +14,7 @@ import tempfile
 
 from verify_release import require, verify
 
-REPO = "NielaoGanBu/tronclass-lite"
+REPO = "NielaoGanBu/usst-assistant"
 API = f"repos/{REPO}"
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 
@@ -159,6 +160,11 @@ def main():
         print(f"Validated v{name} ({code}) at {sha}")
         return
     require(args.apk is not None, "signed APK required")
+    relay_digest = env.get("USST_RELAY_DIGEST", "")
+    require(re.fullmatch("[0-9a-f]{64}", relay_digest), "missing relay configuration digest")
+    with zipfile.ZipFile(args.apk) as apk:
+        require(any(relay_digest.encode() in apk.read(n) for n in apk.namelist() if n.endswith(".dex")),
+                "release is missing the off-campus configuration digest")
     tools = Path(env["ANDROID_HOME"]) / "build-tools" / "37.0.0"
     with tempfile.TemporaryDirectory() as work:
         files = prepare(args.apk, Path(work), name, code, notes, previous, tools)

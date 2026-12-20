@@ -6,7 +6,7 @@
 
 | 发起方 | 目的地 | 允许的内容 |
 | --- | --- | --- |
-| 手机 | 指定服务域名的 TCP 9444 | 经系统证书验证的 HTTPS 签发请求。只有挑战、公钥、签名及可选一次性配对码 |
+| 手机 | 指定服务域名的 HTTPS 443 或 9444 | 经系统证书验证的 HTTPS 签发请求。只有挑战、公钥、签名及可选一次性配对码 |
 | 手机 | 同一服务的 TCP 9443 | 设备证书认证的外层 TLS。第一段应用数据是发给宿舍站的 TLS ClientHello |
 | 服务器 | `ssgl.usst.edu.cn:443` | 唯一固定 TCP 上游，内层 HTTPS 由手机和学校终止 |
 | 手机 | `ids6.usst.edu.cn/authserver/` | 直连可见校方登录。浏览器导航回宿舍站时，由客户端拦截并在内层 HTTPS 完成一次校方回调 |
@@ -24,18 +24,17 @@
 4. 9444 是管理员单独维护的签发服务，下面提供客户端契约。该端口不转发学校请求。若使用前置 Web 服务，限定精确 POST 路径、请求大小和速率，禁用请求与响应内容日志，屏蔽不需要的头。签发 CA 私钥和授权记录只在受限签发进程内管理。
 5. 使用维护者的 `nginx -t` 或 `openresty -t` 检查已填妥的配置。确认缺失或不受信客户端证书无法到达固定上游，再决定是否启用变更。服务域名由 CDN 托管时，客户端可以直接拨服务器公网 IPv4 并继续使用域名 SNI 和主机名校验。
 
-## Beta 个人版构建
+## 构建和首次导入
 
-默认两项环境变量均留空，生成的通用 Beta 只有学校直连和手动接入入口。个人版在执行 Gradle 的同一进程内设置两项，示例如下。占位符必须替换为管理员提供的非敏感域名和公网 IPv4。
+从 v3.0.1 起，正式版和 Beta 都可使用 `USST_RELAY_DIGEST`。配置文件只包含小写域名、竖线和 IPv4，UTF-8 无 BOM、无换行，扩展名为 `.usst`。只把文件的 SHA-256 小写十六进制摘要交给构建流程。不要提交文件、密码、私钥或访问令牌。摘要校验导入的目标，不授予设备访问权。
 
 ```powershell
-$env:USST_RELAY_HOST = '<服务证书域名>'
-$env:USST_RELAY_IP = '<入口公网 IPv4>'
+$env:USST_RELAY_DIGEST = (Get-FileHash -LiteralPath '私下提供的配置.usst').Hash.ToLowerInvariant()
 java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :app:assembleBeta
 python -B scripts/verify_campus_apk.py --unsigned-beta
 ```
 
-这两个值对 APK 持有者可见。禁止传入任何私钥、CA 密钥、登录凭据、配对码或证书文件。私有版仍默认直连，用户在「校园 → 电费网络 → 自动配对」同意后才联系签发服务。手动模式可配置独立域名、端口和可选的公网 IPv4，使用 Android KeyChain 选择已安装的专用证书。
+正式发布在仓库 Actions 变量中设置同名摘要。点击「校园 → 校外查询」导入配置并确认授权。测试版与正式版不能共享应用私有数据，需各自绑定。未设置摘要的本地构建仍可使用学校直连或手动配置。
 
 ## 设备授权与续期契约
 

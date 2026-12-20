@@ -78,7 +78,7 @@ class GitHubReleaseTest(unittest.TestCase):
             self.assertEqual(["TronClass-Lite-2.0.3.apk", "latest.json", "SHA256SUMS"], [p.name for p in files])
             meta = json.loads(files[1].read_text(encoding="utf-8"))
             self.assertEqual(verify.call_args.args[0], meta)
-            self.assertEqual("https://github.com/NielaoGanBu/tronclass-lite/releases/download/"
+            self.assertEqual("https://github.com/NielaoGanBu/usst-assistant/releases/download/"
                              "v2.0.3/TronClass-Lite-2.0.3.apk", meta["downloadUrl"])
             self.assertEqual(notes, meta["changelog"])
             self.assertEqual(hashlib.sha256(b"fixture").hexdigest(), meta["sha256"])
