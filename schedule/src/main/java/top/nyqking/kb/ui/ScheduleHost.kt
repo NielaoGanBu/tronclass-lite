@@ -16,11 +16,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,6 +70,9 @@ import top.nyqking.kb.CampusSession
 import top.nyqking.kb.ClassReminders
 import top.nyqking.kb.CourseDraft
 import top.nyqking.kb.CourseEditor
+import top.nyqking.kb.DormEndpoint
+import top.nyqking.kb.DormNetwork
+import top.nyqking.kb.DormNetworkStore
 import top.nyqking.kb.Friends
 import top.nyqking.kb.GradesMath
 import top.nyqking.kb.GradesStore
@@ -96,7 +103,7 @@ class SchedulePages internal constructor(
     val error: String?,
     val today: @Composable () -> Unit,
     val week: @Composable () -> Unit,
-    val tools: @Composable () -> Unit,
+    val tools: @Composable (onSignIn: () -> Unit) -> Unit,
     val settings: @Composable (dismiss: () -> Unit) -> Unit,
     val refresh: () -> Unit,
     val reminders: () -> Unit,
@@ -106,6 +113,7 @@ class SchedulePages internal constructor(
     val about: () -> Unit,
     val loadDemo: (() -> Unit)?,
     val confirmLogout: () -> Unit,
+    val dismissForNavigation: () -> Unit,
 )
 
 /** 课表、标记或校历变了以后：小组件、课前提醒、上课状态、系统日历全部跟上 */
@@ -117,6 +125,14 @@ private suspend fun afterDataChanged(app: Context, syncCalendar: Boolean = true)
 @Composable
 fun ScheduleHost(
     enabled: Boolean,
+    relayHost: String,
+    relayIp: String,
+    classroomProfile: String?,
+    offlineRestore: Boolean,
+    showingHome: Boolean,
+    allowSharePreview: Boolean,
+    showingWeek: Boolean,
+    showingCampus: Boolean,
     dark: Boolean,
     themeMode: String,
     onTheme: (String) -> Unit,
@@ -189,9 +205,9 @@ fun ScheduleHost(
     // 后台运行面板：null 关着；true 是“小组件没按时刷新”自动弹出的，false 是从设置中打开的
     var keepAliveSheet by remember { mutableStateOf<Boolean?>(null) }
 
-    LaunchedEffect(requestedShare) {
+    LaunchedEffect(requestedShare, enabled) {
         if (requestedShare != null) {
-            importPayload = requestedShare
+            if (enabled) importPayload = requestedShare
             onConsumeShare()
         }
     }
@@ -262,9 +278,9 @@ fun ScheduleHost(
 
     // 先关闭当前弹层，保留宿主的选中分页。
     BackHandler(
-        enabled = keepAliveSheet != null || showBackup || showAppearance || showFreeRooms || showGrades || overrideSelection != null || courseDraft != null ||
+        enabled = showingHome && (keepAliveSheet != null || showBackup || showAppearance || showFreeRooms || showGrades || overrideSelection != null || (courseDraft != null && showingWeek) ||
             showExams || agendaSheet != null || shareScope != null || showCompare || importPayload != null ||
-            showReminderSheet || showCalendarSheet || showHolidaySheet || scheduleChanges != null || detailSelection != null,
+            showReminderSheet || showCalendarSheet || showHolidaySheet || scheduleChanges != null || detailSelection != null),
     ) {
         when {
             keepAliveSheet != null -> keepAliveSheet = null
@@ -274,7 +290,7 @@ fun ScheduleHost(
             showGrades -> showGrades = false
             overrideSelection != null -> overrideSelection = null
             // 返回键：先把整页编辑器收回快速面板（新课），再关掉
-            courseDraft != null -> courseDraft = courseDraft?.let { d ->
+            courseDraft != null && showingWeek -> courseDraft = courseDraft?.let { d ->
                 if (d.expanded && d.groupId == null) d.copy(expanded = false) else null
             }
             importPayload != null -> importPayload = null
@@ -350,7 +366,7 @@ fun ScheduleHost(
     LaunchedEffect(syncFailure) {
         if (saved != null) syncFailure?.let(onShowToast)
     }
-    if (showSchoolLogin) {
+    if (showSchoolLogin && showingHome) {
         SchoolSignIn(
             onAuthenticated = { showSchoolLogin = false; fetch(afterWebLogin = true) },
             onDismiss = { showSchoolLogin = false },
@@ -376,13 +392,78 @@ fun ScheduleHost(
 
     CampusPalette(dark, appearance) {
         val colors = LocalKbColors.current
+        val provisioned = remember(enabled, relayHost, relayIp) {
+            if (enabled && relayIp.isNotBlank()) DormEndpoint.parse(relayHost, "9443", relayIp) else null
+        }
+        var network by remember(enabled, classroomProfile, provisioned) {
+            mutableStateOf(DormNetworkStore.read(appContext, classroomProfile.takeIf { enabled }, provisioned))
+        }
+        var networkSheet by remember(enabled, showingCampus, classroomProfile) { mutableStateOf(false) }
+        var offerPairing by remember(showingCampus, classroomProfile) { mutableStateOf(false) }
+        var retryAfterPairing by remember(showingCampus, classroomProfile) { mutableStateOf(false) }
+        var offered by remember(classroomProfile) { mutableStateOf(false) }
+        val canConfigure = classroomProfile != null && !offlineRestore && !demo
+        val automatic = remember(provisioned, classroomProfile, canConfigure) {
+            if (canConfigure && provisioned != null) {
+                DormNetwork.Automatic(provisioned, classroomProfile)
+            } else null
+        }
+        val dorm = if (enabled) rememberDormPanel(
+            student = currentSaved?.username, profile = classroomProfile, offline = offlineRestore,
+            sync = sync, visible = showingCampus, onVerifyStudent = { fetch() }, network = network,
+            onPairingRequested = {
+                if (automatic != null && foreground && showingCampus && !offered) {
+                    offered = true
+                    if (!networkSheet) {
+                        offerPairing = true
+                        networkSheet = true
+                    }
+                }
+            },
+            retryAfterPairing = retryAfterPairing,
+            consumeRetry = { retryAfterPairing = false },
+        ) else null
+        val dormContent: @Composable (() -> Unit) -> Unit = { onSignIn ->
+            if (dorm != null) Column {
+                DormNetworkBar(network) {
+                    offerPairing = false
+                    networkSheet = true
+                }
+                DormElectricityCard(dorm, onSignIn)
+                Spacer(Modifier.height(8.dp))
+                ZhuliWalletCard(
+                    profile = classroomProfile, offline = offlineRestore, demo = demo, visible = showingCampus,
+                    resumeCount = resumeCount, onSignIn = onSignIn, onNotice = onShowToast, foreground = foreground,
+                )
+            }
+        }
+        if (enabled && networkSheet && showingCampus) {
+            DormNetworkSheet(
+                current = network,
+                canConfigure = canConfigure,
+                automatic = automatic,
+                startPairing = offerPairing,
+                foreground = foreground,
+                onChange = { choice ->
+                    if (classroomProfile != null) {
+                        DormNetworkStore.save(appContext, classroomProfile, choice)
+                        network = choice
+                        retryAfterPairing = choice is DormNetwork.Automatic && currentSaved != null
+                        if (choice is DormNetwork.Automatic) onShowToast("个人通道已验证")
+                        else onShowToast(if (choice == DormNetwork.Direct) "已切换到学校直连" else "已保存手动接入配置")
+                    }
+                    networkSheet = false
+                },
+                onDismiss = { networkSheet = false },
+            )
+        }
         Box(Modifier.fillMaxSize()) {
             content(SchedulePages(
                 ready = ready,
                 cached = schedule != null,
                 demo = demo,
                 syncing = syncing,
-                editing = courseDraft != null,
+                editing = courseDraft != null && showingWeek,
                 date = now.toLocalDate().withWeekday(),
                 timeMillis = currentTime.toInstant().toEpochMilli(),
                 summary = summary,
@@ -404,7 +485,7 @@ fun ScheduleHost(
                             },
                         )
                     } else {
-                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
                             classroomSummary()
                             ScheduleStatus(syncing, syncError) { fetch() }
                         }
@@ -437,7 +518,7 @@ fun ScheduleHost(
                         )
                     } else ScheduleStatus(syncing, syncError) { fetch() }
                 },
-                tools = {
+                tools = { onSignIn ->
                     if (schedule != null) {
                         val toolsState by produceState(ToolsState(null, 0), showGrades, showCompare, importPayload, saved) {
                             value = withContext(Dispatchers.IO) {
@@ -448,6 +529,7 @@ fun ScheduleHost(
                             }
                         }
                         ToolsScreen(
+                            dormCard = { dormContent(onSignIn) },
                             schedule = schedule,
                             now = now,
                             agenda = agenda,
@@ -460,7 +542,10 @@ fun ScheduleHost(
                             onOpenShare = { shareScope = 0 },
                             onOpenHolidays = { showHolidaySheet = true },
                         )
-                    } else ScheduleStatus(syncing, syncError) { fetch() }
+                    } else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        dormContent(onSignIn)
+                        ScheduleStatus(syncing, syncError) { fetch() }
+                    }
                 },
                 settings = { dismiss ->
                     val health = remember(resumeCount, keepAliveSheet) { KeepAlive.status(appContext) }
@@ -498,13 +583,37 @@ fun ScheduleHost(
                     { fetch(demo = true) }
                 } else null,
                 confirmLogout = { showLogoutConfirm = true },
+                dismissForNavigation = {
+                    networkSheet = false
+                    // 组件直达根页，保留正在编辑的加课草稿，回课表可继续。
+                    keepAliveSheet = null
+                    showBackup = false
+                    showAbout = false
+                    showLogoutConfirm = false
+                    showAppearance = false
+                    showFreeRooms = false
+                    showGrades = false
+                    showSchoolLogin = false
+                    overrideSelection = null
+                    importPayload = null
+                    pasteShare = false
+                    shareScope = null
+                    showCompare = false
+                    agendaSheet = null
+                    showExams = false
+                    scheduleChanges = null
+                    showHolidaySheet = false
+                    showCalendarSheet = false
+                    showReminderSheet = false
+                    detailSelection = null
+                },
             ))
             if (loggingOut) {
                 Box(Modifier.fillMaxSize().background(colors.bg), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             }
-            if (currentSaved != null && schedule != null) {
+            if (showingHome && currentSaved != null && schedule != null) {
                 // 保存草稿：写入本机课表，颜色和备注跟着课程名走；底部给一个“撤销”
                 fun saveCourseDraft() {
                     val d = courseDraft ?: return
@@ -586,7 +695,7 @@ fun ScheduleHost(
                         .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(4).map { it.key }
                 }
                 AnimatedVisibility(
-                    visible = courseDraft != null,
+                    visible = courseDraft != null && showingWeek,
                     enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 300f)) { it } + fadeIn(tween(120)),
                     exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -819,7 +928,7 @@ fun ScheduleHost(
                 }
             }
 
-            if (pasteShare) {
+            if (pasteShare && showingHome) {
                 PasteShareDialog(
                     onPreview = {
                         pasteShare = false
@@ -831,7 +940,7 @@ fun ScheduleHost(
             }
 
             // 别人分享过来的课表链接（没登录也能看）
-            importPayload?.let { payload ->
+            importPayload?.takeIf { enabled && allowSharePreview }?.let { payload ->
                 ImportShareSheet(
                     payload = payload,
                     onImported = {
@@ -844,7 +953,7 @@ fun ScheduleHost(
             }
 
             // 首次使用也能从旧上理版迁移，无需先联网登录。
-            if (showBackup) {
+            if (showBackup && showingHome) {
                 BackupSheet(
                     onRestored = {
                         saved = ScheduleStore.read(appContext)
@@ -862,14 +971,14 @@ fun ScheduleHost(
                     onDismiss = { showBackup = false },
                 )
             }
-            if (showAbout) ScheduleAboutSheet(appVersion) { showAbout = false }
+            if (showAbout && showingHome) ScheduleAboutSheet(appVersion) { showAbout = false }
 
             // 弹簧玻璃退出确认弹窗
-            if (showLogoutConfirm) {
+            if (showLogoutConfirm && showingHome) {
                 SpringConfirmDialog(
                     title = if (demo) "退出演示？" else "退出学校账号？",
                     body = if (demo) "将清除本机演示数据，返回统一登录页。"
-                        else "将退出畅课和教务，清除本机课表、成绩、个人待办、同学课表及同步到系统日历的课程，并停止提醒。需要保留数据时，请先备份。",
+                        else "将退出学校账号，清除本机课表、成绩、电费读数与接入配置、住理本机记录、待办、同学课表及同步到系统日历的课程，并停止提醒。系统证书和官方钱包不受影响。需要保留课表时，请先备份。",
                     confirmText = if (demo) "退出演示" else "确认退出",
                     isDestructive = true,
                     onConfirm = {

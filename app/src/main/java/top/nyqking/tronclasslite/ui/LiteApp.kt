@@ -65,14 +65,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +96,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.nyqking.kb.CampusSession
@@ -138,6 +143,7 @@ internal class RollcallNavigation {
 
 sealed interface Route {
     data object Home : Route
+    data object RollcallPage : Route
     data class CoursePage(val course: Course, val originGrid: Boolean? = null) : Route
     data class ActivityPage(
         val activityId: Long,
@@ -232,19 +238,30 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     var user by mutableStateOf<UserInfo?>(null)
     var sessionExpired by mutableStateOf(false)
     var restoreFailed by mutableStateOf(false)
+    internal var offlineProfile by mutableStateOf<String?>(null)
+        private set
     var themeMode by mutableStateOf(store.themeMode)
     var site by mutableStateOf(store.baseUrl)
         private set
 
     internal fun changeSite(normalized: String) {
         if (normalized == site) return
+        offlineProfile = null
         CampusSession.clearBrowserSession(store.application)
         store.clearSession(normalized)
         site = normalized
         tab = if (CampusSession.isUsst(site)) LiteTab.Today else LiteTab.Rollcall
     }
 
-    var tab by mutableStateOf(if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall)
+    internal var lastStudy by mutableStateOf(LiteTab.Tasks)
+        private set
+    private var selectedTab by mutableStateOf(if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall)
+    var tab: LiteTab
+        get() = selectedTab
+        set(value) {
+            if (value in DockPage.Study) lastStudy = value
+            selectedTab = value
+        }
     var pendingScheduleShare by mutableStateOf<String?>(null)
     var resumeCount by mutableIntStateOf(0)
         private set
@@ -301,9 +318,12 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         scope.launch {
             booting = true
             restoreFailed = false
+            offlineProfile = null
+            var expectedProfile: String? = null
             try {
                 val expected = store.expectedUser() ?: return@launch
                 store.sessionEpoch.requireCurrent(ticket)
+                if (CampusSession.isUsst(store.baseUrl)) expectedProfile = accountKey(store.baseUrl, expected)
                 val verified = api.verifySession(expected)
                 activateAccount(ticket, verified, null)
                 refreshAll()
@@ -313,8 +333,12 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
             } catch (_: SessionExpiredException) {
                 if (ticket == store.sessionEpoch.capture()) handleExpired()
             } catch (_: Exception) {
-                // 保留待校验的绑定。网络恢复前不显示任何私有数据，也不自动打开登录页。
-                if (ticket == store.sessionEpoch.capture()) restoreFailed = true
+                // 保留待校验的绑定。网络恢复前不展示畅课数据，也不自动打开登录页。
+                if (ticket == store.sessionEpoch.capture()) {
+                    // 离线读数须同时匹配本机加密绑定与已核实的教务学号，不能只凭导入课表显示。
+                    offlineProfile = expectedProfile
+                    restoreFailed = true
+                }
             } finally {
                 booting = false
             }
@@ -357,9 +381,11 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
 
     fun onAuthenticated(ticket: Long, info: UserInfo, sealed: String?) {
         activateAccount(ticket, info, sealed)
+        offlineProfile = null
         sessionExpired = false
         restoreFailed = false
         backStack = listOf(Route.Home)
+        lastStudy = LiteTab.Tasks
         tab = if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall
         showNotice(if (sealed == null) "设备安全存储不可用，下次需重新登录" else "欢迎回来，${info.name}")
         refreshAll()
@@ -383,6 +409,8 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         tonePreferences = null
         courseTones = CourseTones()
         user = null
+        offlineProfile = null
+        lastStudy = LiteTab.Tasks
         pendingScheduleShare = null
         tab = if (CampusSession.isUsst(store.baseUrl)) LiteTab.Today else LiteTab.Rollcall
         notice = null
@@ -493,11 +521,18 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     fun openWebPortal(title: String, subtitle: String, url: String) =
         push(Route.WebPortalPage(title, subtitle, url))
 
-    fun jumpToRollcallTab() {
-        navigatingBack = true
-        backStack = listOf(Route.Home)
-        tab = LiteTab.Rollcall
-        loadRollcalls(quiet = false)
+    fun openRollcall(refresh: Boolean = false) {
+        if (user == null) return
+        if (CampusSession.isUsst(site)) {
+            // 不丢弃原来的学习分段、课程详情和课表周次，连续通知也只保留一个签到页。
+            if (currentRoute is Route.ScanPage) pop()
+            if (currentRoute != Route.RollcallPage) push(Route.RollcallPage)
+        } else {
+            navigatingBack = true
+            backStack = listOf(Route.Home)
+            tab = LiteTab.Rollcall
+        }
+        if (refresh) loadRollcalls(quiet = false)
     }
 
     fun openScan(target: ScanTarget) = push(Route.ScanPage(target))
@@ -672,7 +707,8 @@ fun TronClassLiteRoot(
             onShareHandled()
         }
     }
-    ClassroomContent(app, rollcallRequest, requestedPage, onPageHandled, inForeground)
+    ClassroomContent(app, rollcallRequest, requestedPage, onPageHandled, inForeground,
+        onNotificationRefresh = { app.loadRollcalls() })
 }
 
 /** 将渲染和生命周期分开，避免页面预览、转场测试触发账号校验和点名轮询。 */
@@ -684,11 +720,25 @@ internal fun ClassroomContent(
     requestedPage: LiteTab? = null,
     onPageHandled: () -> Unit = {},
     foreground: Boolean = true,
+    onNotificationRefresh: () -> Unit = {},
+    relayHost: String = BuildConfig.USST_RELAY_HOST,
+    relayIp: String = BuildConfig.USST_RELAY_IP,
 ) {
     TronClassLiteTheme(themeMode = app.themeMode, courseTones = app.courseTones) {
         val usst = CampusSession.isUsst(app.site)
+        val classroomProfile = remember(usst, app.site, app.user?.id) {
+            app.user?.id?.takeIf { usst && it > 0 }?.let { accountKey(app.site, it) }
+        }
         ScheduleHost(
             enabled = usst,
+            relayHost = relayHost,
+            relayIp = relayIp,
+            classroomProfile = classroomProfile ?: app.offlineProfile,
+            offlineRestore = app.restoreFailed && app.user == null,
+            showingHome = app.currentRoute == Route.Home,
+            allowSharePreview = app.currentRoute !is Route.ScanPage && app.currentRoute != Route.RollcallPage,
+            showingWeek = app.tab == LiteTab.Schedule && app.currentRoute == Route.Home,
+            showingCampus = app.tab == LiteTab.Tools && app.currentRoute == Route.Home,
             dark = LocalLiteColors.current.dark,
             themeMode = app.themeMode,
             onTheme = app::updateTheme,
@@ -708,7 +758,7 @@ internal fun ClassroomContent(
             },
         ) { campus ->
             CompositionLocalProvider(LocalCampusTimeMillis provides campus.timeMillis) {
-                CampusContent(app, campus, usst, rollcallRequest, requestedPage, onPageHandled)
+                CampusContent(app, campus, usst, rollcallRequest, requestedPage, onPageHandled, onNotificationRefresh)
             }
         }
     }
@@ -723,14 +773,31 @@ private fun CampusContent(
     rollcallRequest: Int,
     requestedPage: LiteTab?,
     onPageHandled: () -> Unit,
+    onNotificationRefresh: () -> Unit,
 ) {
     val p = LocalLiteColors.current
-    val tabs = remember(usst) { LiteTab.entries.filter { usst || !it.academic } }
+    val tabs = DockPage.pages(usst)
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val compactHeader = with(LocalDensity.current) { windowWidth.toDp() < 365.dp || fontScale > 1.15f }
     var reauth by remember(app.user, campus.cached) { mutableStateOf(false) }
+    var afterSignIn by remember(app.site, campus.cached) { mutableStateOf<LiteTab?>(null) }
     val offline = app.user == null && campus.cached && usst
     val showHome = app.user != null || offline
+    fun resumeAfterLogin(target: LiteTab) {
+        afterSignIn = target
+        if (app.restoreFailed) app.start() else reauth = true
+    }
+    LaunchedEffect(app.user, app.restoreFailed, app.sessionExpired) {
+        val target = afterSignIn ?: return@LaunchedEffect
+        if (app.user != null) {
+            afterSignIn = null
+            if (target == LiteTab.Rollcall) app.openRollcall() else app.tab = target
+        } else if (app.restoreFailed || (app.sessionExpired && !reauth)) {
+            afterSignIn = null
+        }
+    }
     LaunchedEffect(tabs, app.user, campus.cached) {
-        if (app.tab !in tabs) app.tab = LiteTab.Rollcall
+        if (tabs.none { app.tab in it }) app.tab = tabs.first().section
         if (offline && !app.tab.academic) app.tab = LiteTab.Today
     }
     val view = LocalView.current
@@ -744,13 +811,18 @@ private fun CampusContent(
     }
     var showSettings by remember(app.user) { mutableStateOf(false) }
     var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
+    var showAttendance by remember(app.user) { mutableStateOf(false) }
 
     LaunchedEffect(requestedPage, showHome) {
         if (requestedPage != null && showHome) {
-            if (requestedPage in tabs) {
+            if (tabs.any { requestedPage in it }) {
                 app.backStack = listOf(Route.Home)
+                campus.dismissForNavigation()
+                showAttendance = false
                 showSettings = false
+                showUpdateSourceDialog = false
                 reauth = false
+                afterSignIn = null
                 app.tab = requestedPage
             }
             onPageHandled()
@@ -762,8 +834,12 @@ private fun CampusContent(
     LaunchedEffect(rollcallRequest, app.user, updateVisible) {
         if (navigation.consume(rollcallRequest, app.user != null, updateVisible)) {
             showSettings = false
+            showAttendance = false
             showUpdateSourceDialog = false
-            app.jumpToRollcallTab()
+            reauth = false
+            afterSignIn = null
+            app.openRollcall()
+            onNotificationRefresh()
         }
     }
 
@@ -807,28 +883,36 @@ private fun CampusContent(
             }
 
             !showHome || reauth -> {
-                LoginScreen(app, campus, reauth, onCancel = { reauth = false })
+                LoginScreen(app, campus, reauth, onCancel = {
+                    if (app.user == null) afterSignIn = null
+                    reauth = false
+                })
             }
 
             // 会话更新时连同转场中的旧页面、首页滚动位置和搜索条件一起丢弃。
             else -> key(app.browsing.session, app.user?.id, usst) {
                 val browse = rememberHomeBrowseState()
+                val homeState = rememberSaveableStateHolder()
+                val selectedPage = tabs.indexOfFirst { requestedPage != null && requestedPage in it }
+                    .takeIf { it >= 0 } ?: tabs.indexOfFirst { app.tab in it }.coerceAtLeast(0)
                 val pagerState = rememberPagerState(
-                    initialPage = tabs.indexOf(app.tab).coerceAtLeast(0),
+                    initialPage = selectedPage,
                     pageCount = { tabs.size },
                 )
                 // 点击、拖动和外部通知共用同一个 Pager 时钟，连续点按只保留最后一次目标。
-                LaunchedEffect(app.tab) {
-                    val target = tabs.indexOf(app.tab)
-                    if (target >= 0 && target != pagerState.settledPage) {
+                LaunchedEffect(selectedPage) {
+                    if (selectedPage != pagerState.currentPage || pagerState.currentPageOffsetFraction != 0f) {
                         pagerState.animateScrollToPage(
-                            page = target,
+                            page = selectedPage,
                             animationSpec = spring(dampingRatio = .92f, stiffness = 520f),
                         )
                     }
                 }
-                LaunchedEffect(pagerState.settledPage) {
-                    if (!pagerState.isScrollInProgress) app.tab = tabs[pagerState.settledPage]
+                LaunchedEffect(pagerState) {
+                    // 首帧只是初始位置，不是一次手势。不能把它写回并盖掉冷启动组件的指定目标。
+                    snapshotFlow { pagerState.settledPage }.drop(1).collect { page ->
+                        if (!pagerState.isScrollInProgress) app.tab = tabs[page].target(app.lastStudy)
+                    }
                 }
 
                 val activeScan = app.currentRoute as? Route.ScanPage
@@ -847,8 +931,8 @@ private fun CampusContent(
                 val visibleCourses = rememberVisibleCourses(browse.courses(browse.grid), clip)
                 val pagerOnCourses by remember(pagerState, tabs) {
                     derivedStateOf {
-                        !pagerState.isScrollInProgress && pagerState.settledPage == tabs.indexOf(LiteTab.Courses) &&
-                            pagerState.currentPage == tabs.indexOf(LiteTab.Courses) && pagerState.currentPageOffsetFraction == 0f
+                        !pagerState.isScrollInProgress && app.tab == LiteTab.Courses &&
+                            LiteTab.Courses in tabs[pagerState.settledPage] && pagerState.currentPageOffsetFraction == 0f
                     }
                 }
                 SharedTransitionLayout(Modifier.onPlaced { clip.root = it }) {
@@ -885,7 +969,7 @@ private fun CampusContent(
                         )
                         CompositionLocalProvider(LocalCoverTransition provides coverTransition) {
                             when (route) {
-                                Route.Home -> {
+                                Route.Home -> homeState.SaveableStateProvider("home") {
                                     val liveCount = app.rollcalls.count {
                                         Fmt.attendanceBucket(it) == Fmt.AttendanceBucket.IN_PROGRESS
                                     }
@@ -908,7 +992,7 @@ private fun CampusContent(
                                             key = { tabs[it].name },
                                             modifier = capture.fillMaxSize(),
                                         ) { page ->
-                                            val tab = tabs[page]
+                                            val tab = tabs[page].target(app.lastStudy)
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
@@ -931,25 +1015,27 @@ private fun CampusContent(
                                                             when (tab) {
                                                                 LiteTab.Today -> campus.today()
                                                                 LiteTab.Schedule -> campus.week()
-                                                                else -> campus.tools()
+                                                                else -> campus.tools { resumeAfterLogin(LiteTab.Tools) }
                                                             }
                                                         }
                                                     }
-                                                    offline -> OfflineClassroom(tab, app.restoreFailed, onSignIn = {
-                                                        if (app.restoreFailed) app.start() else reauth = true
-                                                    })
+                                                    offline -> OfflineClassroom(tab, app.restoreFailed) { resumeAfterLogin(tab) }
                                                     tab == LiteTab.Rollcall -> RollcallScreen(app, browse.attendance)
                                                     tab == LiteTab.Tasks -> TasksScreen(app, browse)
                                                     else -> CoursesScreen(app, browse)
                                                 }
                                             }
                                         }
-                                        val shownTab = if (pagerState.isScrollInProgress && pagerState.targetPage == tabs.indexOf(app.tab)) {
-                                            app.tab
+                                        val shownPage = if (pagerState.isScrollInProgress && pagerState.targetPage == selectedPage) {
+                                            tabs[selectedPage]
                                         } else tabs[pagerState.currentPage]
+                                        val shownTab = shownPage.target(app.lastStudy)
                                         GlassTopBar(
                                             modifier = Modifier.trackCoverBar(clip.homeBar),
                                             title = shownTab.label,
+                                            headingContent = if (shownPage == DockPage.Study) {
+                                                { StudySwitcher(app.lastStudy) { app.tab = it } }
+                                            } else null,
                                             animateHeading = true,
                                             scrolled = scrolled,
                                             status = when {
@@ -959,7 +1045,8 @@ private fun CampusContent(
                                                 else -> p.ok
                                             },
                                             subtitle = when {
-                                                shownTab == LiteTab.Today -> "${campus.date} · ${campus.summary.substringBefore(" · ")}"
+                                                shownTab == LiteTab.Today -> if (compactHeader) campus.date.substringBefore(' ')
+                                                    else "${campus.date} · ${campus.summary.substringBefore(" · ")}"
                                                 shownTab == LiteTab.Schedule -> when {
                                                     campus.syncing -> "正在同步教务数据"
                                                     campus.demo -> "本机演示"
@@ -967,7 +1054,13 @@ private fun CampusContent(
                                                     campus.cached -> "周课表 · 已缓存"
                                                     else -> "教务数据待同步"
                                                 }
-                                                shownTab.academic -> campus.summary
+                                                shownTab == LiteTab.Tools -> when {
+                                                    campus.syncing -> "正在同步教务数据"
+                                                    campus.error != null -> "教务同步未完成"
+                                                    offline && !campus.demo -> "离线 · 校园工具"
+                                                    campus.demo -> "校园工具 · 本机演示"
+                                                    else -> "宿舍与教务工具"
+                                                }
                                                 offline -> "离线模式"
                                                 else -> "${app.user?.name.orEmpty()} · 直连学校"
                                             },
@@ -986,6 +1079,7 @@ private fun CampusContent(
                                                 if (!offline && !campus.editing) {
                                                     GlassIconButton(
                                                         icon = LiteIcon.Refresh,
+                                                        label = if (shownTab == LiteTab.Tools) "刷新教务数据" else "刷新",
                                                         spinning = if (shownTab.academic) campus.syncing else app.loadingCore || app.loadingRollcalls,
                                                         onClick = {
                                                             if (shownTab.academic) campus.refresh()
@@ -994,6 +1088,11 @@ private fun CampusContent(
                                                             }
                                                         },
                                                     )
+                                                }
+                                                if (usst && (!campus.editing || liveCount > 0)) {
+                                                    RollcallShortcut(if (offline) 0 else liveCount, compactHeader) {
+                                                        if (offline) resumeAfterLogin(LiteTab.Rollcall) else app.openRollcall()
+                                                    }
                                                 }
                                                 if (!campus.editing) Box(contentAlignment = Alignment.TopEnd) {
                                                     GlassIconButton(
@@ -1015,14 +1114,32 @@ private fun CampusContent(
 
                                         val pagerProgress = pagerState.currentPage + pagerState.currentPageOffsetFraction
                                         if (!campus.editing) LiquidGlassDock(
-                                            selected = shownTab,
+                                            selected = shownPage,
                                             tabs = tabs,
                                             liveRollcallCount = liveCount,
-                                            todoCount = app.todos.size,
+                                            todoCount = if (offline) 0 else app.todos.size,
                                             externalProgress = pagerProgress,
-                                            onSelect = { app.tab = it },
+                                            onSelect = { app.tab = it.target(app.lastStudy) },
                                             modifier = Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock),
                                         )
+                                    }
+                                }
+
+                                Route.RollcallPage -> InteractiveSwipeBackContainer(onBack = { app.pop() }) {
+                                    LaunchedEffect(rollcallRequest) { browse.attendance.scrollToItem(0) }
+                                    HomeSurface { capture ->
+                                        Box(capture.fillMaxSize()) { RollcallScreen(app, browse.attendance, hasDock = false) }
+                                        GlassTopBar(
+                                            title = "课堂签到",
+                                            onBack = { app.pop() },
+                                            scrolled = browse.attendance.canScrollBackward,
+                                        ) {
+                                            GlassIconButton(LiteIcon.Scan, { app.openScan(ScanTarget.Smart) })
+                                            GlassIconButton(LiteIcon.Refresh, { app.loadRollcalls() }, spinning = app.loadingRollcalls)
+                                            if (app.watch != null) GlassIconButton(
+                                                LiteIcon.Bell, { showAttendance = true }, label = "签到提醒",
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1126,6 +1243,20 @@ private fun CampusContent(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                 )
+            }
+        }
+    }
+
+    if (showAttendance) app.watch?.let { watch ->
+        ModalBottomSheet(
+            onDismissRequest = { showAttendance = false },
+            containerColor = p.raised,
+            scrimColor = p.scrim,
+        ) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                Text("签到提醒", style = MaterialTheme.typography.titleLarge, color = p.ink)
+                Spacer(Modifier.height(12.dp))
+                AttendanceSettings(watch)
             }
         }
     }

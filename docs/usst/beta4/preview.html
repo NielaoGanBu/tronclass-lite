@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>上理助手 · v3.0.0-beta.4 界面预览</title>
+<style>
+:root{--paper:#f4f6fa;--text:#142643;--muted:#4b5f7c;--rule:#d8dfeb;--link:#1b529f;--card:white}
+@media(prefers-color-scheme:dark){:root{--paper:#0c1018;--text:#edf1fa;--muted:#b2bed4;--rule:#29344a;--link:#97bbff;--card:#172033}}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--text);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;margin:0}
+main{max-width:1400px;margin:auto;padding:clamp(16px,4vw,56px)}
+h1,h2,p,figure{margin:0}
+header{display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.2;font-weight:750;letter-spacing:-.04em}
+header p{margin-top:.4em}
+nav{display:flex;flex-wrap:wrap;gap:6px 22px;background:var(--card);border:1px solid var(--rule);padding:12px 18px;border-radius:14px}
+a{color:var(--link);text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline;text-underline-offset:4px}
+a:focus-visible{outline:3px solid var(--link);outline-offset:4px}
+section{border-top:1px solid var(--rule);margin-top:36px;padding-top:26px}
+h2{font-size:clamp(22px,3vw,30px)}
+p,figcaption span{color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 20px;margin-top:20px}
+figure{min-width:0}
+figcaption{margin-bottom:10px}
+figcaption strong{display:block;font-size:18px}
+figcaption span{display:block;font-size:14px}
+figure a{display:block;border:1px solid var(--rule);border-radius:18px;overflow:hidden;background:var(--card)}
+figure a:hover{border-color:var(--link)}
+img{display:block;width:100%;height:auto}
+#wallet img,#access figure:nth-child(3) img{object-fit:cover;object-position:bottom;aspect-ratio:.63}
+#access figure:nth-child(2) img{object-fit:cover;object-position:bottom;aspect-ratio:.97}
+#offline figure:not(:last-child) img,#access figure:nth-child(4) img{object-fit:cover;object-position:top;aspect-ratio:1.25}
+footer{margin-block:36px 10px;display:flex;gap:20px;flex-wrap:wrap}
+@media(max-width:1050px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:550px){.grid{grid-template-columns:1fr;max-width:390px;margin-inline:auto}nav{font-size:14px}}
+@media print{section{break-before:page;margin:0;padding-top:10px}section:first-of-type{break-before:auto}nav,footer{display:none}.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}figure{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header id="top">
+<div><h1>上理助手 · 宿舍生活</h1><p>v3.0.0-beta.4 · API 35 原生渲染 · 合成数据 · 点图查看原图</p></div>
+<nav aria-label="预览目录"><a href="#life">宿舍生活</a><a href="#access">电费网络</a><a href="#wallet">住理钱包</a><a href="#offline">离线与异常</a><a href="#home">保留四栏</a></nav>
+</header>
+<section id="life">
+<h2>宿舍生活</h2><p>个人通道与住理钱包同处校园首页，照明与空调各自保留金额和度数。</p>
+<div class="grid">
+<figure><figcaption><strong>钱包与宿舍账目</strong><span>两类学校读数和手动记录的住理余额</span></figcaption>
+<a href="screens/campus-wallet.png"><img loading="lazy" src="screens/campus-wallet.png" alt="钱包与宿舍账目，两类学校读数和手动记录的住理余额"></a></figure>
+<figure><figcaption><strong>尚未安装</strong><span>下载、充值交接、记余额与本机账单</span></figcaption>
+<a href="screens/campus-cached.png"><img loading="lazy" src="screens/campus-cached.png" alt="尚未安装，下载、充值交接、记余额与本机账单"></a></figure>
+<figure><figcaption><strong>已配置个人接入</strong><span>仍须先通过教务核对本人学号</span></figcaption>
+<a href="screens/campus-personal.png"><img loading="lazy" src="screens/campus-personal.png" alt="已配置个人接入，仍须先通过教务核对本人学号"></a></figure>
+<figure><figcaption><strong>320dp 深色校园</strong><span>两类电费和住理入口首屏可见</span></figcaption>
+<a href="screens/compact-dorm.png"><img loading="lazy" src="screens/compact-dorm.png" alt="320dp 深色校园，两类电费和住理入口首屏可见"></a></figure>
+</div>
+</section>
+<section id="access">
+<h2>电费网络</h2><p>合成设备与模拟连接状态。没有使用个人凭证。弹层截图中透明区域为其下方的应用。</p>
+<div class="grid">
+<figure><figcaption><strong>自动配对</strong><span>个人版，首次使用需同意</span></figcaption>
+<a href="screens/pair-consent-dark.png"><img loading="lazy" src="screens/pair-consent-dark.png" alt="自动配对，个人版，首次使用需同意"></a></figure>
+<figure><figcaption><strong>免码申请</strong><span>核对指纹前 12 位，批准后自动继续</span></figcaption>
+<a href="screens/pair-wait.png"><img loading="lazy" src="screens/pair-wait.png" alt="等待批准，展示指纹和取消等待按钮"></a></figure>
+<figure><figcaption><strong>手动接入</strong><span>独立域名、拨号 IP 与系统证书</span></figcaption>
+<a href="screens/manual-connection.png"><img loading="lazy" src="screens/manual-connection.png" alt="手动接入，独立域名、拨号 IP 与系统证书"></a></figure>
+<figure><figcaption><strong>手动刷新</strong><span>校方四项读数和更新时间</span></figcaption>
+<a href="screens/dorm-success.png"><img loading="lazy" src="screens/dorm-success.png" alt="手动刷新，校方四项读数和更新时间"></a></figure>
+<figure><figcaption><strong>真实零和未返回</strong><span>放大字体时按需纵向排列</span></figcaption>
+<a href="screens/dorm-large-dark.png"><img loading="lazy" src="screens/dorm-large-dark.png" alt="真实零和未返回，放大字体时按需纵向排列"></a></figure>
+</div>
+</section>
+<section id="wallet">
+<h2>住理钱包</h2><p>手动记录和截图均需本人确认。实际充值在官方应用中完成，返回后不会自动新增余额或账单。</p>
+<div class="grid">
+<figure><figcaption><strong>官方应用交接</strong><span>已安装时说明仅打开应用</span></figcaption>
+<a href="screens/zhuli-recharge.png"><img loading="lazy" src="screens/zhuli-recharge.png" alt="官方应用交接，已安装时说明仅打开应用"></a></figure>
+<figure><figcaption><strong>未安装时</strong><span>应用商店和应用宝回退</span></figcaption>
+<a href="screens/zhuli-download.png"><img loading="lazy" src="screens/zhuli-download.png" alt="未安装时，应用商店和应用宝回退"></a></figure>
+<figure><figcaption><strong>余额核对</strong><span>系统图片选择器或手动记录</span></figcaption>
+<a href="screens/zhuli-edit.png"><img loading="lazy" src="screens/zhuli-edit.png" alt="余额核对，系统图片选择器或手动记录"></a></figure>
+<figure><figcaption><strong>本机账单</strong><span>只统计用户确认的充值与消费</span></figcaption>
+<a href="screens/zhuli-ledger.png"><img loading="lazy" src="screens/zhuli-ledger.png" alt="本机账单，只统计用户确认的充值与消费"></a></figure>
+</div>
+</section>
+<section id="offline">
+<h2>离线与异常</h2><p>查询失败保留有效缓存和时间。学校账号不一致时隐藏读数。</p>
+<div class="grid">
+<figure><figcaption><strong>直连超时</strong><span>可接入校园网或配置个人通道</span></figcaption>
+<a href="screens/dorm-timeout.png"><img loading="lazy" src="screens/dorm-timeout.png" alt="直连超时，可接入校园网或配置个人通道"></a></figure>
+<figure><figcaption><strong>离线状态</strong><span>仅显示匹配的本机记录</span></figcaption>
+<a href="screens/dorm-offline.png"><img loading="lazy" src="screens/dorm-offline.png" alt="离线状态，仅显示匹配的本机记录"></a></figure>
+<figure><figcaption><strong>学号不匹配</strong><span>不展示新响应或本机余额</span></figcaption>
+<a href="screens/dorm-mismatch.png"><img loading="lazy" src="screens/dorm-mismatch.png" alt="学号不匹配，不展示新响应或本机余额"></a></figure>
+<figure><figcaption><strong>小屏工具</strong><span>一次向上滑动可见底部教务工具</span></figcaption>
+<a href="screens/compact-tools.png"><img loading="lazy" src="screens/compact-tools.png" alt="小屏工具，一次向上滑动可见底部教务工具"></a></figure>
+</div>
+</section>
+<section id="home">
+<h2>保留四栏</h2><p>今天、课表、学习与校园继续共用原有导航，签到随时可达。</p>
+<div class="grid">
+<figure><figcaption><strong>今天</strong><span>下一节课、点名和最近截止</span></figcaption>
+<a href="screens/today.png"><img loading="lazy" src="screens/today.png" alt="今天，下一节课、点名和最近截止"></a></figure>
+<figure><figcaption><strong>课表</strong><span>手动加课与周次浏览</span></figcaption>
+<a href="screens/week.png"><img loading="lazy" src="screens/week.png" alt="课表，手动加课与周次浏览"></a></figure>
+<figure><figcaption><strong>学习</strong><span>作业和课程并列切换</span></figcaption>
+<a href="screens/home-tasks.png"><img loading="lazy" src="screens/home-tasks.png" alt="学习，作业和课程并列切换"></a></figure>
+<figure><figcaption><strong>签到</strong><span>返回后恢复原来的页面</span></figcaption>
+<a href="screens/home-rollcall.png"><img loading="lazy" src="screens/home-rollcall.png" alt="签到，返回后恢复原来的页面"></a></figure>
+</div>
+</section>
+<footer><a href="#top">回到顶部</a><a href="README.md">功能和验证报告</a><a href="verification.json">校验明细</a></footer>
+</main>
+</body>
+</html>

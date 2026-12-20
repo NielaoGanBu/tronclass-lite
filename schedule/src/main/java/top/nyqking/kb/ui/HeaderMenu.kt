@@ -22,7 +22,7 @@ import kotlin.math.sin
 
 enum class MenuGlyph {
     REFRESH, HOLIDAY, EXPORT, BELL, TILE, UPDATE, DEMO, LOGOUT, EXAM, TASK, SHARE, COMPARE,
-    ADD_COURSE, GRADES, FREE_ROOM, APPEARANCE, BACKUP,
+    ADD_COURSE, GRADES, FREE_ROOM, APPEARANCE, BACKUP, POWER, WATER,
 }
 
 /** 设置与工具页共用的线条图标 */
@@ -40,6 +40,29 @@ internal fun MenuIcon(glyph: MenuGlyph, color: Color, size: Dp = 17.dp) {
             drawLine(color, p(x1, y1), p(x2, y2), strokeWidth = stroke.width, cap = StrokeCap.Round)
 
         when (glyph) {
+            MenuGlyph.WATER -> {
+                val drop = Path().apply {
+                    moveTo(12f * s, 2.5f * s)
+                    cubicTo(10f * s, 6f * s, 5f * s, 10f * s, 5f * s, 14f * s)
+                    cubicTo(5f * s, 23.5f * s, 19f * s, 23.5f * s, 19f * s, 14f * s)
+                    cubicTo(19f * s, 10f * s, 14f * s, 6f * s, 12f * s, 2.5f * s)
+                    close()
+                }
+                drawPath(drop, color, style = stroke)
+                drawArc(color, 100f, 68f, false, p(8.7f, 10.4f), Size(6.6f * s, 6.6f * s), style = stroke)
+            }
+            MenuGlyph.POWER -> {
+                val bolt = Path().apply {
+                    moveTo(14f * s, 2f * s)
+                    lineTo(4.5f * s, 13.5f * s)
+                    lineTo(11f * s, 13.5f * s)
+                    lineTo(10f * s, 22f * s)
+                    lineTo(19.5f * s, 10.5f * s)
+                    lineTo(13f * s, 10.5f * s)
+                    close()
+                }
+                drawPath(bolt, color, style = stroke)
+            }
             MenuGlyph.REFRESH -> {
                 drawArc(color, 20f, 280f, false, p(5f, 5f), Size(14f * s, 14f * s), style = stroke)
                 arrowHead(color, stroke, center = p(12f, 12f), radius = 7f * s, angleDeg = 300f, s = s)

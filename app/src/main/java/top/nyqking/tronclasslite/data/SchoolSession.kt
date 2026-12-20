@@ -82,6 +82,23 @@ internal object SchoolSession {
         ) throw SessionExpiredException()
     }
 
+    // WebView 可能先回调再提交 Cookie。只重试只读校验，仍须两个接口都验证成功。
+    suspend fun verifyAfterReturn(verify: suspend () -> UserInfo): UserInfo {
+        for (wait in listOf(450L, 1000L)) {
+            try {
+                return verify()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: SessionExpiredException) {
+                // 会话尚未写入。
+            } catch (_: ApiException) {
+                // CAS 返回过程中可能暂时仍是重定向或中间页。
+            }
+            kotlinx.coroutines.delay(wait)
+        }
+        return verify()
+    }
+
     fun profile(html: String, expected: Long?): UserInfo {
         val id = Regex("""\sid=["']userId["'][^>]*\sdata-id=["'](\d+)["']""").find(html)
             ?: Regex("""\sdata-id=["'](\d+)["'][^>]*\sid=["']userId["']""").find(html)

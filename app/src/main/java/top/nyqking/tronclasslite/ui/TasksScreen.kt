@@ -111,6 +111,13 @@ internal enum class DeadlineGroup(val title: String) {
 
 internal const val WeekMillis = 7 * 24 * 3600_000L
 
+/** 先找尚可提交的最近截止，全部逾期时才提示最近错过的一项。忽略无效或未指定的时间。 */
+internal fun nextDeadline(todos: List<TodoItem>, now: Long): TodoItem? {
+    val dated = todos.mapNotNull { todo -> Fmt.parseInstant(todo.endTime)?.toEpochMilli()?.let { it to todo } }
+    return (dated.filter { it.first >= now }.minByOrNull { it.first }
+        ?: dated.maxByOrNull { it.first })?.second
+}
+
 internal fun deadlineGroup(endTime: String?, now: Long): DeadlineGroup {
     val delta = (Fmt.parseInstant(endTime)?.toEpochMilli() ?: return DeadlineGroup.None) - now
     return when {
@@ -129,12 +136,12 @@ internal fun TasksScreen(app: AppState, browse: HomeBrowseState) {
     val filtered = remember(todos, query) {
         val q = query.trim()
         todos.filter { it.title.contains(q, true) || it.courseName.contains(q, true) }
-            .sortedWith(compareBy<TodoItem> { it.endTime ?: "9999" }.thenBy { it.id })
+            .sortedWith(compareBy<TodoItem> { Fmt.parseInstant(it.endTime)?.toEpochMilli() ?: Long.MAX_VALUE }.thenBy { it.id })
     }
-    val focus = filtered.firstOrNull()?.takeIf { query.isBlank() }
-    val groups = remember(filtered, focus, now) {
-        if (focus == null) mapOf(DeadlineGroup.Search to filtered)
-        else filtered.drop(1).groupBy { deadlineGroup(it.endTime, now) }.toSortedMap()
+    val focus = remember(filtered, query, now) { if (query.isBlank()) nextDeadline(filtered, now) else null }
+    val groups = remember(filtered, focus, now, query) {
+        if (query.isNotBlank()) mapOf(DeadlineGroup.Search to filtered)
+        else filtered.filterNot { it === focus }.groupBy { deadlineGroup(it.endTime, now) }.toSortedMap()
     }
     LiteElasticOverscrollBox(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -204,7 +211,7 @@ private fun NextDeadlineSpotCard(todo: TodoItem, now: Long, onClick: () -> Unit)
     SpotCard(onClick = onClick, glow = urgent) {
         Column(Modifier.padding(20.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text("下一个截止", color = p.ink2, style = MaterialTheme.typography.labelMedium)
+                Text(if (rem?.overdue == true) "最近逾期" else "下一个截止", color = p.ink2, style = MaterialTheme.typography.labelMedium)
                 if (rem != null) DeadlineBadge(rem)
                 else GlassBadge(Fmt.activityTypeLabel(todo.type), p.ink2, p.cardAlt)
             }

@@ -47,7 +47,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +70,7 @@ import java.net.URL
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import top.nyqking.kb.CampusSession
@@ -95,7 +94,6 @@ internal fun LoginScreen(
     onCancel: () -> Unit = {},
 ) {
     val p = LocalLiteColors.current
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
     var baseUrl by remember { mutableStateOf(app.store.baseUrl) }
@@ -155,32 +153,37 @@ internal fun LoginScreen(
         return
     }
 
-    fun finishLoginCheck(view: WebView?) {
+    // 每次新导航取消旧校验，页面完成和 history 跳转共用一次防抖校验。
+    var checkRequest by remember(baseUrl, showWebLogin) { mutableIntStateOf(0) }
+    LaunchedEffect(webViewRef, checkRequest, showWebLogin) {
+        val view = webViewRef
         fun current() = showWebLogin && view != null && view === webViewRef &&
             ticket == app.store.sessionEpoch.capture()
-        if (checking || !current()) return
+        if (checkRequest == 0 || !current()) return@LaunchedEffect
+        delay(250)
+        if (!current()) return@LaunchedEffect
         checking = true
         statusText = "正在同步学校会话…"
-        scope.launch {
-            try {
-                if (!current()) return@launch
-                val info = app.api.verifySession()
-                if (!current()) return@launch
-                if (!app.compatibleProfile(info)) {
-                    statusText = "本机课表属于其他账号，请返回设置备份并退出原账号"
-                    return@launch
-                }
-                val sealed = app.store.prepareBinding(info.id)
-                if (current()) app.onAuthenticated(ticket, info, sealed)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: SessionExpiredException) {
-                if (current()) statusText = "请先完成学校登录"
-            } catch (_: Exception) {
-                if (current()) statusText = "验证失败，请检查网络后点「我已登录」重试"
-            } finally {
-                checking = false
+        try {
+            val info = SchoolSession.verifyAfterReturn { app.api.verifySession() }
+            if (!current()) return@LaunchedEffect
+            if (!app.compatibleProfile(info)) {
+                statusText = "本机课表属于其他账号，请返回设置备份并退出原账号"
+                return@LaunchedEffect
             }
+            val sealed = app.store.prepareBinding(info.id)
+            if (current()) {
+                app.onAuthenticated(ticket, info, sealed)
+                if (reauth) onCancel()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SessionExpiredException) {
+            if (current()) statusText = "请先完成学校登录"
+        } catch (_: Exception) {
+            if (current()) statusText = "验证失败，请检查网络后点「我已登录」重试"
+        } finally {
+            checking = false
         }
     }
 
@@ -261,18 +264,35 @@ internal fun LoginScreen(
                                     return true
                                 }
 
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    val u = url.orEmpty()
-                                    if (!SchoolSession.sameOrigin(baseUrl, u)) return
-                                    val path = URL(u).path
-                                    if (!path.startsWith("/login") && !path.startsWith("/auth")) {
-                                        finishLoginCheck(view)
+                                override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                    if (view !== webViewRef) return
+                                    checkRequest = 0
+                                    statusText = null
+                                }
+
+                                private fun checkReturn(view: WebView, url: String?) {
+                                    if (view !== webViewRef || !SchoolSession.sameOrigin(baseUrl, url.orEmpty())) return
+                                    // 上理 CAS 的 service 本身就是 /login，不可按路径跳过。
+                                    checkRequest++
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                    checkReturn(view, url)
+                                }
+
+                                override fun onPageFinished(view: WebView, url: String?) {
+                                    checkReturn(view, url)
+                                }
+
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                                    if (view === webViewRef && request.isForMainFrame) {
+                                        checkRequest = 0
+                                        statusText = "登录页加载失败，请检查网络后点右上角刷新"
                                     }
                                 }
                             }
-                            loadUrl("$baseUrl/login")
                             webViewRef = this
+                            loadUrl("$baseUrl/login")
                         }
                     },
                     onReset = null,
@@ -297,7 +317,7 @@ internal fun LoginScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = statusText?.takeIf { "其他账号" in it } ?: "登录后自动跳转，若未跳转请点右侧按钮",
+                        text = statusText ?: "登录后自动跳转，若未跳转请点右侧按钮",
                         style = MaterialTheme.typography.bodySmall,
                         color = p.ink3,
                         modifier = Modifier.weight(1f),
@@ -307,7 +327,7 @@ internal fun LoginScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(p.primary)
-                            .springClickable(enabled = !checking) { finishLoginCheck(webViewRef) }
+                            .springClickable(enabled = !checking) { checkRequest++ }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
                         Text(

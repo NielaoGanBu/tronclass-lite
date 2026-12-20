@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "tronclass-lite"
 include(":app", ":schedule")
+// Only explicit opt-in builds include the Alipay SDK and trusted wallet adapter.
+if (providers.gradleProperty("walletSdk").orNull == "true") include(":wallet-sdk")

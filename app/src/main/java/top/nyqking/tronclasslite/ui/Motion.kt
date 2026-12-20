@@ -618,10 +618,11 @@ internal fun BoxScope.GlassBackdropPane() {
 }
 
 @Composable
-internal fun homePadding(): PaddingValues = PaddingValues(
+internal fun homePadding(hasDock: Boolean = true): PaddingValues = PaddingValues(
     start = LiteSize.page, end = LiteSize.page,
     top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + LiteSize.bar + LiteSize.gap,
-    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + LiteSize.dock + 28.dp,
+    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+        if (hasDock) LiteSize.dock + 28.dp else LiteSize.page,
 )
 
 // One mounted layout. Reversing during exit resumes from the current opacity.
@@ -743,6 +744,7 @@ fun GlassTopBar(
     scrolled: Boolean = false,
     animateHeading: Boolean = false,
     status: Color? = null,
+    headingContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val p = LocalLiteColors.current
@@ -757,7 +759,7 @@ fun GlassTopBar(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = LiteSize.bar)
-                    .padding(start = if (onBack == null) 20.dp else 8.dp, end = 12.dp),
+                    .padding(start = if (onBack != null) 8.dp else if (headingContent != null) 12.dp else 20.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onBack != null) {
@@ -787,7 +789,8 @@ fun GlassTopBar(
                     }
                 }
                 Box(Modifier.weight(1f)) {
-                    if (animateHeading) {
+                    if (headingContent != null) headingContent()
+                    else if (animateHeading) {
                         AnimatedContent(
                             targetState = title to subtitle,
                             contentKey = { it.first },

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Density
 import androidx.core.view.drawToBitmap
 import java.io.File
+import java.security.MessageDigest
 import java.time.Instant
 import kotlinx.coroutines.Job
 import org.junit.After
@@ -57,6 +59,7 @@ import top.nyqking.tronclasslite.data.RollcallKind
 import top.nyqking.tronclasslite.data.Store
 import top.nyqking.tronclasslite.data.TodoItem
 import top.nyqking.tronclasslite.data.UserInfo
+import top.nyqking.tronclasslite.data.accountKey
 
 /** API 35 真正渲染 Compose 和合并后的资源，不需要学校账号或联网。 */
 @RunWith(RobolectricTestRunner::class)
@@ -112,6 +115,7 @@ class CampusUiTest {
             booting = false
             user = UserInfo(1, "示例同学")
             tab = LiteTab.Courses
+            rollcalls = listOf(RollcallItem(1, 8, "材料力学", "课堂签到", RollcallKind.NUMBER, status = "in_progress"))
         }
         try {
             ui.setContent {
@@ -119,9 +123,155 @@ class CampusUiTest {
             }
             ui.tab("课表").assertIsDisplayed()
             ui.onNodeWithContentDescription("扫一扫").assertIsDisplayed()
+            ui.onNodeWithContentDescription("签到，1 项进行中").assertIsDisplayed()
+            ui.tab("作业").assertIsDisplayed()
+            ui.tab("课程").assertIsSelected()
             ui.onNodeWithContentDescription("刷新").assertIsDisplayed()
             ui.onNodeWithContentDescription("设置").assertIsDisplayed()
             ui.capture("compact-courses")
+        } finally {
+            ui.runOnIdle { state.dispose() }
+        }
+    }
+
+    @Test fun coldWidgetDoesNotGetOverwrittenByTheInitialPager() {
+        val state = AppState(Store(ui.activity.applicationContext)).apply {
+            booting = false
+            user = UserInfo(1, "示例同学")
+        }
+        val request = mutableStateOf<LiteTab?>(LiteTab.Schedule)
+        try {
+            ui.setContent { ClassroomContent(state, requestedPage = request.value, onPageHandled = { request.value = null }) }
+            ui.tab("课表").assertIsSelected()
+            assertEquals(LiteTab.Schedule, state.tab)
+            assertEquals(null, request.value)
+            ui.tab("校园").performClick()
+            ui.onNodeWithText("同步课表").assertIsDisplayed()
+            ui.onNodeWithText("查询余额").assertDoesNotExist()
+            ui.onNodeWithText("刷新电费").assertDoesNotExist()
+            ui.capture("campus-before-verification")
+        } finally {
+            ui.runOnIdle { state.dispose() }
+        }
+    }
+
+    @Test fun customClassroomCannotReachTheDormOrOtherUsstServices() {
+        val state = AppState(Store(ui.activity.applicationContext)).apply {
+            booting = false
+            changeSite("https://example.invalid")
+            user = UserInfo(1, "示例同学")
+        }
+        try {
+            ui.setContent { ClassroomContent(state) }
+            ui.tab("签到").assertIsSelected()
+            for (label in listOf("作业", "课程")) ui.tab(label).performClick()
+            for (label in listOf("校园", "今天", "课表", "学习")) ui.tab(label).assertDoesNotExist()
+            ui.onNodeWithText("宿舍电费").assertDoesNotExist()
+            ui.onNodeWithText("住理生活").assertDoesNotExist()
+            ui.onNodeWithText("电费网络").assertDoesNotExist()
+        } finally {
+            ui.runOnIdle { state.dispose() }
+        }
+    }
+
+    @Test fun appRendersOnlyTheVerifiedOwnersReadingAndClearsItOnSchoolLogout() {
+        val context = ui.activity.applicationContext
+        val student = "00003108"
+        val profile = accountKey(Store.DEFAULT_BASE_URL, 777)
+        val owner = MessageDigest.getInstance("SHA-256").digest("usst/dorm/v1|$profile|$student".toByteArray()).toHexString()
+        val prefs = context.getSharedPreferences("usst_sso", 0)
+        val wallet = context.getSharedPreferences("zhuli_local", 0)
+        val connection = context.getSharedPreferences("dorm_transport", 0)
+        prefs.edit().putBoolean("verified_school_session", true)
+            .putString("classroom_profile", profile)
+            .putString("verified_dorm_owner", owner)
+            .putString("last_dorm_reading", "${System.currentTimeMillis() - 120_000}|36.50|57.40|12.00|18.87").apply()
+        // 预置校历时钟，示例课表无需访问任何外部站点。
+        context.getSharedPreferences("school_calendar", 0).edit().putLong("checked_at", System.currentTimeMillis()).apply()
+        ScheduleStore.save(context, top.nyqking.kb.ScheduleApi.demo(context), student)
+        val state = AppState(Store(context)).apply {
+            booting = false
+            store.activate(store.sessionEpoch.capture(), 777)
+            user = UserInfo(777, "示例同学")
+            tab = LiteTab.Tools
+        }
+        try {
+            ui.setContent { ClassroomContent(state) }
+            ui.awaitText("刷新电费")
+            ui.tab("校园").assertIsSelected()
+            ui.onNodeWithText("36.50 元").assertIsDisplayed()
+            ui.onNodeWithText("剩余 18.87 度").assertIsDisplayed()
+            ui.onNodeWithText("上次读数", substring = true).assertIsDisplayed()
+            ui.onNodeWithText(student, substring = true).assertDoesNotExist()
+            ui.onNodeWithText("电费网络").assertIsDisplayed()
+            ui.onNodeWithText("学校直连").assertIsDisplayed()
+            ui.onNodeWithText("住理生活").assertIsDisplayed()
+            ui.onNodeWithText("钱包未连接", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("登录住理").assertDoesNotExist()
+            ui.onNodeWithText("确认并前往支付宝").assertDoesNotExist()
+            ui.onNodeWithText("充值").assertIsDisplayed()
+            ui.capture("campus-cached")
+            ui.onNodeWithText("记余额").performClick()
+            ui.onNode(hasSetTextAction()).performTextInput("26.30")
+            ui.onNodeWithText("保存手动余额").performClick()
+            ui.onNodeWithText("26.30 元").assertIsDisplayed()
+            ui.onNodeWithText("非实时", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("钱包未连接", substring = true).assertIsDisplayed()
+            ui.runOnIdle { state.notice = null }
+            ui.waitForIdle()
+            ui.capture("campus-wallet")
+            ui.runOnIdle { state.user = UserInfo(888, "另一位示例同学") }
+            ui.onNodeWithText("36.50 元").assertDoesNotExist()
+            ui.onNodeWithText("26.30 元").assertDoesNotExist()
+            ui.onNodeWithText("同步课表").assertIsDisplayed()
+            ui.runOnIdle { state.user = UserInfo(777, "示例同学") }
+            ui.onNodeWithText("36.50 元").assertIsDisplayed()
+            ui.onNodeWithText("26.30 元").assertIsDisplayed()
+            ui.onNodeWithContentDescription("设置").performClick()
+            ui.onNodeWithText("退出学校账号").performScrollTo().performClick()
+            ui.onNodeWithText("确认退出").performClick()
+            ui.awaitText("学校统一登录")
+            assertTrue(!prefs.contains("last_dorm_reading") && !prefs.contains("verified_dorm_owner"))
+            assertTrue(wallet.all.isEmpty() && connection.all.isEmpty())
+        } finally {
+            ui.runOnIdle { state.dispose() }
+            ScheduleStore.clear(context)
+        }
+    }
+
+    @Test fun personalBuildOnlyUsesThePreviouslyConsentedServiceForThatAccount() {
+        val context = ui.activity.applicationContext
+        val profile = accountKey(Store.DEFAULT_BASE_URL, 911)
+        val address = mutableStateOf("8.8.8.8")
+        val host = "relay.example.org"
+        context.getSharedPreferences("dorm_transport", 0).edit()
+            .putBoolean("automatic", true).putString("owner", profile)
+            .putString("host", host).putString("address", address.value).apply()
+        context.getSharedPreferences("zhuli_local", 0).edit().putString("owner", profile)
+            .putString("entries", "BALANCE|1780|${System.currentTimeMillis() - 300_000}|SCREENSHOT").apply()
+        val state = AppState(Store(context)).apply {
+            booting = false
+            store.activate(store.sessionEpoch.capture(), 911)
+            user = UserInfo(911, "示例同学")
+            tab = LiteTab.Tools
+        }
+        try {
+            ui.setContent { ClassroomContent(state, relayHost = host, relayIp = address.value) }
+            ui.onNodeWithText("自动接入").assertIsDisplayed()
+            ui.onNodeWithText("17.80 元").assertIsDisplayed()
+            ui.onNodeWithText("截图核对", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("同步课表").assertIsDisplayed()
+            ui.capture("campus-personal")
+            ui.runOnIdle { address.value = "8.8.4.4" }
+            ui.onNodeWithText("学校直连").assertIsDisplayed()
+            ui.onNodeWithText("自动接入").assertDoesNotExist()
+            ui.onNodeWithText("电费网络").performClick()
+            ui.tab("自动配对").performClick()
+            ui.onNodeWithText("申请校外查询").assertIsDisplayed()
+            ui.onNodeWithText("一次性配对码（可选）").assertDoesNotExist()
+            ui.onNodeWithText("使用一次性配对码").performClick()
+            ui.onNodeWithText("一次性配对码（可选）").assertIsDisplayed()
+            assertEquals(null, shadowOf(ui.activity).nextStartedActivity)
         } finally {
             ui.runOnIdle { state.dispose() }
         }
@@ -259,6 +409,8 @@ class ScheduleCampusUiTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private lateinit var state: AppState
     private val request = mutableStateOf<LiteTab?>(null)
+    private val notification = mutableIntStateOf(0)
+    private var refreshes = 0
 
     @Before fun startUnifiedHome() {
         val courses = listOf(
@@ -274,7 +426,12 @@ class ScheduleCampusUiTest {
         )
         state = AppState(Store(ui.activity.applicationContext), HomeSnapshot(courses = courses, todos = homework))
             .apply { booting = false }
-        ui.setContent { ClassroomContent(state, requestedPage = request.value, onPageHandled = { request.value = null }) }
+        ui.setContent {
+            ClassroomContent(
+                state, rollcallRequest = notification.intValue, requestedPage = request.value,
+                onPageHandled = { request.value = null }, onNotificationRefresh = { refreshes++ },
+            )
+        }
         ui.awaitText("学校统一登录")
     }
 
@@ -302,7 +459,7 @@ class ScheduleCampusUiTest {
 
     private fun openTool(label: String) {
         loadDemo()
-        ui.tab("工具").performClick()
+        ui.tab("校园").performClick()
         ui.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
     }
 
@@ -315,24 +472,31 @@ class ScheduleCampusUiTest {
         ui.tab("课表").performClick()
         ui.onNodeWithContentDescription("手动加课").assertIsDisplayed()
         ui.capture("compact-week")
-        ui.tab("工具").performClick()
+        ui.tab("校园").performClick()
+        ui.onNodeWithText("宿舍电费").assertIsDisplayed()
+        ui.capture("compact-dorm")
         ui.onRoot().performTouchInput { swipe(Offset(280f, 910f), Offset(280f, 180f), 300) }
         ui.onNodeWithText("放假与调休").assertIsDisplayed()
         ui.capture("compact-tools")
     }
 
-    @Test fun sharedPagerSupportsSwipesAndAllSixTabs() {
+    @Test fun sharedPagerSupportsSwipesFourTabsAndPersistentRollcall() {
         loadDemo()
-        for (name in listOf("今天", "课表", "签到", "作业", "课程", "工具")) ui.tab(name).assertIsDisplayed()
+        for (name in listOf("今天", "课表", "学习", "校园")) ui.tab(name).assertIsDisplayed()
+        for (name in listOf("签到", "作业", "课程", "工具")) ui.tab(name).assertDoesNotExist()
+        ui.onNodeWithText("光路分析实验报告").assertIsDisplayed()
+        ui.onNodeWithText("截止 ", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("课程与课件").assertIsDisplayed()
         ui.onNodeWithText("课堂签到").assertIsDisplayed()
         ui.onNodeWithText("畅课作业").assertIsDisplayed()
         ui.onRoot().performTouchInput { swipeLeft() }
         ui.tab("课表").assertIsSelected()
         ui.onRoot().performTouchInput { swipeRight() }
         ui.tab("今天").assertIsSelected()
-        for (name in listOf("签到", "作业", "课程", "工具", "课表", "今天")) {
+        for (name in listOf("学习", "校园", "课表", "今天")) {
             ui.tab(name).performClick()
             ui.tab(name).assertIsSelected()
+            ui.onNodeWithContentDescription("签到，1 项进行中").assertIsDisplayed()
             ui.onAllNodesWithContentDescription("设置").assertCountEquals(1)
         }
         assertEquals(null, shadowOf(ui.activity).nextStartedActivity)
@@ -343,6 +507,7 @@ class ScheduleCampusUiTest {
         ui.onNodeWithText("2 项待交").assertIsDisplayed()
         ui.onNodeWithText("1 项进行中").assertIsDisplayed()
         ui.onNodeWithText("畅课作业").performClick()
+        ui.tab("学习").assertIsSelected()
         ui.tab("作业").assertIsSelected()
         ui.capture("home-tasks")
         ui.runOnIdle { request.value = LiteTab.Schedule }
@@ -351,13 +516,17 @@ class ScheduleCampusUiTest {
         ui.runOnIdle { request.value = LiteTab.Today }
         ui.tab("今天").assertIsSelected()
         ui.onNodeWithText("课堂签到").performClick()
-        ui.tab("签到").assertIsSelected()
+        ui.onNodeWithText("输入数字口令签到").assertIsDisplayed()
+        assertEquals(Route.RollcallPage, state.currentRoute)
         ui.capture("home-rollcall")
-        ui.tab("课程").performClick()
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.tab("今天").assertIsSelected()
+        ui.onNodeWithText("课程与课件").performClick()
+        ui.tab("学习").assertIsSelected()
         ui.tab("课程").assertIsSelected()
         ui.onNodeWithText("工程光学").assertIsDisplayed()
         ui.capture("home-courses")
-        val from = ui.tab("课程").fetchSemanticsNode().boundsInRoot.center
+        val from = ui.tab("学习").fetchSemanticsNode().boundsInRoot.center
         val to = ui.tab("课表").fetchSemanticsNode().boundsInRoot.center
         ui.onRoot().performTouchInput { swipe(from, to, 300) }
         ui.tab("课表").assertIsSelected()
@@ -368,7 +537,7 @@ class ScheduleCampusUiTest {
         loadDemo()
         ui.mainClock.autoAdvance = false
         try {
-            for (name in listOf("课程", "工具", "签到", "课表")) {
+            for (name in listOf("学习", "校园", "今天", "课表")) {
                 ui.tab(name).performClick()
                 ui.mainClock.advanceTimeBy(48)
             }
@@ -379,6 +548,93 @@ class ScheduleCampusUiTest {
         } finally {
             ui.mainClock.autoAdvance = true
         }
+    }
+
+    @Test fun studySwitchKeepsFiltersAndReturnsToTheLastSegmentAfterAFullPageSwipe() {
+        loadDemo()
+        ui.onNodeWithText("课程与课件").performClick()
+        ui.tab("学习").assertIsSelected()
+        ui.tab("课程").assertIsSelected()
+        ui.onNode(hasSetTextAction()).performTextInput("光学")
+        ui.onNodeWithText("大学物理").assertDoesNotExist()
+        ui.tab("作业").performClick()
+        ui.onNodeWithText("光路分析实验报告").assertIsDisplayed()
+        ui.tab("课程").performClick()
+        ui.onNodeWithText("光学").assertIsDisplayed()
+        ui.onRoot().performTouchInput { swipeLeft() }
+        ui.tab("校园").assertIsSelected()
+        ui.onRoot().performTouchInput { swipeRight() }
+        ui.tab("学习").assertIsSelected()
+        ui.tab("课程").assertIsSelected()
+        ui.onNodeWithText("光学").assertIsDisplayed()
+        ui.onNodeWithText("大学物理").assertDoesNotExist()
+        ui.tab("今天").performClick()
+        ui.onNodeWithText("畅课作业").performClick()
+        ui.tab("作业").assertIsSelected()
+    }
+
+    @Test fun rollcallNotificationPopsBackToTheSameCourseAndNeverStacksDuplicates() {
+        loadDemo()
+        val selected = state.courses.first()
+        ui.runOnIdle { state.browsing.page(selected).hub = CourseHubData(stats = CourseStats(completeness = 71)) }
+        ui.onNodeWithText("课程与课件").performClick()
+        ui.onNodeWithText("工程光学").performClick()
+        ui.onNodeWithText("71%").assertIsDisplayed()
+        ui.runOnIdle { notification.intValue++ }
+        ui.onNodeWithText("输入数字口令签到").assertIsDisplayed()
+        assertEquals(1, refreshes)
+        ui.runOnIdle { notification.intValue++ }
+        ui.waitForIdle()
+        assertEquals(2, refreshes)
+        assertEquals(1, state.backStack.count { it == Route.RollcallPage })
+        ui.onRoot().performTouchInput { swipe(Offset(4f, 550f), Offset(640f, 560f), 270) }
+        ui.onNodeWithText("71%").assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.tab("学习").assertIsSelected()
+        ui.tab("课程").assertIsSelected()
+    }
+
+    @Test fun rollcallRemainsAvailableWhileAddingACourseAndPreservesTheDraft() {
+        loadDemo()
+        ui.tab("课表").performClick()
+        ui.onNodeWithContentDescription("下一周").performClick()
+        ui.onNodeWithContentDescription("手动加课").performClick()
+        ui.onNodeWithText("添加到课表").assertIsDisplayed()
+        ui.onNodeWithContentDescription("签到，1 项进行中").performClick()
+        ui.onNodeWithText("输入数字口令签到").assertIsDisplayed()
+        ui.onNodeWithText("添加到课表").assertDoesNotExist()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("添加到课表").assertIsDisplayed()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.tab("课表").assertIsSelected()
+        ui.onNodeWithText("回本周").assertIsDisplayed()
+    }
+
+    @Test fun weekAndTodayWidgetsClearTemporaryOverlaysEvenFromRollcall() {
+        loadDemo()
+        ui.tab("校园").performClick()
+        ui.onNodeWithText("考试安排").performClick()
+        ui.onNodeWithText("高等数学").assertIsDisplayed()
+        ui.runOnIdle { request.value = LiteTab.Schedule }
+        ui.tab("课表").assertIsSelected()
+        ui.onNodeWithContentDescription("手动加课").assertIsDisplayed()
+        ui.onNodeWithContentDescription("签到，1 项进行中").performClick()
+        ui.onNodeWithText("输入数字口令签到").assertIsDisplayed()
+        ui.runOnIdle { request.value = LiteTab.Today }
+        ui.tab("今天").assertIsSelected()
+        assertEquals(listOf(Route.Home), state.backStack)
+        ui.onNodeWithText("课堂签到").assertIsDisplayed()
+    }
+
+    @Test fun incomingSharePreviewsWithoutSigningInOrSaving() {
+        val demo = top.nyqking.kb.ScheduleApi.demo(ui.activity)
+        val sample = top.nyqking.kb.Schedule.parse(org.json.JSONObject().put("data", demo))
+        val payload = top.nyqking.kb.ShareCodec.encode(top.nyqking.kb.ShareCodec.courses(sample, "示例同学"))
+        ui.runOnIdle { state.pendingScheduleShare = payload }
+        ui.awaitText("示例同学 的整学期课表")
+        assertEquals(null, state.pendingScheduleShare)
+        assertTrue(top.nyqking.kb.Friends.load(ui.activity).isEmpty())
+        assertEquals(null, state.user)
     }
 
     @Test fun commonThemeAppliesAcrossAllTabs() {
@@ -395,11 +651,42 @@ class ScheduleCampusUiTest {
 
     @Test fun offlineTabsDoNotExposeClassroomData() {
         loadDemo(signedIn = false)
+        ui.tab("学习").performClick()
+        ui.onNodeWithText("作业需要学校会话").assertIsDisplayed()
+        ui.onNodeWithText("光路分析实验报告").assertDoesNotExist()
         ui.tab("课程").performClick()
         ui.onNodeWithText("课程需要学校会话").assertIsDisplayed()
         ui.onNodeWithText("学校统一登录").assertIsDisplayed()
         ui.tab("课表").performClick()
         ui.onNodeWithContentDescription("手动加课").assertIsDisplayed()
+    }
+
+    @Test fun offlineRollcallActionResumesInRollcallAfterAuthentication() {
+        loadDemo(signedIn = false)
+        ui.onNodeWithContentDescription("签到").performClick()
+        ui.awaitText("学校统一身份认证")
+        ui.runOnIdle {
+            state.store.activate(state.store.sessionEpoch.capture(), 9)
+            state.user = UserInfo(9, "模拟登录")
+        }
+        ui.awaitText("扫一扫点名二维码")
+        assertEquals(Route.RollcallPage, state.currentRoute)
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.tab("今天").assertIsSelected()
+    }
+
+    @Test fun reauthenticationCancellationDoesNotLeaveAPendingRollcall() {
+        loadDemo(signedIn = false)
+        ui.onNodeWithContentDescription("签到").performClick()
+        ui.awaitText("学校统一身份认证")
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.tab("今天").assertIsSelected()
+        ui.runOnIdle {
+            state.store.activate(state.store.sessionEpoch.capture(), 9)
+            state.user = UserInfo(9, "模拟登录")
+        }
+        ui.tab("今天").assertIsSelected()
+        assertEquals(Route.Home, state.currentRoute)
     }
 
     @Test fun reminderSettingsAreReachable() {
@@ -535,7 +822,14 @@ class ScheduleCampusUiTest {
         ui.onNodeWithText("回本周").performClick()
         ui.onNodeWithText("展开周末").performClick()
         ui.onNodeWithText("隐藏空列").performClick()
-        ui.tab("工具").performClick()
+        ui.tab("校园").performClick()
+        ui.onNodeWithText("宿舍电费").assertIsDisplayed()
+        ui.onNodeWithText("照明").assertIsDisplayed()
+        ui.onNodeWithText("空调").assertIsDisplayed()
+        ui.onNodeWithText("36.50 元").assertIsDisplayed()
+        ui.onNodeWithText("剩余 57.40 度").assertIsDisplayed()
+        ui.onNodeWithText("12.00 元").assertIsDisplayed()
+        ui.onNodeWithText("剩余 18.87 度").assertIsDisplayed()
         ui.onNodeWithText("考试安排").assertIsDisplayed()
         ui.onNodeWithText("成绩与 GPA").assertIsDisplayed()
         ui.onNodeWithText("空教室").assertIsDisplayed()

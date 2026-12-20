@@ -119,7 +119,8 @@ class UsstPortalTest {
         val mock = FakeSchool { url, body ->
             assertNull(body)
             when {
-                url == "$tc/login" -> redirect("/auth/realms/usst/protocol/cas/login")
+                url == "$tc/login" -> redirect("$tc:8600/auth/realms/usst/protocol/cas/login")
+                "/protocol/cas/login" in url -> redirect("$tc:8600/auth/realms/usst/broker/cas-client/login")
                 "/auth/realms" in url -> redirect("http://ehall.usst.edu.cn/amp-auth-adapter/login")
                 "amp-auth-adapter" in url -> redirect("$cas/authserver/login")
                 url.startsWith(cas) -> redirect("$tc/cas/return")
@@ -138,6 +139,12 @@ class UsstPortalTest {
         val suffix = "/amp-auth-adapter/login?service=https%3A%2F%2F1906.usst.edu.cn%2Flogin%3Fa%3D1%26b%3D2"
         assertEquals(adapter + suffix, CampusSession.loginDestination("http://ehall.usst.edu.cn" + suffix))
         assertEquals(adapter + suffix, CampusSession.loginDestination("http://ehall.usst.edu.cn:80" + suffix))
+        val broker = "$tc:8600/auth/realms/usst/broker/cas-client/endpoint?service=x%26y"
+        assertEquals(broker, CampusSession.loginDestination(broker))
+        assertNull(CampusSession.loginDestination("$tc:8600/api/my-semesters"))
+        assertNull(CampusSession.loginDestination("$cas:8600/auth/realms/usst/"))
+        assertNull(CampusSession.loginDestination(broker.replace("https:", "http:")))
+        assertNull(CampusSession.loginDestination(broker.replace(":8600", ":8601")))
         assertTrue(CampusSession.isUsst("$tc/"))
         assertFalse(CampusSession.isUsst("$tc.example.org"))
         assertFalse(CampusSession.isUsst("https://another-campus.example"))

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>上理助手 · v3.0.0-beta.3 界面预览</title>
+<style>
+:root{--paper:#f4f6fa;--text:#142643;--muted:#4b5f7c;--rule:#d8dfeb;--link:#1b529f;--card:white}
+@media(prefers-color-scheme:dark){:root{--paper:#0c1018;--text:#edf1fa;--muted:#b2bed4;--rule:#29344a;--link:#97bbff;--card:#172033}}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--text);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;margin:0}
+main{max-width:1400px;margin:auto;padding:clamp(16px,4vw,56px)}
+h1,h2,p,figure{margin:0}
+header{display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.2;font-weight:750;letter-spacing:-.04em}
+header p{margin-top:.4em}
+nav{display:flex;flex-wrap:wrap;gap:6px 22px;background:var(--card);border:1px solid var(--rule);padding:12px 18px;border-radius:14px}
+a{color:var(--link);text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline;text-underline-offset:4px}
+a:focus-visible{outline:3px solid var(--link);outline-offset:4px}
+section{border-top:1px solid var(--rule);margin-top:36px;padding-top:26px}
+h2{font-size:clamp(22px,3vw,30px)}
+p,figcaption span{color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px 20px;margin-top:20px}
+figure{min-width:0}
+figcaption{margin-bottom:10px}
+figcaption strong{display:block;font-size:18px}
+figcaption span{display:block;font-size:14px}
+figure a{display:block;border:1px solid var(--rule);border-radius:18px;overflow:hidden;background:var(--card)}
+figure a:hover{border-color:var(--link)}
+img{display:block;width:100%;height:auto}
+#fees .grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+#fees img{aspect-ratio:1.3;object-fit:cover;object-position:top}
+#fees figure:last-child img{aspect-ratio:.8}
+footer{margin-block:36px 10px;display:flex;gap:20px;flex-wrap:wrap}
+@media(max-width:1050px){.grid,#fees .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:550px){.grid,#fees .grid{grid-template-columns:1fr;max-width:390px;margin-inline:auto}nav{font-size:14px}}
+@media print{section{break-before:page;margin:0;padding-top:10px}section:first-of-type{break-before:auto}nav,footer{display:none}.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}figure{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header id="top">
+<div><h1>上理助手</h1><p>v3.0.0-beta.3 · Android API 35 · 原生界面与合成数据</p></div>
+<nav aria-label="预览目录"><a href="#home">四个一级页</a><a href="#paths">登录与课堂</a><a href="#fees">宿舍电费</a><a href="#compact">小屏与深色</a></nav>
+</header>
+<section id="home">
+<h2>四个一级页</h2><p>从今天看最近截止，点「课程与课件」直达课程。校园首屏给出上次查询时间。</p>
+<div class="grid">
+<figure><figcaption><strong>今天</strong><span>正在点名、待交数量与最近截止</span></figcaption>
+<a href="screens/today.png"><img loading="lazy" src="screens/today.png" alt="今天，正在点名、待交数量与最近截止"></a></figure>
+<figure><figcaption><strong>课表</strong><span>翻周、手动加课与课程详情</span></figcaption>
+<a href="screens/week.png"><img loading="lazy" src="screens/week.png" alt="课表，翻周、手动加课与课程详情"></a></figure>
+<figure><figcaption><strong>学习 · 作业</strong><span>最近截止优先，保留逾期和无截止分组</span></figcaption>
+<a href="screens/home-tasks.png"><img loading="lazy" src="screens/home-tasks.png" alt="学习 · 作业，最近截止优先，保留逾期和无截止分组"></a></figure>
+<figure><figcaption><strong>校园</strong><span>照明与空调读数、考试和常用工具</span></figcaption>
+<a href="screens/campus-cached.png"><img loading="lazy" src="screens/campus-cached.png" alt="校园，照明与空调读数、考试和常用工具"></a></figure>
+</div>
+</section>
+<section id="paths">
+<h2>登录与课堂</h2><p>签到固定在一级页顶栏，返回后可以继续原来的操作。校方核实学号后才可查询电费。</p>
+<div class="grid">
+<figure><figcaption><strong>学校登录</strong><span>校方 WebView 负责认证</span></figcaption>
+<a href="screens/welcome.png"><img loading="lazy" src="screens/welcome.png" alt="学校登录，校方 WebView 负责认证"></a></figure>
+<figure><figcaption><strong>课堂签到</strong><span>数字口令、扫一扫与点名记录</span></figcaption>
+<a href="screens/home-rollcall.png"><img loading="lazy" src="screens/home-rollcall.png" alt="课堂签到，数字口令、扫一扫与点名记录"></a></figure>
+<figure><figcaption><strong>学习 · 课程</strong><span>保留搜索、学期、列表与方块视图</span></figcaption>
+<a href="screens/home-courses.png"><img loading="lazy" src="screens/home-courses.png" alt="学习 · 课程，保留搜索、学期、列表与方块视图"></a></figure>
+<figure><figcaption><strong>待核实学号</strong><span>先同步本人的教务课表</span></figcaption>
+<a href="screens/campus-before-verification.png"><img loading="lazy" src="screens/campus-before-verification.png" alt="待核实学号，先同步本人的教务课表"></a></figure>
+</div>
+</section>
+<section id="fees">
+<h2>宿舍电费</h2><p>以下是独立电费卡的合成响应测试。未访问真实账号，点击图片可查看完整原图。</p>
+<div class="grid">
+<figure><figcaption><strong>首次查询</strong><span>只在点击查询时连接学校</span></figcaption>
+<a href="screens/dorm-before.png"><img loading="lazy" src="screens/dorm-before.png" alt="首次查询，只在点击查询时连接学校"></a></figure>
+<figure><figcaption><strong>查询成功</strong><span>四项读数与更新时间</span></figcaption>
+<a href="screens/dorm-success.png"><img loading="lazy" src="screens/dorm-success.png" alt="查询成功，四项读数与更新时间"></a></figure>
+<figure><figcaption><strong>连接超时</strong><span>保留上次结果，提示接入校园网</span></figcaption>
+<a href="screens/dorm-timeout.png"><img loading="lazy" src="screens/dorm-timeout.png" alt="连接超时，保留上次结果，提示接入校园网"></a></figure>
+<figure><figcaption><strong>离线</strong><span>核验账号后才可再次刷新</span></figcaption>
+<a href="screens/dorm-offline.png"><img loading="lazy" src="screens/dorm-offline.png" alt="离线，核验账号后才可再次刷新"></a></figure>
+<figure><figcaption><strong>账号不一致</strong><span>不展示本次或原有读数</span></figcaption>
+<a href="screens/dorm-mismatch.png"><img loading="lazy" src="screens/dorm-mismatch.png" alt="账号不一致，不展示本次或原有读数"></a></figure>
+<figure><figcaption><strong>零与缺失</strong><span>320dp · 深色 · 字体放大至 140%</span></figcaption>
+<a href="screens/dorm-large-dark.png"><img loading="lazy" src="screens/dorm-large-dark.png" alt="零与缺失，320dp · 深色 · 字体放大至 140%"></a></figure>
+</div>
+</section>
+<section id="compact">
+<h2>小屏与深色</h2><p>在 320dp 宽度下，底栏保留文字，学习分段和签到保持可用。</p>
+<div class="grid">
+<figure><figcaption><strong>今天</strong><span>精简顶栏日期，保留点名和截止</span></figcaption>
+<a href="screens/compact-today.png"><img loading="lazy" src="screens/compact-today.png" alt="今天，精简顶栏日期，保留点名和截止"></a></figure>
+<figure><figcaption><strong>课表</strong><span>翻周与手动加课</span></figcaption>
+<a href="screens/compact-week.png"><img loading="lazy" src="screens/compact-week.png" alt="课表，翻周与手动加课"></a></figure>
+<figure><figcaption><strong>学习 · 课程</strong><span>130% 字体下的操作区</span></figcaption>
+<a href="screens/compact-courses.png"><img loading="lazy" src="screens/compact-courses.png" alt="学习 · 课程，130% 字体下的操作区"></a></figure>
+<figure><figcaption><strong>校园</strong><span>正常字号下并排对照两类读数</span></figcaption>
+<a href="screens/compact-dorm.png"><img loading="lazy" src="screens/compact-dorm.png" alt="校园，正常字号下并排对照两类读数"></a></figure>
+</div>
+</section>
+<footer><a href="#top">回到顶部</a><a href="README.md">入口对照与验收记录</a><a href="verification.json">验证明细</a></footer>
+</main>
+</body>
+</html>

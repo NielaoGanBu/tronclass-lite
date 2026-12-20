@@ -14,6 +14,38 @@ import org.junit.Test
 import javax.crypto.KeyGenerator
 
 class SchoolSessionTest {
+    @Test fun pastedUsstLoginIsNotAnApiPrefix() {
+        val root = Store.DEFAULT_BASE_URL
+        for (raw in listOf("1906.usst.edu.cn/login", "$root/login/", "$root/login/login", "$root:443/login")) {
+            val normalized = Store.normalizeUrl(raw)
+            assertEquals(root, normalized)
+            assertTrue(SchoolSession.sameOrigin(normalized, "$root/login?ticket=example"))
+            assertFalse(SchoolSession.sameOrigin(normalized, "$root:8600/auth/realms/usst/"))
+        }
+        assertEquals("https://other.example/login", Store.normalizeUrl("other.example/login"))
+        assertFalse(SchoolSession.validSite(Store.normalizeUrl("$root/login?ticket=example")))
+    }
+
+    @Test fun delayedCookiesAreRetriedButNotAnUnverifiedSession() = kotlinx.coroutines.test.runTest {
+        var calls = 0
+        val result = SchoolSession.verifyAfterReturn {
+            when (++calls) {
+                1 -> throw SessionExpiredException()
+                2 -> throw ApiException("redirect")
+                else -> UserInfo(42L, "test")
+            }
+        }
+        assertEquals(42L, result.id)
+        assertEquals(3, calls)
+        calls = 0
+        try {
+            SchoolSession.verifyAfterReturn { calls++; throw SessionExpiredException() }
+            org.junit.Assert.fail("accepted expired session")
+        } catch (_: SessionExpiredException) {
+            assertEquals(3, calls)
+        }
+    }
+
     private val site = "https://school.example"
     private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
     private val binding = SchoolBinding { key }
