@@ -134,7 +134,11 @@ data class DeviceInfo(
     @SerialName("floor_name") val floorName: String = "",
     @SerialName("room_name") val roomName: String = "",
     @SerialName("water_supply_time") val waterSupplyTime: String = "",
-    @SerialName("group_id") val groupId: Int = 0
+    @SerialName("group_id") val groupId: Int = 0,
+    @SerialName("consume_type") val consumeType: String = "",
+    // UI defaults for missing status or network fields are never evidence for a purchase.
+    @kotlinx.serialization.Transient val projectConfirmed: Boolean = false,
+    @kotlinx.serialization.Transient val statusConfirmed: Boolean = false,
 ) {
     val isBusy: Boolean get() = consumeStatus == 2
     val isReserved: Boolean get() = appointmentStatus == 2
@@ -249,6 +253,10 @@ data class ConsumeOrder(
     @SerialName("end_time") val endTime: String = "",
     @SerialName("process_log") val processLog: String = "",
     @SerialName("ble_start_cmd") val bleStartCmd: String = "",
+    // Unlike the legacy display fallback, an absent or invalid fee is not a zero bill.
+    @kotlinx.serialization.Transient val reportedPayFen: Long? = null,
+    @kotlinx.serialization.Transient val reportedType: String = "",
+    @kotlinx.serialization.Transient val reportedChannel: String = "",
     @SerialName("ble_mac") val bleMac: String = "",
     @SerialName("building_name") val buildingName: String = "",
     @SerialName("floor_name") val floorName: String = "",

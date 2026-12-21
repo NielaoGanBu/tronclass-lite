@@ -1,5 +1,7 @@
 package top.nyqking.kb.ui
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -8,141 +10,278 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import top.nyqking.wallet.BathDevice
-import top.nyqking.wallet.BathDeviceAccess
-import top.nyqking.wallet.BathReference
-import top.nyqking.wallet.WalletLogin
+import top.nyqking.wallet.*
 
 typealias BathScanner = @Composable (onCode: (String) -> Unit, close: () -> Unit) -> Unit
 val LocalBathScanner = staticCompositionLocalOf<BathScanner?> { null }
+val LocalBathHandoff = compositionLocalOf<BathScanHandoff?> { null }
+
+/** Shared camera to campus tab. Never store raw codes, save this state or cross a login change. */
+class BathScanHandoff internal constructor(
+    private val access: WalletAccess, private val login: WalletLogin.Connected,
+) {
+    internal var pending by mutableStateOf<BathReference?>(null)
+        private set
+    private var seen = 0L
+
+    fun offer(ref: BathReference): Boolean {
+        if (access.login.value !== login || ref.mac || !ref.value.matches(Regex("[0-9]{7}"))) return false
+        seen = android.os.SystemClock.elapsedRealtime()
+        pending = ref
+        return true
+    }
+
+    internal fun take(current: WalletLogin.Connected): BathReference? {
+        val ref = pending ?: return null
+        pending = null
+        return ref.takeIf { current === login && access.login.value === login &&
+            android.os.SystemClock.elapsedRealtime() - seen in 0..15_000L }
+    }
+}
 
 @Composable
-internal fun BathDeviceButton(access: BathDeviceAccess, login: WalletLogin.Connected, enabled: Boolean) {
+internal fun BathDeviceButton(
+    access: BathDeviceAccess, login: WalletLogin.Connected, enabled: Boolean,
+    water: BathControl?, state: BathState, foreground: Boolean,
+) {
+    val owner = login.owner
     val scanner = LocalBathScanner.current
     val c = LocalKbColors.current
-    val owner = login.owner
-    var saved by remember(login) { mutableStateOf(access.savedBathId(owner)) }
-    var sheet by remember(login) { mutableStateOf(false) }
-    var scanning by remember(login) { mutableStateOf(false) }
-    var scanned by remember(login) { mutableStateOf<BathReference?>(null) }
-    var invalid by remember(login) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val activity = LocalActivity.current as? ComponentActivity
+    val active by rememberUpdatedState(foreground)
+    val allowed by rememberUpdatedState(enabled)
+    var saved by remember { mutableStateOf(access.savedBathId(owner)) }
+    var sheet by remember { mutableStateOf(false) }
+    var scan by remember { mutableStateOf<Any?>(null) }
+    var manual by remember { mutableStateOf("") }
+    var reference by remember { mutableStateOf<BathReference?>(null) }
+    var legacy by remember { mutableStateOf<BathDevice?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf("") }
 
-    OutlinedButton(
-        enabled = enabled, shape = RoundedCornerShape(15.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        contentPadding = PaddingValues(horizontal = 6.dp),
-        onClick = {
-            scanned = null
-            invalid = false
-            if (saved == null && scanner != null) scanning = true else sheet = true
-        },
-    ) { Text(if (saved == null) "扫码关联" else "水控设备", color = c.accent, fontWeight = FontWeight.SemiBold) }
+    fun live(): Boolean = active && sheet && activity != null && !activity.isFinishing &&
+        !activity.isDestroyed && activity.lifecycle.currentState == Lifecycle.State.RESUMED &&
+        (access as? WalletAccess)?.login?.value === login
 
-    if (scanning && scanner != null) {
-        scanner({ raw ->
-            scanned = BathReference.parse(raw)
-            invalid = scanned == null
-            scanning = false
-            sheet = true
-        }, { scanning = false; sheet = true })
+    DisposableEffect(activity, water) {
+        val observer = LifecycleEventObserver { _, event ->
+            // Also invalidate a delayed click when pause + resume happen between two reads.
+            if (event == Lifecycle.Event.ON_PAUSE) water?.leave()
+        }
+        activity?.lifecycle?.addObserver(observer)
+        onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
-    if (!sheet) return
-    KbSheet(onDismiss = { sheet = false }, secure = true) {
-        val scope = rememberCoroutineScope()
-        var manual by remember { mutableStateOf("") }
-        var found by remember { mutableStateOf<BathDevice?>(null) }
-        var busy by remember { mutableStateOf(false) }
-        var info by remember { mutableStateOf("") }
-        val ref = scanned ?: BathReference.parse(manual)
-        fun lookup(reference: BathReference) {
-            if (busy || !enabled) return
-            busy = true
-            info = ""
-            found = null
-            scope.launch {
-                try {
-                    val device = access.findBathDevice(owner, reference)
-                    currentCoroutineContext().ensureActive()
-                    found = device
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    info = "未能核实设备。请检查校区、设备编号和网络。"
-                } finally { busy = false }
+
+    fun reset() {
+        water?.leave(dismissReceipt = true)
+        manual = ""
+        reference = null
+        legacy = null
+        info = ""
+    }
+    fun dismiss() {
+        sheet = false
+        reset()
+    }
+    fun unlink() {
+        try {
+            access.saveBathDevice(owner, null)
+            saved = null
+            dismiss()
+        } catch (_: Exception) { info = "未能解除关联，请重试。" }
+    }
+    fun lookup(ref: BathReference) {
+        if (!active || loading) return
+        info = ""
+        legacy = null
+        reference = ref
+        if (water != null) {
+            scope.launch { if (sheet && active) water.inspect(ref) }
+            return
+        }
+        loading = true
+        scope.launch {
+            try {
+                val result = access.findBathDevice(owner, ref)
+                currentCoroutineContext().ensureActive()
+                if (sheet && reference === ref) legacy = result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                info = "未能核实设备。请检查校区、设备编号和网络。"
+            } finally { loading = false }
+        }
+    }
+    fun openScanner() {
+        reset()
+        sheet = scanner == null
+        if (scanner != null) scan = Any()
+    }
+    val handoff = LocalBathHandoff.current
+    LaunchedEffect(handoff, handoff?.pending) {
+        val ref = handoff?.take(login) ?: return@LaunchedEffect
+        if (water != null && active) {
+            scan = null
+            sheet = true
+            if (state.use == null) {
+                reset()
+                lookup(ref)
             }
         }
-        LaunchedEffect(scanned, enabled) {
-            if (enabled && found == null && !busy && info.isEmpty()) scanned?.let { lookup(it) }
-        }
+    }
+
+    val use = state.use
+    val busy = loading || state.busy
+    val label = when {
+        use?.terminal == true -> "查看结算"
+        state.unresolved -> if (use?.canEnd == true && state.problem == null) "查看并结束" else "核对用水"
+        state.work == BathWork.STARTING -> "正在核对"
+        water != null -> "扫码洗浴"
+        saved == null -> "扫码关联"
+        else -> "水控设备"
+    }
+    OutlinedButton(
+        enabled = (if (use != null) foreground else enabled) && scan == null,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = RoundedCornerShape(15.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (state.unresolved) c.mustSoft else c.surface,
+            contentColor = if (state.unresolved) c.mustInk else c.accent,
+        ),
+        onClick = {
+            when {
+                use != null || state.work == BathWork.STARTING -> sheet = true
+                water == null && saved != null -> { reset(); sheet = true }
+                else -> openScanner()
+            }
+        },
+    ) { Text(label, fontWeight = FontWeight.SemiBold) }
+
+    val ticket = scan
+    if (ticket != null && scanner != null) {
+        scanner({ raw ->
+            if (ticket === scan) {
+                scan = null
+                sheet = true
+                val ref = BathReference.parse(raw)
+                if (ref == null) info = "未识别为住理水控码，请重新扫码或输入设备编号。"
+                else lookup(ref)
+            }
+        }, {
+            if (ticket === scan) {
+                scan = null
+                sheet = true
+            }
+        })
+    }
+    if (!sheet) return
+    KbSheet(onDismiss = ::dismiss, secure = true) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("关联水控设备", fontSize = 21.sp, color = c.text, fontWeight = FontWeight.Bold)
+            val preview = state.preview
+            val device = preview?.device ?: legacy
+            val heading = when {
+                water == null -> "关联水控设备"
+                state.work == BathWork.ENDING -> "正在请求结束用水"
+                use != null && state.problem != null && use.canEnd -> "用水状态待核对"
+                use != null -> use.title()
+                state.work == BathWork.STARTING -> "正在核对开水请求"
+                device != null -> "确认洗浴设备"
+                else -> "水控洗浴"
+            }
+            Text(heading, fontSize = 21.sp, color = c.text, fontWeight = FontWeight.Bold)
             Text(login.project.name, color = c.muted, fontSize = 14.sp)
-            Text("只在本机保存常用设备，不会开水、下单或扣费。", color = c.muted, fontSize = 13.sp)
-            if (invalid) Text("无法识别此码，可输入设备标签上的编号或蓝牙 MAC。", color = c.mustInk)
-            val device = found
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (use != null && water != null) {
+                BathOrderContent(use, state, foreground,
+                    onCheck = { scope.launch { if (live()) water.checkOrder(manual = true) } },
+                    onConfirmReceipt = { scope.launch { if (live()) water.confirmReceipt(use) } },
+                    onEnd = { scope.launch { water.end(use, ::live) } },
+                    onDismiss = ::dismiss,
+                )
+                return@Column
+            }
+            if (state.work == BathWork.STARTING) {
+                Text("正在核对设备、价格和订单。请勿重复操作，关闭页面不会结束用水。", color = c.mustInk)
+                return@Column
+            }
+            state.problem?.let { Text(it.hint(), color = c.mustInk, fontSize = 14.sp) }
             if (device != null) {
-                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = c.surfaceSubtle) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(device.name, color = c.text, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        if (device.location.isNotBlank()) Text(device.location, color = c.text)
-                        Text("编号 ${device.id}", color = c.muted, fontSize = 14.sp)
-                        Text("设备状态 · ${device.status}", color = c.accent)
-                    }
+                BathDeviceInfo(device, preview)
+                if (preview?.ready == true && water != null) {
+                    Text("请与面前的设备核对编号和位置。确认后将提交开水订单，按以上规则从住理余额扣费。", color = c.muted,
+                        fontSize = 14.sp, lineHeight = 20.sp)
+                    Button(
+                        enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                        shape = RoundedCornerShape(16.dp),
+                        onClick = { scope.launch { water.start(preview) { live() && allowed } } },
+                    ) { Text("确认开水", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
                 }
                 if (device.id != saved) {
-                    Text("请核对设备编号和位置，确认是你面前的水控设备。", color = c.muted)
-                    Button(onClick = {
+                    TextButton(onClick = {
                         try {
                             access.saveBathDevice(owner, device)
                             saved = device.id
-                            info = "已关联到当前住理账号"
+                            info = "已保存为常用设备，仅本机可见"
                         } catch (_: Exception) { info = "未能保存，请重新核对账号。" }
-                    }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text(if (saved == null) "确认关联" else "替换已关联设备")
+                    }, enabled = enabled && !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(when {
+                            water != null -> if (saved == null) "保存为常用设备" else "替换常用设备"
+                            saved == null -> "确认关联"
+                            else -> "替换已关联设备"
+                        })
                     }
                 }
-            } else if (!busy && scanned == null) {
+            } else if (!busy && reference == null) {
+                Text(if (water == null) "仅保存常用设备，不下单或扣费。" else "扫码或查询只核对设备，确认开水后才会下单。",
+                    color = c.muted, fontSize = 14.sp)
                 OutlinedTextField(
-                    value = manual, onValueChange = { manual = it.take(96); invalid = false; info = "" },
+                    value = manual, onValueChange = {
+                        if (it.length <= 96) {
+                            manual = it
+                            info = ""
+                        } else {
+                            manual = ""
+                            info = "输入过长，请只输入编号或 MAC。"
+                        }
+                    },
                     label = { Text("设备编号或 MAC") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                 )
             }
-            if (!busy && device == null && ref != null) {
-                Button({ lookup(ref) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("查询设备") }
-            }
             if (info.isNotEmpty()) Text(info, color = c.text)
-            saved?.let { id ->
-                HorizontalDivider(color = c.divider)
-                Text("当前关联 · 尾号 ${id.takeLast(4)}", color = c.muted)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = {
-                        scanned = null
-                        invalid = false
-                        BathReference.parse(id)?.let { lookup(it) }
-                    }, enabled = enabled && !busy) { Text("查看设备") }
-                    TextButton(onClick = {
-                        try {
-                            access.saveBathDevice(owner, null)
-                            saved = null
-                            sheet = false
-                        } catch (_: Exception) { info = "未能解除关联，请重试。" }
-                    }, enabled = enabled && !busy) { Text("解除关联", color = c.mustInk) }
+            val ref = reference ?: BathReference.parse(manual)
+            if (!busy && ref != null && (device == null || preview?.block != null)) {
+                OutlinedButton({ lookup(ref) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (reference == null) "查询设备" else "重新核对设备")
                 }
             }
-            if (scanner != null) OutlinedButton(
-                onClick = { sheet = false; scanning = true; scanned = null; invalid = false },
-                enabled = enabled && !busy, modifier = Modifier.fillMaxWidth(),
-            ) { Text("重新扫码") }
-            if (scanned != null || found != null) TextButton(
-                onClick = { scanned = null; found = null; info = ""; invalid = false; manual = "" },
-                enabled = enabled && !busy, modifier = Modifier.fillMaxWidth(),
-            ) { Text("手动输入编号") }
+            if (!busy && device == null) saved?.let { id ->
+                HorizontalDivider(color = c.divider)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton({ BathReference.parse(id)?.let(::lookup) }, enabled = enabled) { Text("常用设备 · 尾号 ${id.takeLast(4)}") }
+                    TextButton(onClick = ::unlink, enabled = enabled) { Text("解除关联", color = c.mustInk) }
+                }
+            }
+            if (device != null && saved == device.id && !busy) {
+                TextButton(onClick = ::unlink, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    Text("解除关联", color = c.mustInk)
+                }
+            }
+            if (!busy) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                if (scanner != null) TextButton(onClick = ::openScanner, enabled = enabled) { Text("重新扫码") }
+                if (reference != null || device != null) TextButton(onClick = ::reset, enabled = enabled) {
+                    Text("手动输入编号")
+                }
+            }
         }
     }
 }

@@ -39,7 +39,7 @@ def source_digest(variant="debug"):
     return digest.hexdigest()
 
 
-def verify(apk, tools, unsigned_beta=False):
+def verify(apk, tools, unsigned_beta=False, *, isolated=False):
     def dump(kind, *args):
         return subprocess.check_output(
             [tools / ("aapt2.exe" if os.name == "nt" else "aapt2"), "dump", kind, apk, *args],
@@ -86,7 +86,8 @@ def verify(apk, tools, unsigned_beta=False):
 
     with ZipFile(apk) as archive:
         names = archive.namelist()
-        require(not any(name.lower().endswith((".jks", ".keystore", ".p12", ".pfx", ".key", ".pem", ".crt", ".der", ".apk", ".apks"))
+        require(not any(name.lower().endswith((".jks", ".keystore", ".p12", ".pfx", ".key", ".pem", ".crt", ".der", ".apk", ".apks",
+                                               ".usst", ".dpapi", ".auth", ".sqlite", ".env"))
                         for name in names), "unexpected signing material or embedded application")
         require(archive.testzip() is None, "damaged APK entry")
         assets = {"course-schedule-LICENSE.txt": "main", "calendar.json": "main"}
@@ -127,7 +128,28 @@ def verify(apk, tools, unsigned_beta=False):
                             "https://pm.whxinna.com", "/webapi/oauth/login", "/webapi/v1/staff/wallet",
                             "/webapi/v1/recharge/list_recharge_quota", "/webapi/v1/recharge/createorder")
                 require(all(any(text.encode() in data for data in dex) for text in required), "missing campus protocol")
-                digest = os.environ.get("USST_RELAY_DIGEST", "").strip()
+                if int(version[2]) >= 314:
+                    # 公开作者链接不同于个人中转配置。验收固定公开路径，不豁免同域的任意服务。
+                    for expected in ("https://blog.nyqking.top/", "https://proj.knie.dev/", "nielaoganbu@163.com",
+                                     "https://blog.nyqking.top/usst-notices/v1/", "public_announcements",
+                                     "消息中心"):
+                        require(any(expected.encode() in data for data in dex), "missing public feature: " + expected)
+                    for token in (b"/notice-admin/", b"NOTICE_ADMIN_ORIGIN", b"/dorm-admin/", b"admin.auth",
+                                  b"NoticeLoopbackTest", b"console.example.invalid"):
+                        require(not any(token in data for data in dex), "unexpected admin or fixture reference")
+                    require("top.nyqking.tronclasslite.data.NoticeJob" in manifest,
+                            "missing notice delivery component")
+                if int(version[2]) >= 315:
+                    for expected in ("扫码洗浴", "确认开水", "结束用水", "核对用水订单", "查看并结束",
+                                     "/webapi/v1/device/get_by_id", "/webapi/v1/device_chargerule/get",
+                                     "/webapi/v1/staff/query_pay_method", "/webapi/v1/consume/get_staff_consumeing",
+                                     "/webapi/v1/consume/create_order", "/webapi/v1/consume/remote_end_order",
+                                     "/webapi/v1/staff/get_bill_detail_by_id", "zhuli_water_pending"):
+                        require(any(expected.encode() in data for data in dex), "missing water control: " + expected)
+                    for token in (b"BathCampusUiTest", b"BathFixture", b"water-synthetic-", b"/consume/force_end_order",
+                                  b"/consume/ble/start_consume_response", b"/staff/request_agreement"):
+                        require(not any(token in data for data in dex), "unexpected water fixture or control path")
+                digest = "" if isolated else os.environ.get("USST_RELAY_DIGEST", "").strip()
                 if digest:
                     require(re.fullmatch("[0-9a-f]{64}", digest) and any(digest.encode() in data for data in dex),
                             "missing relay profile digest")
@@ -167,11 +189,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path, nargs="?")
     parser.add_argument("--unsigned-beta", action="store_true", help="Check the unsigned arm64 beta before signing.")
+    parser.add_argument("--isolated", action="store_true", help="Do not access an external relay digest in local checks.")
     parser.add_argument("--tools", type=Path, default=Path(os.environ.get("ANDROID_HOME", "")) /
                         "build-tools" / "37.0.0")
     args = parser.parse_args()
     apk = args.apk or (BETA_APK if args.unsigned_beta else DEFAULT_APK)
-    print(json.dumps(verify(apk, args.tools, args.unsigned_beta), ensure_ascii=False, indent=2))
+    print(json.dumps(verify(apk, args.tools, args.unsigned_beta, isolated=args.isolated), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

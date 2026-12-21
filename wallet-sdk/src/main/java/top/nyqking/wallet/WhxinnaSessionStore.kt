@@ -23,10 +23,15 @@ interface WhxinnaSessionPersistence {
     fun clear()
     fun readDevice(owner: WalletId): String? = null
     fun writeDevice(owner: WalletId, id: String?) { error("设备存储不可用") }
+    fun readWater(owner: WalletId): String? = error("用水记录不可用")
+    fun replaceWater(owner: WalletId, expected: String?, next: String?): Boolean = false
 }
 
 class WhxinnaSessionStore(context: Context, private val profile: String) : WhxinnaSessionPersistence {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    // Logout removes credentials, not an unsettled debit. This separate, encrypted checkpoint
+    // is readable only after restoring the same school profile, wallet, project and merchant.
+    private val water = context.applicationContext.getSharedPreferences("zhuli_water_pending", Context.MODE_PRIVATE)
     private val key = "session_" + MessageDigest.getInstance("SHA-256")
         .digest(profile.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
@@ -81,12 +86,44 @@ class WhxinnaSessionStore(context: Context, private val profile: String) : Whxin
         prefs.edit().remove(key).remove(deviceKey).apply()
     }
 
+    private fun waterKey(owner: WalletId) = "water_" + MessageDigest.getInstance("SHA-256")
+        .digest(deviceOwner(owner)).joinToString("") { "%02x".format(it) }
+
+    override fun readWater(owner: WalletId): String? = synchronized(waterLock) {
+        val name = waterKey(owner)
+        val encoded = water.getString(name, null) ?: return null
+        // Decryption and I/O failures are deliberately not interpreted as an empty journal.
+        val body = Base64.decode(encoded, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, checkNotNull(existingKey()), GCMParameterSpec(128, body.copyOfRange(0, IV)))
+        cipher.updateAAD(name.toByteArray())
+        cipher.doFinal(body, IV, body.size - IV).toString(Charsets.UTF_8)
+    }
+
+    override fun replaceWater(owner: WalletId, expected: String?, next: String?): Boolean = synchronized(waterLock) {
+        if (readWater(owner) != expected) return false
+        val name = waterKey(owner)
+        val edit = water.edit()
+        if (next == null) {
+            edit.remove(name)
+        } else {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, createOrLoadKey())
+            cipher.updateAAD(name.toByteArray())
+            val body = cipher.iv + cipher.doFinal(next.toByteArray())
+            edit.putString(name, Base64.encodeToString(body, Base64.NO_WRAP))
+        }
+        // No state-changing HTTP call is allowed until the marker is durable.
+        edit.commit()
+    }
+
     companion object {
         private const val PREFS = "zhuli_wallet_sessions"
         private const val ALIAS = "tronclass_lite.whxinna.session.v1"
         private const val STORE = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV = 12
+        private val waterLock = Any()
 
         private fun existingKey(): SecretKey? = runCatching {
             KeyStore.getInstance(STORE).apply { load(null) }.getKey(ALIAS, null) as? SecretKey

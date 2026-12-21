@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import top.nyqking.kb.ScheduleNavigation
 import top.nyqking.kb.ShareCodec
+import top.nyqking.tronclasslite.data.NoticeDelivery
 import top.nyqking.tronclasslite.data.Store
 import top.nyqking.tronclasslite.ui.LiteTab
 import top.nyqking.tronclasslite.ui.TronClassLiteRoot
@@ -32,9 +33,20 @@ class MainActivity : ComponentActivity() {
     private var rollcallSequence = 0
     private var requestedPage by mutableStateOf<LiteTab?>(null)
     private var sharedSchedule by mutableStateOf<String?>(null)
+    private var noticeTarget by mutableStateOf<Long?>(null)
 
     private fun route(request: Intent) {
         // 只识别本机导航动作和白名单内的课表分享，不接收外部传来的账号或地址。
+        noticeTarget = null
+        if (request.action == NoticeDelivery.ACTION) {
+            val id = request.getLongExtra(NoticeDelivery.ID, 0L)
+            if (id == 0L) return
+            requestedPage = null
+            rollcallRequest = 0
+            sharedSchedule = null
+            noticeTarget = id
+            return
+        }
         when (val page = campusAction(request.action)) {
             LiteTab.Rollcall -> {
                 requestedPage = null
@@ -78,6 +90,7 @@ class MainActivity : ComponentActivity() {
                 onPageHandled = { requestedPage = null },
                 sharedSchedule = sharedSchedule,
                 onShareHandled = { sharedSchedule = null },
+                noticeTarget = noticeTarget, onNoticeHandled = { noticeTarget = null },
             )
         }
     }

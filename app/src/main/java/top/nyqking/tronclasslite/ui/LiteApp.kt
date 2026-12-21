@@ -56,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -110,6 +111,7 @@ import top.nyqking.tronclasslite.RollcallWatch
 import top.nyqking.tronclasslite.data.AccountPreferences
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.AppUpdateInfo
+import top.nyqking.tronclasslite.data.NoticeCenter
 import top.nyqking.tronclasslite.data.AppUpdater
 import top.nyqking.tronclasslite.data.BulletinHistory
 import top.nyqking.tronclasslite.data.BulletinItem
@@ -180,6 +182,8 @@ sealed interface ScanTarget {
 }
 
 class AppState internal constructor(val store: Store, initialHome: HomeSnapshot = HomeSnapshot()) {
+    internal val messages by lazy { NoticeCenter.get(store.application) }
+    internal var messageTarget by mutableStateOf<Long?>(null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val api = TronClassApi(store)
     private val shares = ShareCopies(File(store.application.cacheDir, "shares"))
@@ -656,6 +660,8 @@ fun TronClassLiteRoot(
     onPageHandled: () -> Unit = {},
     sharedSchedule: String? = null,
     onShareHandled: () -> Unit = {},
+    noticeTarget: Long? = null,
+    onNoticeHandled: () -> Unit = {},
 ) {
     val app = remember { AppState(store) }
 
@@ -707,8 +713,23 @@ fun TronClassLiteRoot(
 
     LaunchedEffect(sharedSchedule) {
         if (sharedSchedule != null) {
+            app.messageTarget = null
             app.pendingScheduleShare = sharedSchedule
             onShareHandled()
+        }
+    }
+    val inbox by app.messages.inbox.collectAsState()
+    LaunchedEffect(inForeground, inbox.subscribed) {
+        if (inForeground && inbox.subscribed) app.messages.foreground()
+    }
+    LaunchedEffect(inForeground, app.resumeCount) {
+        if (inForeground) app.messages.reconcile()
+    }
+    LaunchedEffect(noticeTarget) {
+        if (noticeTarget != null) {
+            // 只按本地存量消息定位。任何 Intent 都不能传入正文、网址或测试码。
+            if (inbox.subscribed && inbox.items.any { it.id == noticeTarget }) app.messageTarget = noticeTarget
+            onNoticeHandled()
         }
     }
     ClassroomContent(app, rollcallRequest, requestedPage, onPageHandled, inForeground,
@@ -843,12 +864,23 @@ private fun CampusContent(
     var showSettings by remember(app.user) { mutableStateOf(false) }
     var showUpdateSourceDialog by remember(app.user) { mutableStateOf(false) }
     var showAttendance by remember(app.user) { mutableStateOf(false) }
+    val messages by app.messages.inbox.collectAsState()
+
+    LaunchedEffect(app.messageTarget) {
+        if (app.messageTarget != null) {
+            showSettings = false
+            showAttendance = false
+            showUpdateSourceDialog = false
+            campus.dismissForNavigation()
+        }
+    }
 
     LaunchedEffect(requestedPage, showHome) {
         if (requestedPage != null && showHome) {
             if (tabs.any { requestedPage in it }) {
                 app.backStack = listOf(Route.Home)
                 campus.dismissForNavigation()
+                app.messageTarget = null
                 showAttendance = false
                 showSettings = false
                 showUpdateSourceDialog = false
@@ -864,6 +896,7 @@ private fun CampusContent(
     val updateVisible = app.showUpdateSheet && app.availableUpdate != null
     LaunchedEffect(rollcallRequest, app.user, updateVisible) {
         if (navigation.consume(rollcallRequest, app.user != null, updateVisible)) {
+            app.messageTarget = null
             showSettings = false
             showAttendance = false
             showUpdateSourceDialog = false
@@ -1130,7 +1163,7 @@ private fun CampusContent(
                                                         icon = LiteIcon.Settings,
                                                         onClick = { showSettings = true },
                                                     )
-                                                    if (app.availableUpdate != null) {
+                                                    if (app.availableUpdate != null || messages.unread.isNotEmpty()) {
                                                         Box(
                                                             modifier = Modifier
                                                                 .offset(x = (-6).dp, y = 6.dp)
@@ -1337,7 +1370,12 @@ private fun CampusContent(
                         Text("学校统一登录")
                     }
                 }
+                NoticeSettingsRow(messages) {
+                    showSettings = false
+                    app.messageTarget = 0L
+                }
                 if (usst) campus.settings { showSettings = false }
+                else top.nyqking.kb.ui.AuthorCard()
                 app.watch?.let {
                     Text("签到提醒", style = MaterialTheme.typography.titleSmall, color = p.ink)
                     AttendanceSettings(it)
@@ -1489,6 +1527,10 @@ private fun CampusContent(
                 app.checkUpdate(silent = false)
             },
         )
+    }
+
+    app.messageTarget?.let { target ->
+        NoticeDialog(app.messages, target, app.resumeCount, onDismiss = { app.messageTarget = null })
     }
 
     val pendingUpdate = app.availableUpdate

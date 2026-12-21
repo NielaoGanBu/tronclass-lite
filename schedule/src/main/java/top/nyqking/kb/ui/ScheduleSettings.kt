@@ -115,7 +115,7 @@ internal fun ScheduleSettings(
         }
         add(SettingRow(MenuGlyph.SHARE, "打开课表分享链接", onClick = onPaste))
         add(SettingRow(MenuGlyph.BACKUP, "备份与换机迁移", onClick = onBackup))
-        add(SettingRow(MenuGlyph.UPDATE, "关于与开源许可", onClick = onAbout))
+        add(SettingRow(MenuGlyph.UPDATE, "关于与开源许可", "作者", onClick = onAbout))
     }
     Text("教务与日程", style = MaterialTheme.typography.titleSmall, color = colors.text)
     Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceSubtle) {

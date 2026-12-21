@@ -190,6 +190,7 @@ internal fun LoginScreen(
     if (!showWebLogin) {
         ImmersiveBars()
         CampusWelcome(
+            onMessages = { app.messageTarget = 0L },
             host = runCatching { URL(baseUrl).host }.getOrDefault(baseUrl),
             expired = app.sessionExpired,
             usst = CampusSession.isUsst(baseUrl),
@@ -388,6 +389,7 @@ internal fun LoginScreen(
 
 @Composable
 private fun CampusWelcome(
+    onMessages: () -> Unit,
     host: String,
     expired: Boolean,
     usst: Boolean,
@@ -441,6 +443,7 @@ private fun CampusWelcome(
                             DropdownMenuItem(text = { Text("加载演示数据") }, onClick = { more = false; demo() })
                         }
                     }
+                    DropdownMenuItem(text = { Text("消息中心") }, onClick = { more = false; onMessages() })
                     DropdownMenuItem(text = { Text("关于与开源许可") }, onClick = { more = false; campus.about() })
                 }
             }

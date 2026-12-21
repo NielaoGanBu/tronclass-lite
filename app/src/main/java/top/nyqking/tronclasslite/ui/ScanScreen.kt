@@ -82,6 +82,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 import top.nyqking.kb.ShareCodec
+import top.nyqking.kb.ui.LocalBathHandoff
+import top.nyqking.wallet.BathReference
 import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.QrRollcallParser
 import top.nyqking.tronclasslite.data.QrRollcallPayload
@@ -101,6 +103,7 @@ fun ScanScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val bathHandoff = LocalBathHandoff.current
 
     var granted by remember {
         mutableStateOf(
@@ -148,13 +151,32 @@ fun ScanScreen(
 
     fun handleRawQr(raw: String) {
         if (target == ScanTarget.BathDevice) {
-            if (onDeviceCode != null) onDeviceCode(raw) else safeClose()
+            if (ShareCodec.payloadFromText(raw) != null || QrRollcallParser.parse(raw) != null) {
+                errorMsg = "这是签到或课表分享码，请对准水控设备二维码"
+                handled.set(false)
+                return
+            }
+            if (onDeviceCode != null) onDeviceCode(BathReference.parse(raw)?.value.orEmpty()) else safeClose()
             return
         }
         if (target == ScanTarget.Smart) {
             ShareCodec.payloadFromText(raw)?.let { payload ->
                 app.pendingScheduleShare = payload
                 safeClose()
+                return
+            }
+            BathReference.display(raw)?.let { ref ->
+                val origin = app.backStack.dropLast(1)
+                val canNavigate = origin == listOf(Route.Home) || origin == listOf(Route.Home, Route.RollcallPage)
+                if (app.currentRoute == Route.ScanPage(ScanTarget.Smart) && canNavigate &&
+                    app.user != null && bathHandoff?.offer(ref) == true) {
+                    safeClose()
+                    if (app.currentRoute == Route.RollcallPage) app.pop()
+                    app.tab = LiteTab.Tools
+                } else {
+                    errorMsg = "这是住理水控码，请到校园页登录住理生活后扫码洗浴"
+                    handled.set(false)
+                }
                 return
             }
         }
@@ -188,7 +210,7 @@ fun ScanScreen(
             .addOnSuccessListener { codes ->
                 if (handled.get()) return@addOnSuccessListener
                 val raw = codes.firstOrNull { it.rawValue != null }?.rawValue ?: return@addOnSuccessListener
-                handled.set(true)
+                if (!handled.compareAndSet(false, true)) return@addOnSuccessListener
                 runCatching { handleRawQr(raw) }.onFailure {
                     errorMsg = "二维码解析失败，请重新扫描"
                     handled.set(false)
@@ -283,7 +305,12 @@ fun ScanScreen(
             }
         }
         if (granted && errorMsg == null) Text(
-            if (target == ScanTarget.BathDevice) "对准浴室水控设备二维码" else if (target == ScanTarget.Smart) "对准签到或课表分享二维码" else "对准教室大屏上的签到二维码", modifier = Modifier.align(Alignment.BottomCenter)
+            when {
+                target == ScanTarget.BathDevice -> "对准浴室水控设备二维码"
+                target == ScanTarget.Smart && bathHandoff != null -> "对准签到、课表分享或住理水控二维码"
+                target == ScanTarget.Smart -> "对准签到或课表分享二维码"
+                else -> "对准教室大屏上的签到二维码"
+            }, modifier = Modifier.align(Alignment.BottomCenter)
                 .navigationBarsPadding().padding(bottom = 64.dp),
             color = Color.White.copy(alpha = .84f), style = MaterialTheme.typography.bodyMedium,
         )
@@ -307,7 +334,7 @@ fun ScanScreen(
             ) {
                 LiteIconView(LiteIcon.Close, tint = Color.White, size = 18.dp)
             }
-            Text(if (target == ScanTarget.BathDevice) "扫码关联水控设备" else if (target == ScanTarget.Smart) "扫一扫" else "扫一扫点名二维码", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text(if (target == ScanTarget.BathDevice) "扫码洗浴" else if (target == ScanTarget.Smart) "扫一扫" else "扫一扫点名二维码", color = Color.White, style = MaterialTheme.typography.titleMedium)
             Box(
                 modifier = Modifier
                     .size(44.dp)

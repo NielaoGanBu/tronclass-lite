@@ -8,6 +8,7 @@ package top.nyqking.wallet
 import android.app.Activity
 import android.content.Context
 import android.os.Build
+import com.whxinna.kmp.model.DeviceInfo
 import com.whxinna.kmp.model.PayMethodItem
 import com.whxinna.kmp.model.ProjectInfo
 import com.whxinna.kmp.model.UserRelatedDetails
@@ -39,7 +40,8 @@ class WhxinnaWalletAccess internal constructor(
     private val systemVersion: String = "14",
     private val now: () -> Long = System::currentTimeMillis,
     private val requestTimeoutMs: Long = REQUEST_TIMEOUT_MS,
-) : WalletAccess, PhoneBindingAccess, PasswordLoginAccess, BathDeviceAccess {
+) : WalletAccess, PhoneBindingAccess, PasswordLoginAccess, BathWaterAccess {
+    private var water: WhxinnaBathControl? = null
     private var apiInstance: WhxinnaApi? = null
     private val api: WhxinnaApi get() = apiInstance ?: createApi().also { apiInstance = it }
 
@@ -80,6 +82,8 @@ class WhxinnaWalletAccess internal constructor(
     }
 
     fun close() {
+        water?.leave()
+        water = null
         apiInstance?.close()
         apiInstance = null
     }
@@ -208,21 +212,48 @@ class WhxinnaWalletAccess internal constructor(
         pair(updated, choice)
     }
 
-    override suspend fun findBathDevice(owner: WalletId, reference: BathReference): BathDevice {
-        verifyOwner(owner)
-        val device = call {
+    override fun waterFor(login: WalletLogin.Connected): BathControl {
+        return water?.takeIf { it.login === login } ?: WhxinnaBathControl(
+            this, login, store, now,
+        ).also { water = it }
+    }
+
+    internal fun connectedTo(login: WalletLogin.Connected): Boolean =
+        _login.value === login && apiInstance != null && currentOwner() == login.owner
+
+    internal suspend fun <T> waterCall(login: WalletLogin.Connected, request: suspend WhxinnaApi.() -> T): T {
+        currentCoroutineContext().ensureActive()
+        if (!connectedTo(login)) throw WalletOwnerMismatch()
+        val result = call(request)
+        currentCoroutineContext().ensureActive()
+        if (!connectedTo(login)) throw WalletOwnerMismatch()
+        return result
+    }
+
+    internal suspend fun lookupWaterDevice(login: WalletLogin.Connected, reference: BathReference): DeviceInfo {
+        val device = waterCall(login) {
             if (reference.mac) getDeviceByMac(reference.value) else getDeviceById(reference.value)
         }
-        currentCoroutineContext().ensureActive()
-        verifyOwner(owner)
         require(device.deviceId.matches(Regex("[A-Za-z0-9_-]{1,64}")))
         if (reference.mac) {
             require(device.bleMac.replace(":", "").replace("-", "").equals(reference.value.replace(":", ""), true))
-        } else require(device.deviceId.equals(reference.value, ignoreCase = true))
+        } else require(device.deviceId == reference.value)
+        return device
+    }
+
+    override suspend fun findBathDevice(owner: WalletId, reference: BathReference): BathDevice {
+        val login = _login.value as? WalletLogin.Connected ?: throw WalletOwnerMismatch()
+        if (login.owner != owner) throw WalletOwnerMismatch()
+        return describe(lookupWaterDevice(login, reference))
+    }
+
+    internal fun describe(device: DeviceInfo): BathDevice {
         fun clean(value: String) = value.filterNot(Char::isISOControl).trim().take(80)
         return BathDevice(device.deviceId, clean(device.deviceName).ifBlank { "水控设备" },
             listOf(device.buildingName, device.floorName, device.roomName)
-                .map(::clean).filter(String::isNotBlank).joinToString(" · "), device.statusText)
+                .map(::clean).filter(String::isNotBlank).joinToString(" · "),
+            if (device.statusText == "正常" && !device.readyForWater())
+                "待核实" else device.statusText)
     }
 
     override fun savedBathId(owner: WalletId): String? {
@@ -443,10 +474,11 @@ class WhxinnaWalletAccess internal constructor(
     }
 
     private suspend fun <T> call(block: suspend WhxinnaApi.() -> T): T {
+        val active = api.currentSession()
         try {
             return withTimeout(requestTimeoutMs) { api.block() }
         } catch (e: WhxinnaApiException) {
-            if (e.requiresLogout) invalidate()
+            if (e.requiresLogout && apiInstance?.currentSession() === active) invalidate()
             throw e
         }
     }
@@ -463,6 +495,8 @@ class WhxinnaWalletAccess internal constructor(
     }
 
     private fun invalidate() {
+        water?.leave()
+        water = null
         pendingAuthCode = ""
         store.clear()
         api.updateSession(null)

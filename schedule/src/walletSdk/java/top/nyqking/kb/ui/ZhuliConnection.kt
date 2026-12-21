@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,10 +49,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import top.nyqking.wallet.AlipayCashier
+import top.nyqking.wallet.BathState
+import top.nyqking.wallet.BathStage
+import top.nyqking.wallet.BathWaterAccess
+import top.nyqking.wallet.BathWork
 import top.nyqking.wallet.Cashier
 import top.nyqking.wallet.PhoneBindingAccess
 import top.nyqking.wallet.ProjectItem
@@ -67,7 +73,11 @@ internal val LocalWalletCashier = staticCompositionLocalOf<Cashier?> { null }
 @Keep
 @Composable
 fun ProvideZhuliWallet(access: WalletAccess?, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalWalletAccess provides access, content = content)
+    val login = access?.login?.collectAsState()?.value
+    val scans = remember(access, login) {
+        if (access is BathWaterAccess && login is WalletLogin.Connected) BathScanHandoff(access, login) else null
+    }
+    CompositionLocalProvider(LocalWalletAccess provides access, LocalBathHandoff provides scans, content = content)
 }
 
 // The optional build retains the injection boundary even before a partner is linked.
@@ -149,19 +159,56 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                 val canUse = foreground && !working && !state.busy
                 // A mismatched owner may still refresh or sign out, but never create or pay an order.
                 val canTransact = canUse && state.problem != WalletProblem.IDENTITY
+                val water = remember(access, current) { (access as? BathWaterAccess)?.waterFor(current) }
+                val bath = water?.state?.collectAsState()?.value ?: BathState()
+                val sending = bath.work == BathWork.STARTING || bath.work == BathWork.ENDING
+                if (water != null) {
+                    // A resume, new connection or account restoration can only read orders.
+                    DisposableEffect(water, foreground) {
+                        onDispose { water.leave() }
+                    }
+                    LaunchedEffect(water, foreground, resumeCount, connectivity) {
+                        if (foreground && access.login.value === current) water.checkOrder()
+                    }
+                    LaunchedEffect(water, foreground, bath.use?.stage, bath.problem) {
+                        val phase = bath.use?.stage ?: return@LaunchedEffect
+                        if (!foreground || !bath.unresolved || bath.problem != null ||
+                            phase == BathStage.OTHER || phase == BathStage.REVIEW_RECEIPT) return@LaunchedEffect
+                        // Keep an active on-screen fee current. Other states get bounded read-only
+                        // checks, then wait for the user or a foreground/network transition.
+                        var reads = 0
+                        while (phase == BathStage.ACTIVE || reads < 6) {
+                            delay(when {
+                                phase == BathStage.ACTIVE -> 15_000L
+                                reads < 3 -> 3_000L
+                                else -> 10_000L
+                            })
+                            if (access.login.value !== current || water.state.value.use?.stage != phase) break
+                            water.checkOrder()
+                            reads++
+                        }
+                    }
+                    LaunchedEffect(water, foreground, bath.use?.terminal) {
+                        if (foreground && bath.use?.terminal == true && !controller.state.value.unresolved) {
+                            controller.refresh()
+                        }
+                    }
+                }
                 ZhuliPanel(
                     identity = current,
-                    exit = disconnect.takeIf { canUse },
+                    exit = disconnect.takeIf { canUse && !sending },
                     device = if (access is top.nyqking.wallet.BathDeviceAccess) ({
-                        BathDeviceButton(access, current, canTransact && !state.unresolved)
+                        BathDeviceButton(access, current, canTransact && !state.unresolved,
+                            water, bath, foreground && !working && state.problem != WalletProblem.IDENTITY)
                     }) else null,
-                    chargeEnabled = canTransact && !state.unresolved,
+                    chargeEnabled = canTransact && !state.unresolved && !sending && !bath.unresolved,
                     summary = {
                         ConnectedBalance(
                             current.project, state, canUse,
                             refresh = { connectedScope.launch { controller.refresh() } },
                             checkOrder = recheck,
                         )
+                        if (water != null) BathSummary(bath)
                         summaryError()
                     },
                     // A provider with read-only access must still hand recharge over to the official app.

@@ -667,6 +667,20 @@ class ScheduleCampusUiTest {
         assertEquals(null, state.user)
     }
 
+    @Test fun announcementPreferencesAreReachableBeforeAndAfterLoginWithoutOptingIn() {
+        ui.onNodeWithContentDescription("更多选项").performClick()
+        ui.onNodeWithText("消息中心").performClick()
+        ui.onNodeWithText("订阅应用通知").assertIsDisplayed()
+        ui.onNodeWithContentDescription("关闭消息中心").performClick()
+        loadDemo()
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("消息中心").assertIsDisplayed().performClick()
+        ui.onNodeWithText("订阅应用通知").assertIsDisplayed()
+        assertTrue(!state.messages.inbox.value.subscribed)
+        ui.onNodeWithContentDescription("关闭消息中心").performClick()
+        ui.tab("今天").assertIsSelected()
+    }
+
     @Test fun commonThemeAppliesAcrossAllTabs() {
         loadDemo()
         ui.onNodeWithContentDescription("设置").performClick()
@@ -675,6 +689,8 @@ class ScheduleCampusUiTest {
         assertEquals("oled", state.themeMode)
         assertEquals("oled", top.nyqking.kb.AppearanceStore.load(ui.activity).themeMode.name.lowercase())
         ui.onNodeWithText("关于与开源许可").performScrollTo().performClick()
+        ui.onNodeWithText("Kieran Nie").assertIsDisplayed()
+        ui.onNodeWithText("复制邮箱").assertIsDisplayed()
         ui.onNodeWithText("NielaoGanBu/course-schedule").assertIsDisplayed()
         // The about sheet keeps both upstream licenses: course-schedule and whxinna-kmp.
         ui.onAllNodesWithText("MIT License", substring = true).assertCountEquals(2)

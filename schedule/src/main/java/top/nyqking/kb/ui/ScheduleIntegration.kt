@@ -21,7 +21,9 @@ internal fun ScheduleAboutSheet(version: String, onDismiss: () -> Unit) {
     }
     KbSheet(onDismiss) {
         Text("上理助手 v$version", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.text)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(14.dp))
+        AuthorCard()
+        Spacer(Modifier.height(14.dp))
         Text(
             "畅课、教务与宿舍系统复用学校认证。电费默认直连，校外可设置本人专用的加密接入。住理钱包独立认证，未连接时仅提供本机记录与官方应用入口。退出时清除电费读数、接入配置和住理记录。公共校历与分享页面由 kb.nyqking.top 提供。",
             color = colors.muted, fontSize = 13.sp, lineHeight = 20.sp,

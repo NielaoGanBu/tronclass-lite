@@ -2,7 +2,7 @@
 
 上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载 v3.0.1 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.0.1/TronClass-Lite-3.0.1.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
+**[下载 v3.0.3 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.0.3/TronClass-Lite-3.0.3.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
 Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
@@ -39,13 +39,20 @@ Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 | 学习 | 按截止时间找作业，浏览课件、测试、讨论、问卷、公告和点名记录。在「课程管理 → 卡片排序」调整六张卡片。 |
 | 校园 | 查电费、使用住理钱包、看考试安排、查成绩与空教室、试算绩点、管理待办，或和同学对比空闲时间。 |
 
+## v3.0.3 新功能
+
+- 「设置 → 消息中心」可自愿订阅应用公告，系统提醒另行开启。匿名订阅在本机跨账号生效，前台自动更新，后台由系统安排补取，可能延迟。退订可清除本机公告。未登录时也可从「更多选项」进入。[通知服务说明](deploy/notices/README.md)
+- 「设置 → 关于与开源许可」可访问作者 Kieran Nie 的[博客](https://blog.nyqking.top/)与[作品集](https://proj.knie.dev/)，也可直接[发邮件](mailto:nielaoganbu@163.com)或复制邮箱地址。
+
 ## 住理生活
 
 在「校园 → 住理生活」选择支付宝授权或住理手机号密码登录。首次使用可能需要验证手机号、绑定学校项目。**住理密码和学校密码各自独立。**
 
 - 登录后点「刷新余额」查看钱包读数。手记和截图识别结果保存在「更多」的本机记录中，并标注为非实时数据。
 - 充值前核对学校项目和金额，再到支付宝确认收款方。支付后若显示待核实，请先查单和核对余额，避免重复付款。
-- 点「扫码关联」识别水控设备，核对编号和位置后保存到本机。无法识别时可手动输入编号。关联设备不会开水、下单或扣费。
+- 点「扫码洗浴」对准浴室设备屏幕，也可手动输入编号或 MAC。登录住理后，通用「扫一扫」也可识别厂商七位屏幕码。扫码只查询设备，无需保存为常用设备。
+- 核对项目、设备编号、位置、状态、单价、预扣和余额扣费方式后，点「确认开水」才会发起联网洗浴。无法确认远程能力、计价或余额渠道时，请按现场提示使用按键或官方住理生活。没有启用蓝牙控制或免密签约。
+- **关闭页面不会停水。** 在用水页点「结束用水」，或从住理钱包点「查看并结束」。断网、超时或状态不明时，请核对现场水流和住理账单，避免重复开水。最终费用以已核实的结算账单为准。联网启停与计费尚未在真实浴室设备上验证。
 
 ## 隐私与反馈
 

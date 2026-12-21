@@ -27,6 +27,7 @@ import com.whxinna.kmp.model.WhxinnaApiException
 import com.whxinna.kmp.model.WhxinnaSession
 import com.whxinna.kmp.model.WithholdStatusInfo
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -51,6 +52,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class WhxinnaApi(
     private val httpClient: HttpClient = defaultHttpClient(),
@@ -415,6 +418,7 @@ class WhxinnaApi(
     suspend fun getDeviceById(deviceId: String): DeviceInfo {
         val data = requestProject(
             path = "/webapi/v1/device/get_by_id",
+            water = true,
             params = mapOf("id" to deviceId)
         )
         val obj = data as? JsonObject ?: JsonObject(emptyMap())
@@ -424,6 +428,7 @@ class WhxinnaApi(
     suspend fun getDeviceByMac(mac: String): DeviceInfo {
         val data = requestProject(
             path = "/webapi/v1/device/get_by_mac",
+            water = true,
             params = mapOf("mac" to mac)
         )
         val obj = data as? JsonObject ?: JsonObject(emptyMap())
@@ -447,10 +452,10 @@ class WhxinnaApi(
     suspend fun getDeviceChargeRule(deviceId: String, staffGroupId: String = ""): ChargeRuleInfo {
         val params = linkedMapOf<String, Any?>("device_id" to deviceId)
         if (staffGroupId.isNotBlank()) params["staff_groupid"] = staffGroupId
-        val data = requestProject("/webapi/v1/device_chargerule/get", params)
+        val data = requestProject("/webapi/v1/device_chargerule/get", params, water = true)
         val obj = when (data) {
             is JsonObject -> data
-            is JsonArray -> data.firstOrNull() as? JsonObject ?: JsonObject(emptyMap())
+            is JsonArray -> data.singleOrNull() as? JsonObject ?: JsonObject(emptyMap())
             else -> JsonObject(emptyMap())
         }
         return parseChargeRule(obj, deviceId)
@@ -475,21 +480,8 @@ class WhxinnaApi(
     ): List<ConsumeOrder> {
         val params = linkedMapOf<String, Any?>()
         if (netTypeJson.isNotBlank()) params["net_type"] = netTypeJson
-        val data = requestProject("/webapi/v1/consume/get_staff_consumeing", params)
-        return when (data) {
-            is JsonArray -> data.mapNotNull { (it as? JsonObject)?.let { o -> parseConsumeOrder(o) } }
-            is JsonObject -> {
-                val arr = extractArray(data, "rows", "list", "orders")
-                if (arr.isNotEmpty()) {
-                    arr.mapNotNull { (it as? JsonObject)?.let { o -> parseConsumeOrder(o) } }
-                } else if (data.str("order_id", "id", "bill_id").isNotBlank()) {
-                    listOf(parseConsumeOrder(data))
-                } else {
-                    emptyList()
-                }
-            }
-            else -> emptyList()
-        }
+        val data = requestProject("/webapi/v1/consume/get_staff_consumeing", params, water = true)
+        return orderRows(data).map { parseConsumeOrder(it) }
     }
 
     /**
@@ -512,7 +504,7 @@ class WhxinnaApi(
         val effectiveStaffId = staffId.ifBlank { session?.userInfo?.effectiveStaffId.orEmpty() }
         if (effectiveStaffId.isNotBlank()) params["staff_id"] = effectiveStaffId
         params.putAll(extraParams)
-        val data = requestProject("/webapi/v1/device/collect_gprs_device_status", params)
+        val data = requestProject("/webapi/v1/device/collect_gprs_device_status", params, water = true)
         val obj = data as? JsonObject ?: JsonObject(emptyMap())
         return parseDeviceInfo(obj)
     }
@@ -523,7 +515,7 @@ class WhxinnaApi(
      * the server returns a minimal payload before the full record is polled.
      */
     suspend fun createConsumeOrder(params: Map<String, Any?>): ConsumeOrder {
-        val data = requestProject("/webapi/v1/consume/create_order", params)
+        val data = requestProject("/webapi/v1/consume/create_order", params, water = true)
         val obj = data as? JsonObject ?: JsonObject(emptyMap())
         val fallbackDeviceId = params["device_id"]?.toString().orEmpty()
         val fallbackNetType = params["net_type"]?.toString()?.toIntOrNull() ?: 0
@@ -544,13 +536,14 @@ class WhxinnaApi(
     ): ConsumeOrder {
         val data = requestProject(
             path = "/webapi/v1/staff/get_bill_detail_by_id",
+            water = true,
             params = mapOf(
                 "bill_id" to billId,
                 "use_type" to useType
             )
         )
         val obj = data as? JsonObject ?: JsonObject(emptyMap())
-        return parseConsumeOrder(obj, fallbackOrderId = billId)
+        return parseConsumeOrder(obj)
     }
 
     /**
@@ -567,6 +560,7 @@ class WhxinnaApi(
     suspend fun remoteEndConsumeOrder(orderId: String, deviceId: String): ConsumeOrder {
         val data = requestProject(
             path = "/webapi/v1/consume/remote_end_order",
+            water = true,
             params = mapOf(
                 "order_id" to orderId,
                 "device_id" to deviceId
@@ -636,10 +630,21 @@ class WhxinnaApi(
         if (effectiveStaffId.isNotBlank()) params["staff_id"] = effectiveStaffId
         if (deviceId.isNotBlank()) params["device_id"] = deviceId
         if (consumeType.isNotBlank()) params["consume_type"] = consumeType
-        val data = requestProject("/webapi/v1/staff/query_pay_method", params)
+        val data = requestProject("/webapi/v1/staff/query_pay_method", params, water = deviceId.isNotEmpty())
         val arr = extractArray(data, "pay_methods", "rows", "list", "methods")
+        if (deviceId.isNotEmpty() && arr.count {
+                (it as? JsonObject)?.str("name", "pay_channel_name") == "balance"
+            } != 1) return emptyList()
         return arr.flatMap { el ->
             val obj = el as? JsonObject ?: return@flatMap emptyList()
+            if (deviceId.isNotEmpty()) {
+                check(obj.str("device_id").let { it.isEmpty() || it == deviceId })
+                check(obj.str("consume_type").let { it.isEmpty() || it == consumeType })
+                if (obj.str("name", "pay_channel_name") == "balance") {
+                    val balance = obj.bathBalance() ?: return@flatMap emptyList()
+                    return@flatMap parsePayMethodItems(obj).map { it.copy(balanceFen = balance) }
+                }
+            }
             parsePayMethodItems(obj)
         }
     }
@@ -707,21 +712,8 @@ class WhxinnaApi(
     suspend fun queryPendingOrders(orderStatus: String = "need_pay"): List<PendingOrderInfo> {
         val params = linkedMapOf<String, Any?>()
         if (orderStatus.isNotBlank()) params["order_status"] = orderStatus
-        val data = requestProject("/webapi/v1/staff/query_pending_order", params)
-        return when (data) {
-            is JsonArray -> data.mapNotNull { (it as? JsonObject)?.let(::parsePendingOrder) }
-            is JsonObject -> {
-                val arr = extractArray(data, "rows", "list", "orders")
-                if (arr.isNotEmpty()) {
-                    arr.mapNotNull { (it as? JsonObject)?.let(::parsePendingOrder) }
-                } else if (data.str("order_id", "id").isNotBlank()) {
-                    listOf(parsePendingOrder(data))
-                } else {
-                    emptyList()
-                }
-            }
-            else -> emptyList()
-        }
+        val data = requestProject("/webapi/v1/staff/query_pending_order", params, water = true)
+        return orderRows(data).map(::parsePendingOrder)
     }
 
     /** `GET /webapi/v1/consume/continue_pay` (`ht.immediatePaymentOrder`, `index.C1_YE8mt.js`) */
@@ -779,9 +771,8 @@ class WhxinnaApi(
         )
         val effectiveStaffId = staffId.ifBlank { session?.userInfo?.effectiveStaffId.orEmpty() }
         if (effectiveStaffId.isNotBlank()) params["staff_id"] = effectiveStaffId
-        val data = requestProject("/webapi/v1/consume/list_record_by_staffid", params)
-        val arr = extractArray(data, "rows", "list", "records")
-        return arr.mapNotNull { (it as? JsonObject)?.let { o -> parseConsumeOrder(o) } }
+        val data = requestProject("/webapi/v1/consume/list_record_by_staffid", params, water = true)
+        return orderRows(data, "records").map { parseConsumeOrder(it) }
     }
 
     /** `GET /webapi/v1/staff/card/list` (`ht.queryStaffCardList`, `index.D96Vt7kO.js`) */
@@ -995,7 +986,8 @@ class WhxinnaApi(
 
     private suspend fun requestProject(
         path: String,
-        params: Map<String, Any?>
+        params: Map<String, Any?>,
+        water: Boolean = false,
     ): JsonElement {
         val activeSession = session
             ?: throw WhxinnaApiException(
@@ -1011,6 +1003,12 @@ class WhxinnaApi(
             )
         }
         val secretKey = activeSession.projectInfo.effectiveSecretKey
+        if (water) {
+            val origin = java.net.URI(baseUrl)
+            check(origin.scheme == "https" && !origin.host.isNullOrBlank() && origin.rawUserInfo == null &&
+                origin.rawQuery == null && origin.rawFragment == null && secretKey.isNotBlank() &&
+                activeSession.isLoggedIn && activeSession.userInfo.id.isNotBlank())
+        }
 
         val merged = linkedMapOf<String, Any?>()
         merged.putAll(params)
@@ -1035,13 +1033,19 @@ class WhxinnaApi(
             contentType(ContentType.Application.Json)
             signedParams.forEach { (k, v) -> parameter(k, v) }
         }
-        return parseEnvelope(path, response, verifySignSecret = secretKey.ifBlank { null })
+        val data = parseEnvelope(path, response, verifySignSecret = secretKey.ifBlank { null }, strict = water)
+        if (water) {
+            check(activeSession === session)
+            data.checkBathScope(activeSession)
+        }
+        return data
     }
 
     private suspend fun parseEnvelope(
         path: String,
         response: HttpResponse,
-        verifySignSecret: String?
+        verifySignSecret: String?,
+        strict: Boolean = false,
     ): JsonElement {
         val statusCode = response.status.value
         val rawBody = response.bodyAsText()
@@ -1064,8 +1068,9 @@ class WhxinnaApi(
         }
 
         val envelope = try {
-            sharedJson.parseToJsonElement(rawBody).jsonObject
+            (if (strict) Json else sharedJson).parseToJsonElement(rawBody).jsonObject
         } catch (_: Exception) {
+            check(!strict)
             return JsonPrimitive(rawBody)
         }
 
@@ -1102,6 +1107,7 @@ class WhxinnaApi(
             )
         }
 
+        if (strict) check(result == true && "data" in envelope)
         val dataElement = envelope["data"] ?: return JsonObject(emptyMap())
         val decoded = if (dataElement is JsonPrimitive && dataElement.isString) {
             val content = dataElement.content
@@ -1199,17 +1205,21 @@ class WhxinnaApi(
         floorName = obj.str("floor_name"),
         roomName = obj.str("room_name"),
         waterSupplyTime = obj.str("water_supply_time"),
-        groupId = obj.int("group_id")
+        groupId = obj.int("group_id"),
+        consumeType = obj.str("consume_type", "type"),
+        projectConfirmed = obj.str("project_id", "pid", "appid").isNotBlank(),
+        statusConfirmed = listOf("status", "consume_status", "repair_status", "appointment_status")
+            .all { (obj[it] as? JsonPrimitive)?.intOrNull != null },
     )
 
     private fun parseChargeRule(obj: JsonObject, fallbackDeviceId: String): ChargeRuleInfo = ChargeRuleInfo(
         id = obj.str("id", "rule_id"),
         deviceId = obj.str("device_id").ifBlank { fallbackDeviceId },
         ruleName = obj.str("rule_name", "name").ifBlank { "标准计费" },
-        unitPriceFen = obj.int("unit_price_fen", "unit_price", "price"),
-        preDeductFen = obj.int("pre_deduct_fen", "pre_deduct", "freeze_money"),
-        minBalanceFen = obj.int("min_balance_fen", "min_balance"),
-        billingUnit = obj.str("billing_unit", "unit").ifBlank { "元/升" },
+        unitPriceFen = obj.ruleFen("unit_price_fen", "unit_price", "price"),
+        preDeductFen = obj.ruleFen("pre_deduct_fen", "pre_deduct", "freeze_money"),
+        minBalanceFen = obj.ruleFen("min_balance_fen", "min_balance"),
+        billingUnit = obj.str("billing_unit", "unit"),
         description = obj.str("description", "remark")
     )
 
@@ -1245,6 +1255,9 @@ class WhxinnaApi(
             status = obj.str("status", "order_status"),
             netType = obj.int("net_type").let { if (it != 0) it else fallbackNetType },
             payChannel = obj.int("pay_channel"),
+            reportedPayFen = obj.explicitFen("pay_money_fen", "pay_money", "consume_money"),
+            reportedType = obj.str("consume_type", "type"),
+            reportedChannel = obj.str("pay_channel", "pay_channel_name"),
             payMoneyFen = payMoney,
             amountFen = payMoney,
             durationSeconds = obj.int("duration_seconds", "duration", "use_time"),
@@ -1563,8 +1576,30 @@ class WhxinnaApi(
             coerceInputValues = true
         }
 
-        fun defaultHttpClient(): HttpClient = HttpClient {
+        fun defaultHttpClient(): HttpClient = HttpClient(OkHttp) {
             followRedirects = false
+            engine {
+                config {
+                    retryOnConnectionFailure(false)
+                    followRedirects(false)
+                    followSslRedirects(false)
+                    // The service uses GET even for state changes. Guard at the network layer
+                    // as OkHttp may follow up a 503 with Retry-After: 0 on a repeatable GET.
+                    addInterceptor { chain ->
+                        val request = chain.request()
+                        val guarded = request.newBuilder()
+                            .tag(AtomicBoolean::class.java, AtomicBoolean()).build()
+                        chain.proceed(guarded)
+                    }
+                    addNetworkInterceptor { chain ->
+                        val request = chain.request()
+                        if (request.tag(AtomicBoolean::class.java)?.compareAndSet(false, true) != true) {
+                            throw IOException("请求结果待核对")
+                        }
+                        chain.proceed(request)
+                    }
+                }
+            }
             install(ContentNegotiation) {
                 json(sharedJson)
             }

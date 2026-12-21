@@ -7,13 +7,19 @@ plugins {
 val campusUiTests = providers.gradleProperty("campusUiTests").orNull == "true"
 
 // The endpoint itself is provisioned on the phone, never compiled into the APK.
-val relayDigest = providers.environmentVariable("USST_RELAY_DIGEST").orNull.orEmpty()
+// 本地交接构建无需查询任何私有配置。正式构建仍可注入校外配置摘要。
+val unsignedCampusBeta = providers.gradleProperty("unsignedCampusBeta").orNull == "true"
+val includeRelayDigest = !unsignedCampusBeta || providers.gradleProperty("includeCampusRelayDigest").orNull == "true"
+val relayDigest = if (includeRelayDigest) providers.environmentVariable("USST_RELAY_DIGEST").orNull.orEmpty() else ""
 require(relayDigest.isEmpty() || relayDigest.matches(Regex("[0-9a-f]{64}")))
+if (unsignedCampusBeta && includeRelayDigest) require(relayDigest.isNotEmpty()) { "Missing relay profile digest" }
 
 // Release credentials must be provisioned outside the checkout, never inferred from nearby files.
-fun signingValue(env: String, property: String): String? =
-    providers.environmentVariable(env).orNull?.takeIf { it.isNotBlank() }
+fun signingValue(env: String, property: String): String? {
+    if (unsignedCampusBeta) return null
+    return providers.environmentVariable(env).orNull?.takeIf { it.isNotBlank() }
         ?: providers.gradleProperty("tronclass.$property").orNull?.takeIf { it.isNotBlank() }
+}
 
 val releaseKeystore = signingValue("TRONCLASS_KEYSTORE", "keystore")?.let { rootProject.file(it) }
 val releaseStorePassword = signingValue("TRONCLASS_STORE_PASSWORD", "storePassword")
@@ -32,8 +38,8 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 313
-        versionName = "3.0.1"
+        versionCode = 316
+        versionName = "3.0.3"
         buildConfigField("String", "USST_RELAY_DIGEST", "\"\"")
 
         ndk {
@@ -92,6 +98,17 @@ android {
     packaging.resources.excludes += "META-INF/INDEX.LIST"
     packaging.resources.excludes += "META-INF/services/reactor.blockhound.integration.BlockHoundIntegration"
 
+    // 可选协议联调只连接由测试进程启动的临时 Python 回环服务。
+    if (providers.gradleProperty("noticeInterop").orNull == "true") {
+        sourceSets.getByName("test").kotlin.directories.add("src/noticeTest/java")
+        testOptions.unitTests.all {
+            it.systemProperty("notice.fixture", rootProject.file("deploy/notices/android_fixture.py").absolutePath)
+            it.systemProperty("notice.python", rootProject.file(
+                if (File.separatorChar == '\\') "build/notice-venv/Scripts/python.exe" else "build/notice-venv/bin/python"
+            ).absolutePath)
+        }
+    }
+
     if (campusUiTests) {
         sourceSets.getByName("test").kotlin.directories.add("src/campusTest/java")
         testOptions.unitTests.isIncludeAndroidResources = true
@@ -139,6 +156,7 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
 
     implementation("com.google.code.gson:gson:2.15.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
