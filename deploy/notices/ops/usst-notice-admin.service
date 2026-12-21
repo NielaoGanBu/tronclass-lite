@@ -1,0 +1,37 @@
+[Unit]
+Description=USST notices private editor
+After=network.target
+
+[Service]
+Type=simple
+User=usst-notice-admin
+Group=usst-notice-feed
+WorkingDirectory=/opt/usst-notices
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=NOTICE_DATA_DIR=/var/lib/usst-notices
+EnvironmentFile=/etc/usst-notices/admin.env
+ExecStart=/opt/usst-notices/venv/bin/python -B /opt/usst-notices/admin.py
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadWritePaths=/var/lib/usst-notices/private /var/lib/usst-notices/public
+
+[Install]
+WantedBy=multi-user.target

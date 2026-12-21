@@ -1,0 +1,39 @@
+[Unit]
+Description=USST notices read-only public feed
+After=network.target usst-notice-admin.service
+
+[Service]
+Type=simple
+User=usst-notice-reader
+Group=usst-notice-feed
+WorkingDirectory=/opt/usst-notices
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=NOTICE_DATA_DIR=/var/lib/usst-notices
+Environment=NOTICE_FEED_PORT=18766
+ExecStart=/opt/usst-notices/venv/bin/python -B /opt/usst-notices/reader.py
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=/var/lib/usst-notices/private /etc/usst-notices
+ReadOnlyPaths=/var/lib/usst-notices/public
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

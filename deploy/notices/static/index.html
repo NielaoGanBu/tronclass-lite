@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>通知管理 · 上理助手</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="mark" viewBox="16 16 76 76">
+    <rect x="16" y="16" width="76" height="76" rx="18" fill="#164BCE"/>
+    <path fill="#FFFFFF" fill-rule="evenodd" d="M52.4,28.9Q54,27.5 55.6,28.9L65.5,37.6Q67.2,39.4 64.7,39.4H63.5V52.4C60,54.2 56.9,56.4 54,59.3C51.1,56.4 48,54.2 44.5,52.4V39.4H43.3Q40.8,39.4 42.5,37.6ZM54,37.4A6.1,6.1 0,1 0,54,49.6A6.1,6.1 0,1 0,54,37.4Z"/>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M52.9,40.2A1.1,1.1 0,0 1,55.1,40.2V42.9L57.2,44.1A1.1,1.1 0,0 1,56.1,46L53.4,44.4Q52.9,44.1 52.9,43.5Z"/>
+<path fill="#8EF4E2" fill-rule="evenodd" d="M29,50Q29,47.8 31.5,48.2C40.2,49.8 47.7,54.4 52.4,61.8V71.4C46.9,66.3 39.6,63.1 31.2,62.1Q29,61.8 29,59.6Z"/>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M79,50Q79,47.8 76.5,48.2C67.8,49.8 60.3,54.4 55.6,61.8V71.4C61.1,66.3 68.4,63.1 76.8,62.1Q79,61.8 79,59.6Z"/>
+<path fill="#A7DCFF" fill-rule="evenodd" d="M29,66.6Q29,64.7 31.1,65C40.1,66 47.9,69.7 54,75.4C60.1,69.7 67.9,66 76.9,65Q79,64.7 79,66.6V68.2Q79,69.8 77.4,70C69,71.1 62,74 56.3,78.7Q54,80.6 51.7,78.7C46,74 39,71.1 30.6,70Q29,69.8 29,68.2Z"/>
+<path fill="#FFDA79" fill-rule="evenodd" d="M74,31Q74.5,31 74.8,31.8C75.7,34.9 76.7,36 79.5,36.7Q80.9,37.2 79.5,37.7C76.7,38.4 75.7,39.5 74.8,42.6Q74,44.4 73.2,42.6C72.3,39.5 71.3,38.4 68.5,37.7Q67.1,37.2 68.5,36.7C71.3,36 72.3,34.9 73.2,31.8Q73.5,31 74,31Z"/>
+  </symbol>
+</svg>
+<header class="bar">
+  <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg><strong>上理助手</strong><span>通知管理</span></div>
+  <nav id="admin-tools" hidden>
+    <button id="toggle-history" class="quiet">草稿与历史</button>
+    <button id="refresh" class="quiet">刷新</button>
+    <button id="logout" class="quiet">退出登录</button>
+  </nav>
+</header>
+<div id="status" role="status" aria-live="polite">正在检查登录状态…</div>
+<main id="access" hidden>
+  <form id="login">
+    <svg class="large-mark" aria-hidden="true"><use href="#mark"/></svg>
+    <h1>登录通知管理</h1>
+    <p>使用独立管理口令进入工作台。请勿输入学校账号或密码。</p>
+    <label for="password">管理口令</label>
+    <input id="password" name="password" autocomplete="current-password" type="password" required maxlength="256">
+    <button class="primary" type="submit">登录</button>
+  </form>
+</main>
+<main id="workspace" hidden>
+  <aside id="history" aria-label="草稿与历史">
+    <div class="row"><h2>通知记录</h2><button class="primary" id="create">新建通知</button></div>
+    <input id="search" type="search" aria-label="在本页记录中搜索" placeholder="搜索本页标题或正文">
+    <div class="filters" role="group" aria-label="按状态筛选">
+      <button data-filter="all" aria-pressed="true">全部</button>
+      <button data-filter="draft">草稿</button>
+      <button data-filter="published">生效中</button>
+      <button data-filter="ended">已结束</button>
+    </div>
+    <div id="records"></div>
+    <div class="row pager">
+      <button id="previous" class="quiet">上一页</button>
+      <span id="page-info"></span>
+      <button id="next" class="quiet">下一页</button>
+    </div>
+  </aside>
+  <article id="editor">
+    <div class="row heading">
+      <h1 id="editor-title" tabindex="-1">新建通知</h1>
+      <span id="save-state" aria-live="polite">未保存</span>
+    </div>
+    <form id="compose">
+      <fieldset id="fields">
+        <div class="row"><label for="title">通知标题</label><small id="title-count"></small></div>
+        <input id="title" maxlength="60" required placeholder="用一句话说明本次通知">
+        <div class="row"><label for="body">正文</label><small id="body-count"></small></div>
+        <textarea id="body" rows="7" maxlength="1800" required placeholder="说明时间、受影响的功能，以及用户需要做什么。支持换行。"></textarea>
+        <label for="url">详情链接 <small>选填</small></label>
+        <input id="url" type="url" maxlength="512" placeholder="https://" aria-describedby="link-policy" spellcheck="false">
+        <p class="hint" id="link-policy">仅允许作者博客、作品集及上理本科生院的 HTTPS 链接。</p>
+        <label for="expires">到期时间 <small>北京时间</small></label>
+        <div class="dates">
+          <input id="expires" type="datetime-local" required step="60">
+          <button type="button" data-days="1">明天</button>
+          <button type="button" data-days="7">7 天后</button>
+        </div>
+        <p class="hint">最长 30 天。到期后从公开列表移除，管理端保留记录。</p>
+      </fieldset>
+      <section id="preview" aria-labelledby="preview-title">
+        <h2 id="preview-title">手机预览</h2>
+        <div class="sample">
+          <div class="preview-brand"><svg aria-hidden="true"><use href="#mark"/></svg>上理助手<span>应用通知</span></div>
+          <h3 id="sample-title"></h3>
+          <p id="sample-body"></p>
+          <p id="sample-link" class="link-text" hidden></p>
+        </div>
+        <dl>
+          <dt>接收范围</dt><dd>已订阅的应用用户</dd>
+          <dt>到期时间</dt><dd id="sample-expiry"></dd>
+        </dl>
+        <p class="hint">前台可实时更新，后台由系统安排补取。消息是否弹出取决于用户设置。</p>
+      </section>
+      <div class="actions">
+        <button type="button" id="trial">生成测试码</button>
+        <button type="submit" id="save">保存草稿</button>
+        <button type="button" id="publish" class="primary">预览并发布</button>
+        <button type="button" id="clone" hidden>复制为新草稿</button>
+        <button type="button" id="withdraw" class="danger" hidden>撤回通知</button>
+      </div>
+    </form>
+  </article>
+</main>
+<dialog id="review" aria-labelledby="review-title">
+  <h2 id="review-title"></h2>
+  <p id="review-note"></p>
+  <div class="proof">
+    <h3 id="review-headline"></h3>
+    <p id="review-body"></p>
+    <p id="review-link" class="link-text"></p>
+    <p id="review-expiry"></p>
+  </div>
+  <label class="agree"><input type="checkbox" id="ack"><span id="review-label"></span></label>
+  <p class="dialog-error" id="review-error" role="alert"></p>
+  <div class="dialog-actions">
+    <button class="close" autofocus>取消</button>
+    <button id="commit" class="primary" disabled>确认发布</button>
+  </div>
+</dialog>
+<dialog id="test" aria-labelledby="test-title">
+  <h2 id="test-title">单机测试</h2>
+  <p>在测试手机中进入「设置 → 消息中心 → 输入测试码」。只有输入此码的客户端能读取本次样稿，不会群发。</p>
+  <output id="test-code"></output>
+  <p id="test-expiry"></p>
+  <div class="dialog-actions"><button class="close">关闭</button><button id="copy" class="primary">复制测试码</button></div>
+</dialog>
+</body>
+</html>
