@@ -31,11 +31,19 @@ internal data class NoticeInbox(
     val syncedAt: Long = 0,
     val items: List<AppNotice> = emptyList(),
     val unread: Set<Long> = emptySet(),
+    val muted: Set<Long> = emptySet(),
 ) {
+    fun popup(now: Long, after: Long = 0L): AppNotice? = if (!subscribed) null else items.firstOrNull {
+        it.id > after && !it.trial && it.id in unread && it.id !in muted && it.available(now)
+    }
+
+    fun mute(id: Long) = if (id > 0 && id in unread) copy(muted = muted + id) else this
+
     fun compact(now: Long): NoticeInbox {
         val active = items.filter { it.available(now) }
-        return if (active.size == items.size) this
-            else copy(items = active, unread = unread intersect active.map { it.id }.toSet())
+        if (active.size == items.size) return this
+        val ids = active.mapTo(mutableSetOf()) { it.id }
+        return copy(items = active, unread = unread intersect ids, muted = muted intersect ids)
     }
 
     fun markRead(id: Long) = copy(unread = unread - id)
@@ -51,6 +59,7 @@ internal data class NoticeInbox(
         return copy(
             revision = snapshot.revision, syncedAt = now, items = keep,
             unread = (unread + fresh) intersect keep.map { it.id }.toSet(),
+            muted = muted intersect publicItems.map { it.id }.toSet(),
         )
     }
 
@@ -145,6 +154,7 @@ internal object NoticeCodec {
                 addProperty("publishedAtMs", entry.publishedAtMs)
                 addProperty("expiresAtMs", entry.expiresAtMs)
                 addProperty("unread", entry.id in box.unread)
+                if (entry.id in box.muted) addProperty("muted", true)
             })
         })
     }.toString()
@@ -155,6 +165,8 @@ internal object NoticeCodec {
         require(rows.size() <= MAX_ITEMS + 1)
         val items = rows.map(::item)
         val unread = rows.filter { it.asJsonObject.get("unread").asBoolean }.mapTo(mutableSetOf()) { it.asJsonObject.long("id") }
-        NoticeInbox(true, getAsJsonPrimitive("alerts").asBoolean, long("revision"), long("synced"), items, unread)
+        val muted = rows.filter { it.asJsonObject.get("muted")?.asBoolean == true }
+            .mapTo(mutableSetOf()) { it.asJsonObject.long("id") }
+        NoticeInbox(true, getAsJsonPrimitive("alerts").asBoolean, long("revision"), long("synced"), items, unread, muted)
     }
 }

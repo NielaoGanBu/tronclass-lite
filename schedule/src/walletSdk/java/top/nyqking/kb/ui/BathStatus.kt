@@ -63,14 +63,16 @@ private fun BathUse.feeText(): String {
 internal fun BathSummary(state: BathState) {
     val c = LocalKbColors.current
     val use = state.use
-    if (use == null && state.problem == null) return
+    // Device lookup and connectivity errors belong to the scanner, not the wallet.
+    if (use == null && state.problem != BathProblem.STORAGE) return
     Surface(
         Modifier.fillMaxWidth().padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(14.dp), color = if (use?.terminal == true) c.accentSoft else c.mustSoft,
     ) {
         val text = when {
-            use == null -> "用水状态未核实，请在洗浴页重新核对"
-            state.problem != null -> "用水状态待核对，可能仍在计费"
+            use == null -> BathProblem.STORAGE.hint()
+            use.stage == BathStage.OTHER -> BathProblem.OTHER_ORDER.hint()
+            !use.terminal && state.problem != null -> "用水状态待核对，可能仍在计费"
             else -> "${use.title()}  ·  ${use.feeText()}"
         }
         Text(text, Modifier.padding(12.dp), color = if (use?.terminal == true) c.accent else c.mustInk,

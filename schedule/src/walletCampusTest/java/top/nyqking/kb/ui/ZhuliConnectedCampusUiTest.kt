@@ -401,6 +401,17 @@ class ZhuliConnectedCampusUiTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xhdpi")
+    fun longBalanceAndRefreshRemainVisibleWithLargeText() {
+        provider.amount = 1234567
+        provider.connect()
+        render(dark = true, fontScale = 1.4f)
+        await("12345.67 元")
+        ui.onNodeWithText("12345.67 元").assertIsDisplayed()
+        ui.onNodeWithText("刷新余额").assertIsDisplayed()
+        capture("large-balance")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-xhdpi")
     fun smallDarkScreenSupportsReselectionAndSwitchingOffBeforeConfirm() {
         provider.connect()
         render(dark = true, fontScale = 1.25f)

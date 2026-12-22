@@ -67,6 +67,33 @@ class DormCampusIntegrationTest {
     private suspend fun query(fake: Fake, account: String = profile, username: String = student) =
         CampusSession.refreshDorm(app, account, username, afterWebLogin = true, transport = fake)
 
+    @Test fun directAndRelayShareOnlyTheVerifiedOwnersSchoolSession() = runBlocking {
+        val endpoint = checkNotNull(DormEndpoint.parse("relay.example.org", "9443", "8.8.8.8"))
+        var cookie = ""
+        val seen = mutableListOf<String>()
+        val transport = object : UsstPortal.Transport {
+            override fun getCookies(url: String) = cookie
+            override fun setCookie(url: String, value: String) { cookie = value }
+            override fun send(url: String, body: String?, cookies: String): UsstPortal.Response {
+                assertEquals(UsstPortal.DORM_FEES, url)
+                seen += cookies
+                return UsstPortal.Response(200, null, success(), listOf("session=synthetic"), "application/json")
+            }
+        }
+        suspend fun read(network: DormNetwork) =
+            CampusSession.refreshDorm(app, profile, student, false, transport, network)
+        assertTrue(read(DormNetwork.Direct) is DormResult.Updated)
+        assertTrue(read(DormNetwork.Automatic(endpoint, profile)) is DormResult.Updated)
+        assertTrue(read(DormNetwork.Private(endpoint, "demo")) is DormResult.Updated)
+        assertEquals(DormResult.Failed(DormProblem.INVALID_NETWORK), read(DormNetwork.Automatic(endpoint, "other")))
+        assertEquals(listOf("", "session=synthetic", "session=synthetic"), seen)
+        assertFalse(prefs.all.values.any { it.toString().contains("session=synthetic") })
+        assertFalse(Backup.exportJson(app).contains("session=synthetic"))
+        CampusSession.clearBrowserSession(app)
+        assertEquals(DormResult.Failed(DormProblem.VERIFY_STUDENT), read(DormNetwork.Direct))
+        assertEquals(3, seen.size)
+    }
+
     @Test fun privateRouteAndWalletAreScopedByAccountAndNeverPartOfTheBackup() {
         val first = checkNotNull(DormEndpoint.parse("relay.example.org", "9443", "8.8.8.8"))
         val changed = checkNotNull(DormEndpoint.parse("relay.example.org", "9443", "8.8.4.4"))

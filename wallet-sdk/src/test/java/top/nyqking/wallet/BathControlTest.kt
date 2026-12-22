@@ -12,6 +12,40 @@ import org.junit.Test
 import java.io.IOException
 
 class BathControlTest {
+    @Test fun passiveChecksCannotManufactureAStartOrStop() = bathTest {
+        inspect()
+        control.leave()
+        hook = { throw IOException() }
+        control.checkOrder()
+        assertNull(state.use)
+        assertNull(state.problem)
+        control.checkOrder(manual = true)
+        assertNotNull(state.problem)
+        hook = {}
+        for (rows in listOf("[]", "[${record("finished")}]", "[${record("cancelled")}]", "[${record("refund")}]")) {
+            active = rows
+            control.checkOrder()
+            assertNull(state.use)
+            assertNull(state.problem)
+            assertTrue(data.isEmpty())
+        }
+        assertEquals(0, starts)
+        assertEquals(0, ends)
+    }
+
+    @Test fun failedPassiveLookupWithARealMarkerPreservesBillingProtection() = bathTest {
+        create = "{}"
+        begin()
+        hook = { throw IOException() }
+        val next = restored()
+        next.checkOrder()
+        assertEquals(BathStage.START_UNKNOWN, next.state.value.use?.stage)
+        assertNotNull(next.state.value.problem)
+        assertTrue(data.isNotEmpty())
+        assertEquals(1, starts)
+        assertEquals(0, ends)
+    }
+
     @Test fun scanningOnlyReadsAuthorisedProjectAndQuotesLiveBalance() = bathTest {
         val preview = inspect()
         assertEquals(deviceId, preview.device.id)

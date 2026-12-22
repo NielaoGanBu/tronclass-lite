@@ -113,6 +113,23 @@ class SchoolSessionTest {
         }
     }
 
+    @Test fun realNameUsesVerifiedIdentityAndRejectsStudentNumbersAndStaleNames() {
+        val marker = "<div data-id='123' id='userId'>"
+        fun parse(extra: String) = SchoolSession.profile(marker + extra, 123)
+        val student = parse("<input value='2026000123' id='userName'><span class='top user-name'>林一凡</span>")
+        assertEquals("林一凡同学", SchoolSession.salutation(student, 123, null))
+        assertEquals("同学", SchoolSession.salutation(student, 124, "林一凡"))
+        assertEquals("同学", SchoolSession.salutation(null, 0, "林一凡"))
+        assertEquals("陈小雨同学", SchoolSession.salutation(student, 123, "陈小雨"))
+        assertEquals("李小明", parse("<input id='userName' value='Student'><input value='李小明同学' id='realName'>").name)
+        assertEquals("王小华", parse("<span class='user-name'>王小华（2026000123）</span>").name)
+        assertEquals("同学", parse("<script><input id='userName' value='他人姓名'></script>").name)
+        for (value in listOf("user", "学生", "202500003", "A123456", "name@example.org", "null", "同学")) {
+            assertEquals("同学", parse("<input id='userName' value='$value'>").name)
+        }
+        assertThrows(ApiException::class.java) { parse("<div id='userId' data-id='456'>") }
+    }
+
     @Test
     fun profileMustIndependentlyConfirmTheExpectedAccount() {
         val profile = "<div id='userId' data-id='123'></div><input id='userName' value='Test'>"

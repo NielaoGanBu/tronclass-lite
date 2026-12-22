@@ -22,7 +22,7 @@ import kotlin.math.sin
 
 enum class MenuGlyph {
     REFRESH, HOLIDAY, EXPORT, BELL, TILE, UPDATE, DEMO, LOGOUT, EXAM, TASK, SHARE, COMPARE,
-    ADD_COURSE, GRADES, FREE_ROOM, APPEARANCE, BACKUP, POWER, WATER,
+    ADD_COURSE, GRADES, FREE_ROOM, APPEARANCE, BACKUP, POWER, WATER, SCAN,
 }
 
 /** 设置与工具页共用的线条图标 */
@@ -40,6 +40,13 @@ internal fun MenuIcon(glyph: MenuGlyph, color: Color, size: Dp = 17.dp) {
             drawLine(color, p(x1, y1), p(x2, y2), strokeWidth = stroke.width, cap = StrokeCap.Round)
 
         when (glyph) {
+            MenuGlyph.SCAN -> {
+                for (x in listOf(3f, 21f)) for (y in listOf(3f, 21f)) {
+                    line(x, y, if (x < 12) 8f else 16f, y)
+                    line(x, y, x, if (y < 12) 8f else 16f)
+                }
+                line(5f, 12f, 19f, 12f)
+            }
             MenuGlyph.WATER -> {
                 val drop = Path().apply {
                     moveTo(12f * s, 2.5f * s)

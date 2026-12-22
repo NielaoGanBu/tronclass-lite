@@ -153,15 +153,24 @@ internal object DormElectricity {
             signIn
         }
         return try {
-            if (afterWebLogin && dormCallback != null) portal.finishDormLogin(dormCallback)
+            if (afterWebLogin) {
+                portal.flushCookies()
+                if (dormCallback != null) portal.finishDormLogin(dormCallback)
+            }
             var result = fetch()
             if (result == signIn && !afterWebLogin) {
-                portal.resume(UsstPortal.Service.DORM)
+                val reachedCas = portal.resumeDorm()
                 result = fetch()
+                if (result == signIn && !reachedCas && portal.tryDormCas()) result = fetch()
             } else if (result == signIn) {
                 // WebView 的 onPageFinished 可能早于 Cookie 写入，只补一次只读校验。
                 delay(450)
                 result = fetch()
+            }
+            // Leave domain/path, SameSite, session and expiry semantics to WebView. No second
+            // cookie store, forced expiry extension, ticket persistence or password replay.
+            if (result is DormResult.Updated || result == DormResult.Failed(DormProblem.NO_READINGS)) {
+                portal.flushCookies()
             }
             result
         } catch (e: CancellationException) {
@@ -170,6 +179,10 @@ internal object DormElectricity {
             signIn
         } catch (e: DormAccessFailure) {
             DormResult.Failed(e.problem)
+        } catch (_: javax.net.ssl.SSLException) {
+            DormResult.Failed(DormProblem.SCHOOL_TLS)
+        } catch (e: UsstPortal.HttpFailure) {
+            DormResult.Failed(if (e.status == 429) DormProblem.RATE_LIMITED else DormProblem.INVALID_RESPONSE)
         } catch (_: Exception) {
             DormResult.Failed(DormProblem.UNREACHABLE)
         }

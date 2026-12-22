@@ -27,12 +27,14 @@ internal class UsstPortal(
     interface Transport {
         fun getCookies(url: String): String
         fun setCookie(url: String, value: String)
+        fun flushCookies() {}
         fun send(url: String, body: String?, cookies: String): Response
     }
 
     internal class SchoolHttps(private val tunnel: DormTunnel? = null) : Transport {
         override fun getCookies(url: String) = CookieManager.getInstance().getCookie(url).orEmpty()
         override fun setCookie(url: String, value: String) = CookieManager.getInstance().setCookie(url, value)
+        override fun flushCookies() = CookieManager.getInstance().flush()
 
         override fun send(url: String, body: String?, cookies: String): Response {
             val uri = URI(url)
@@ -92,21 +94,44 @@ internal class UsstPortal(
         val response = transport.send(url, body, transport.getCookies(url))
         ensureCurrent()
         // 正方教务对未认证的 XMLHttpRequest 返回空正文 901。只对教务站执行一次 SSO 恢复。
-        if (response.status == 401 || response.status == 403 ||
+        val expired = response.status == 401 || response.status == 403 ||
             (response.status == 901 && URI(url).host == Service.ACADEMIC.host)
-        ) throw SignInRequired()
-        if (response.status !in 200..399) throw HttpFailure(response.status)
+        if (expired && !dorm) throw SignInRequired()
+        if (!expired && response.status !in 200..399) throw HttpFailure(response.status)
         for (header in response.setCookies) {
             ensureCurrent()
             // 宿舍业务站的 Cookie 不能扩展到学校父域，也不能覆盖教务、畅课或认证站。
             if (dorm && URI(url).host == Service.DORM.host && !dormCookieIsLocal(header)) continue
             transport.setCookie(url, header)
         }
+        // Apply school-issued cookie rotations/deletions before the single dorm SSO attempt.
+        if (expired) throw SignInRequired()
         return response
     }
 
     /** 只让 GET 经过学校 CAS 跳转。遇到登录页或需要脚本时交还给可见的 WebView。 */
-    fun resume(service: Service) = followSchoolLogin(service, service.entry)
+    fun resume(service: Service) { followSchoolLogin(service, service.entry) }
+
+    // A stale dorm homepage can return a generic HTTP 200 shell without ever contacting CAS.
+    // A second entry is allowed only if CAS has not yet been tried and has its own cookies.
+    fun resumeDorm(): Boolean = followSchoolLogin(Service.DORM, Service.DORM.entry)
+
+    fun tryDormCas(): Boolean {
+        ensureCurrent()
+        if (transport.getCookies(DORM_LOGIN).isBlank()) return false
+        followSchoolLogin(Service.DORM, DORM_LOGIN)
+        return true
+    }
+
+    fun flushCookies() {
+        ensureCurrent()
+        try { transport.flushCookies() } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
+            // A WebView storage failure shouldn't discard a verified live reading.
+            ensureCurrent()
+        }
+    }
 
     /** 只接收校方主框架的宿舍回跳，不读取表单，票据仅用于此轮原站 GET。 */
     fun finishDormLogin(callback: String) {
@@ -114,7 +139,7 @@ internal class UsstPortal(
         followSchoolLogin(Service.DORM, callback)
     }
 
-    private fun followSchoolLogin(service: Service, first: String) {
+    private fun followSchoolLogin(service: Service, first: String): Boolean {
         var url = first
         val visited = mutableSetOf<String>()
         var allowHomeReturn = false
@@ -129,7 +154,7 @@ internal class UsstPortal(
                 if (URI(url).host != service.host || URI(url).port == 8600 || isLoginPage(reply.body) ||
                     "login_slogin" in URI(url).path.orEmpty()
                 ) throw SignInRequired()
-                return
+                return visited.any { URI(it).host == "ids6.usst.edu.cn" }
             }
             if (reply.status !in redirects || reply.location.isNullOrBlank()) throw SignInRequired()
             if (service == Service.DORM && URI(url).host == service.host && url != service.entry && reply.setCookies.isNotEmpty()) {

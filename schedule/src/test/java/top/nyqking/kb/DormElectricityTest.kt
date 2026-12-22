@@ -112,6 +112,8 @@ class DormElectricityTest {
     private class Fake(
         val answer: (String) -> UsstPortal.Response,
     ) : UsstPortal.Transport {
+        var flushes = 0
+        override fun flushCookies() { flushes++ }
         val requests = mutableListOf<Pair<String, String>>()
         val jar = mutableMapOf(
             "ids6.usst.edu.cn" to "simulated-cas",
@@ -171,6 +173,46 @@ class DormElectricityTest {
         ), web.requests)
         assertEquals("simulated-classroom", web.jar["1906.usst.edu.cn"])
         assertEquals("simulated-academic", web.jar["jwgl.usst.edu.cn"])
+    }
+
+    @Test fun staleHomeCanReachExistingCasOnceAndThenReuseTheRotatedCookie() = runBlocking {
+        val callback = dorm.entry + "default.aspx?ticket=fixture"
+        var live = false
+        val web = Fake { url ->
+            when (url) {
+                api -> if (live) json(document()) else anonymous
+                dorm.entry -> UsstPortal.Response(200, null, "<html>home</html>")
+                UsstPortal.DORM_LOGIN -> UsstPortal.Response(302, callback, "")
+                callback -> {
+                    live = true
+                    UsstPortal.Response(200, null, "", listOf("fresh=fixture; Secure; HttpOnly"))
+                }
+                else -> error("unexpected hop")
+            }
+        }
+        repeat(2) { assertEquals(parse(document()), DormElectricity.query(UsstPortal(web), student, false) { now }) }
+        assertEquals(listOf(api, dorm.entry, api, UsstPortal.DORM_LOGIN, callback, api, api), web.requests.map { it.first })
+        assertEquals("simulated-cas", web.requests[3].second)
+        assertTrue(web.requests.last().second.startsWith("fresh="))
+        assertEquals(2, web.flushes)
+    }
+
+    @Test fun noCasCookieAndNetworkErrorsNeverReplayAServiceTicket() = runBlocking {
+        val web = Fake { url -> if (url == api) anonymous else UsstPortal.Response(200, null, "<html>home</html>") }
+        web.jar.clear()
+        assertEquals(failed(DormProblem.SIGN_IN), DormElectricity.query(UsstPortal(web), student, false))
+        assertEquals(listOf(api, dorm.entry, api), web.requests.map { it.first })
+        val errors = listOf(
+            DormProblem.SCHOOL_TLS to Fake { throw javax.net.ssl.SSLException("fixture") },
+            DormProblem.RATE_LIMITED to Fake { UsstPortal.Response(429, null, "") },
+            DormProblem.INVALID_RESPONSE to Fake { UsstPortal.Response(503, null, "") },
+            DormProblem.RELAY_TIMEOUT to Fake { throw DormAccessFailure(DormProblem.RELAY_TIMEOUT) },
+        )
+        for ((expected, client) in errors) {
+            assertEquals(failed(expected), DormElectricity.query(UsstPortal(client), student, false))
+            assertEquals(1, client.requests.size)
+            assertEquals(0, client.flushes)
+        }
     }
 
     @Test fun stopsAtSchoolLoginAndNeverFollowsTheApiRedirect() = runBlocking {

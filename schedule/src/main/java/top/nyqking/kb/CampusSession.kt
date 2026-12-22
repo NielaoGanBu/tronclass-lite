@@ -27,7 +27,12 @@ object CampusSession {
     private const val DORM_OWNER = "verified_dorm_owner"
     private const val DORM_READING = "last_dorm_reading"
     @Volatile private var activeProfile: String? = null
+    // In-memory only. Never take a name from an imported schedule, wallet, or previous session.
+    internal class VerifiedName(val profile: String, val student: String, val name: String)
+    internal val academicName = MutableStateFlow<VerifiedName?>(null)
+
     private val requests = Mutex()
+    private val dormRequests = Mutex()
     private val generation = AtomicLong()
     internal val status = MutableStateFlow<Status>(Status.Idle)
 
@@ -45,9 +50,10 @@ object CampusSession {
         prefs(context).getString(PROFILE, null)?.let { it == key || !ScheduleStore.hasSnapshot(context) } ?: true
 
     @Synchronized
-    fun expireOnlineSession() {
+    fun expireOnlineSession(context: Context? = null) {
         generation.incrementAndGet()
         activeProfile = null
+        academicName.value = null
         status.value = Status.Idle
     }
 
@@ -63,15 +69,15 @@ object CampusSession {
         ZhuliWallet.clear(context)
         WhxinnaSessionStore.clearAll(context)
         prefs(context).edit { remove(HAS_SESSION).remove(DORM_OWNER).remove(DORM_READING) }
+        // Explicit school logout or site switch only. Never erase the shared CAS jar on
+        // dorm expiry, transport failure, or temporary loss of the classroom session.
+        runCatching { CookieManager.getInstance().removeAllCookies(null) }
     }
 
     @Synchronized
     internal fun forgetLocalProfile(context: Context) {
-        expireOnlineSession()
-        DormNetworkStore.clear(context)
-        ZhuliWallet.clear(context)
-        WhxinnaSessionStore.clearAll(context)
-        prefs(context).edit { remove(PROFILE).remove(HAS_SESSION).remove(DORM_OWNER).remove(DORM_READING) }
+        clearBrowserSession(context)
+        prefs(context).edit { remove(PROFILE) }
     }
 
     private suspend fun <T> schoolRequest(
@@ -94,20 +100,41 @@ object CampusSession {
     }
 
     /** 首次认证后同步课表、考试、成绩。恢复旧绑定时补全缺失的课表或教务身份。 */
-    suspend fun linkClassroom(context: Context, key: String, fresh: Boolean, valid: () -> Boolean): String? {
+    suspend fun linkClassroom(
+        context: Context, key: String, fresh: Boolean, missingName: Boolean = false, valid: () -> Boolean,
+    ): String? {
         if (!valid()) return null
         if (!acceptsProfile(context, key)) return "离线课表与当前学校账号不一致，请先备份并退出原账号"
         val store = prefs(context)
         synchronized(this) {
             if (!valid()) return null
-            if (activeProfile != null && activeProfile != key) expireOnlineSession()
+            if (activeProfile != null && activeProfile != key) expireOnlineSession(context)
             activeProfile = key
             store.edit { putBoolean(HAS_SESSION, true) }
         }
         val saved = withContext(Dispatchers.IO) { ScheduleStore.read(context) }
         if (!valid() || saved?.username?.isBlank() == true) return null
         // 旧版或导入的课表不能仅凭本地 username 获得查电费资格。升级后在后台补一次教务核验。
-        if (!fresh && saved != null && verifiedDormOwner(context, key, saved.username) != null) return null
+        if (!fresh && saved != null && verifiedDormOwner(context, key, saved.username) != null) {
+            // Cold restore normally skips academic sync. If the classroom supplied only an ID,
+            // use one read against the already verified school account, without opening a login.
+            if (missingName && academicName.value == null) try {
+                schoolRequest(valid) { portal, guard ->
+                    val name = UsstAcademicApi(portal).studentName(saved.username)
+                    synchronized(this) {
+                        guard()
+                        if (name != null && key == activeProfile && verifiedDormOwner(context, key, saved.username) != null) {
+                            academicName.value = VerifiedName(key, saved.username, name)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The classroom remains usable with the generic salutation.
+            }
+            return null
+        }
         return try {
             val result = sync(context, saved?.username, fromClassroom = true, valid = valid)
             if (result.partial) "已同步课表，部分教务信息可稍后刷新" else "已同步课表、考试和成绩"
@@ -162,6 +189,7 @@ object CampusSession {
                     store.edit {
                         putBoolean(HAS_SESSION, true)
                         activeProfile?.let { key ->
+                            academicName.value = bundle.studentName?.let { VerifiedName(key, bundle.student, it) }
                             putString(PROFILE, key)
                             val owner = DormElectricity.owner(key, bundle.student)
                             if (owner != store.getString(DORM_OWNER, null)) remove(DORM_READING)
@@ -266,31 +294,41 @@ object CampusSession {
             if (!current() || ScheduleStore.read(context)?.username != student) {
                 return@withContext DormResult.Failed(DormProblem.VERIFY_STUDENT)
             }
+            if (network == DormNetwork.Invalid || network is DormNetwork.Automatic && network.profile != profile) {
+                return@withContext DormResult.Failed(DormProblem.INVALID_NETWORK)
+            }
             val client = try {
                 transport ?: when (network) {
                     DormNetwork.Direct -> UsstPortal.SchoolHttps()
                     DormNetwork.Invalid -> return@withContext DormResult.Failed(DormProblem.INVALID_NETWORK)
                     is DormNetwork.Relay -> {
-                        if (network is DormNetwork.Automatic && network.profile != profile) {
-                            return@withContext DormResult.Failed(DormProblem.INVALID_NETWORK)
-                        }
                         UsstPortal.SchoolHttps(DormTunnel.create(context, network, ::guard))
                     }
                 }
             } catch (e: DormAccessFailure) {
                 return@withContext DormResult.Failed(e.problem)
             }
-            val portal = UsstPortal(client, ::guard)
-            val result = DormElectricity.query(portal, student, afterWebLogin, dormCallback)
-            synchronized(this@CampusSession) {
+            val scoped = object : UsstPortal.Transport by client {
+                override fun setCookie(url: String, value: String) = synchronized(this@CampusSession) {
+                    guard()
+                    client.setCookie(url, value)
+                }
+            }
+            // Two campus pages or a network transition must not race a rotating session.
+            dormRequests.withLock {
                 guard()
-                if (ScheduleStore.read(context)?.username != student) {
-                    return@synchronized DormResult.Failed(DormProblem.VERIFY_STUDENT)
+                val portal = UsstPortal(scoped, ::guard)
+                val result = DormElectricity.query(portal, student, afterWebLogin, dormCallback)
+                synchronized(this@CampusSession) {
+                    guard()
+                    if (ScheduleStore.read(context)?.username != student) {
+                        return@synchronized DormResult.Failed(DormProblem.VERIFY_STUDENT)
+                    }
+                    if (result is DormResult.Updated) {
+                        prefs(context).edit { putString(DORM_READING, DormElectricity.encode(result.snapshot)) }
+                    }
+                    result
                 }
-                if (result is DormResult.Updated) {
-                    prefs(context).edit { putString(DORM_READING, DormElectricity.encode(result.snapshot)) }
-                }
-                result
             }
         }
     }

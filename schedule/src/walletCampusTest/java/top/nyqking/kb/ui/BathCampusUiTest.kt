@@ -42,6 +42,7 @@ class BathCampusUiTest {
     private var starts = 0
     private var stops = 0
     private var looks = 0
+    private var noticesHeld = false
     private var reads = 0
     private var saved: String? = null
     private var onCheck: BathUse? = null
@@ -93,7 +94,7 @@ class BathCampusUiTest {
         }
     }
 
-    private fun render(scale: Float = 1f) {
+    private fun render(scale: Float = 1f, dark: Boolean = false) {
         ui.setContent {
             val fakeCamera: BathScanner = { accept, close ->
                 LaunchedEffect(Unit) {
@@ -106,10 +107,11 @@ class BathCampusUiTest {
                 }
             }
             CompositionLocalProvider(LocalDensity provides Density(2f, scale), LocalBathScanner provides fakeCamera) {
-                KbTheme(darkTheme = false) {
+                KbTheme(darkTheme = dark) {
                     ProvideZhuliWallet(service) {
                         val bridge = LocalBathHandoff.current
-                        SideEffect { handoff = bridge }
+                        val held = campusNoticesHeld()
+                        SideEffect { handoff = bridge; noticesHeld = held }
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                             .background(LocalKbColors.current.bg).padding(16.dp)) {
                             ZhuliWalletCard(service.profile, false, false, visible, resume, {}, {}, foreground = front)
@@ -139,6 +141,63 @@ class BathCampusUiTest {
         file.parentFile?.mkdirs()
         file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
+    }
+
+    private fun walletShot(name: String) {
+        ui.waitForIdle()
+        val bitmap = ui.runOnIdle { ui.activity.window.decorView.drawToBitmap() }
+        val file = java.io.File(System.getProperty("campus.artifacts"), "water-wallet-$name.png")
+        file.parentFile?.mkdirs()
+        file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h600dp-night-xhdpi")
+    fun compactDarkWalletKeepsBothActionsAvailableAtLargeScale() {
+        render(scale = 1.4f, dark = true)
+        ui.onNodeWithText("扫码洗浴").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("充值").assertIsDisplayed().assertIsEnabled()
+        walletShot("dark")
+    }
+
+    @Test fun licensesPreserveBothCopyrightsAndFullTextsWithoutRepositoryNames() {
+        ui.setContent { KbTheme(darkTheme = false) { ScheduleAboutSheet("3.0.3") {} } }
+        ui.onNodeWithText("开源许可与署名").performScrollTo().assertIsDisplayed()
+        capture("licenses")
+        for (name in listOf("course-schedule", "whxinna-kmp")) {
+            val original = ui.activity.assets.open("$name-LICENSE.txt").bufferedReader().use { it.readText() }
+            ui.onNodeWithText(original).assertExists()
+            ui.onNodeWithText(name, substring = true).assertDoesNotExist()
+        }
+    }
+
+    @Test fun cancellationReentryAndPassiveErrorsStayQuietUntilAnOrderExists() {
+        scanned = null
+        render()
+        click("扫码洗浴")
+        await("水控洗浴")
+        assertTrue(noticesHeld)
+        ui.runOnIdle {
+            (ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed()
+        }
+        ui.waitForIdle()
+        ui.runOnIdle { front = false; visible = false }
+        ui.waitForIdle()
+        ui.runOnIdle { front = true; visible = true; resume++ }
+        await("6.25 元")
+        ui.runOnIdle { service.state.value = BathState(problem = BathProblem.NETWORK) }
+        ui.onNodeWithText("用水状态", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("仍在计费", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("扫码洗浴").assertIsEnabled()
+        assertFalse(noticesHeld)
+        walletShot("light")
+        ui.runOnIdle { service.state.value = BathState(use = BathUse(id, BathStage.END_UNKNOWN), problem = BathProblem.NETWORK) }
+        ui.onNodeWithText("可能仍在计费", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("充值").assertIsNotEnabled()
+        assertTrue(noticesHeld)
+        assertEquals(0, looks)
+        assertEquals(0, starts)
+        assertEquals(0, stops)
     }
 
     @Test fun scanReviewSingleExplicitStartEndAndCheckSettlement() {

@@ -155,6 +155,36 @@ class CampusUiTest {
         }
     }
 
+    @Test fun settingsGreetOnlyTheVerifiedAccountAndForgetAfterSwitch() {
+        val state = AppState(Store(ui.activity.applicationContext)).apply {
+            booting = false
+            store.activate(store.sessionEpoch.capture(), 110)
+            user = UserInfo(110, "林小雨")
+        }
+        try {
+            ui.setContent { ClassroomContent(state) }
+            ui.onNodeWithContentDescription("设置").performClick()
+            ui.onNodeWithText("林小雨同学").assertIsDisplayed()
+            val bitmap = ui.runOnIdle {
+                checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window).decorView.drawToBitmap()
+            }
+            File(System.getProperty("campus.artifacts"), "settings-name.png").apply {
+                parentFile?.mkdirs()
+                outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            ui.runOnIdle {
+                state.store.activate(state.store.sessionEpoch.capture(), 220)
+                state.user = UserInfo(220, "2026000123")
+            }
+            ui.onNodeWithContentDescription("设置").performClick()
+            ui.onNodeWithText("同学").assertIsDisplayed()
+            ui.onNodeWithText("林小雨同学").assertDoesNotExist()
+            ui.onNodeWithText("2026000123同学").assertDoesNotExist()
+        } finally {
+            ui.runOnIdle { state.dispose() }
+        }
+    }
+
     @Test fun customClassroomCannotReachTheDormOrOtherUsstServices() {
         val state = AppState(Store(ui.activity.applicationContext)).apply {
             booting = false
@@ -691,8 +721,11 @@ class ScheduleCampusUiTest {
         ui.onNodeWithText("关于与开源许可").performScrollTo().performClick()
         ui.onNodeWithText("Kieran Nie").assertIsDisplayed()
         ui.onNodeWithText("复制邮箱").assertIsDisplayed()
-        ui.onNodeWithText("NielaoGanBu/course-schedule").assertIsDisplayed()
-        // The about sheet keeps both upstream licenses: course-schedule and whxinna-kmp.
+        ui.onNodeWithText("开源许可与署名").assertIsDisplayed()
+        ui.onNodeWithText("course-schedule", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("whxinna-kmp", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Copyright (c) 2026 NielaoGanBu", substring = true).assertExists()
+        ui.onNodeWithText("Copyright (c) 2026 KazemiyaMione", substring = true).assertExists()
         ui.onAllNodesWithText("MIT License", substring = true).assertCountEquals(2)
     }
 

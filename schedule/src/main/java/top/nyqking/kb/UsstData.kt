@@ -51,6 +51,16 @@ internal object UsstData {
         raw.optJSONArray("kbList")?.rows()?.forEach { add(it.studentNumber()) }
     }.verifiedAccount()
 
+    /** Only a student record carrying the verified number can supply the name. kbList.xm is a teacher. */
+    fun studentName(raw: JSONObject, student: String): String? = buildList {
+        for (key in listOf("xsxx", "xsxxList", "studentInfo")) {
+            raw.optJSONObject(key)?.let { add(it) }
+            raw.optJSONArray(key)?.rows()?.let { addAll(it) }
+        }
+    }.filter { it.studentNumber() == student }
+        .mapNotNull { it.text("XM", "xm", "xsxm", "XSXM").takeIf { name -> name.isNotBlank() } }
+        .distinct().singleOrNull()
+
     fun accountInRows(items: JSONArray) = items.rows().map { it.studentNumber() }.verifiedAccount()
 
     private fun span(text: String, max: Int): IntRange? {

@@ -10,7 +10,7 @@ internal class UsstAcademicApi(
     private val portal: UsstPortal,
     private val today: LocalDate = LocalDate.now(SCHOOL_ZONE),
 ) {
-    data class Bundle(val student: String, val data: JSONObject, val grades: JSONObject?)
+    class Bundle(val student: String, val data: JSONObject, val grades: JSONObject?, val studentName: String?)
     private val term = UsstData.term(today)
 
     private fun rawSchedule(): JSONObject {
@@ -94,7 +94,14 @@ internal class UsstAcademicApi(
         if (examOwner != null) verify(examOwner, student)
         val exams = examRows?.let { optional { UsstData.exams(it) } }
         val data = UsstData.schedule(raw, term, periods, calendar, exams)
-        return Bundle(checkNotNull(student), data, grades?.let { optional { UsstData.grades(it) } })
+        return Bundle(checkNotNull(student), data, grades?.let { optional { UsstData.grades(it) } },
+            UsstData.studentName(raw, student))
+    }
+
+    fun studentName(expected: String): String? {
+        val raw = rawSchedule()
+        verify(UsstData.account(raw), expected)
+        return UsstData.studentName(raw, expected)
     }
 
     fun grades(expected: String): JSONObject {

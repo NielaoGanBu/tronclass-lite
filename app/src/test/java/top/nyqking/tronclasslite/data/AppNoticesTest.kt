@@ -38,6 +38,24 @@ class AppNoticesTest {
         assertEquals(read, NoticeCodec.decode(NoticeCodec.encode(read)))
     }
 
+    @Test fun popupSelectionIsPerItemAndCompatibleWithOldInboxes() {
+        val initial = box.update(NoticeFeed(1, 1200, listOf(one)), 1200)
+        assertEquals(null, initial.popup(1200))
+        val live = initial.update(NoticeFeed(3, 3500, listOf(one, two, three)), 3500)
+            .insertTrial(one.copy(id = -13), 3500)
+        assertEquals(three, NoticeCodec.decode(NoticeCodec.encode(live)).popup(3500))
+        assertEquals(null, live.popup(3500, after = 3))
+        val muted = NoticeCodec.decode(NoticeCodec.encode(live.mute(3)))
+        assertEquals(two, muted.popup(3500))
+        assertEquals(live.unread, muted.unread)
+        assertEquals(live.items, muted.items)
+        assertEquals(null, muted.markRead(2).popup(3500))
+        assertEquals(null, muted.popup(8000))
+        assertTrue(muted.compact(8000).muted.isEmpty())
+        assertTrue(muted.update(NoticeFeed(4, 3600, listOf(two)), 3600).muted.isEmpty())
+        assertEquals(null, muted.copy(subscribed = false).popup(3500))
+    }
+
     @Test fun withdrawalExpiryAndTestSampleAreIndependent() {
         val first = box.update(NoticeFeed(0, 700, emptyList()), 700)
         val live = first.update(NoticeFeed(3, 3500, listOf(one, two, three)), 3500)

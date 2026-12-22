@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,9 +40,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +101,61 @@ internal fun NoticeSettingsRow(inbox: NoticeInbox, open: () -> Unit) {
             fontSize = 13.sp, fontWeight = FontWeight.Bold)
         LiteIconView(LiteIcon.ChevronRight, p.ink3, size = 16.dp)
     }
+}
+
+/** Marking read, muting one popup and closing it for this visit are independent. */
+@Composable
+internal fun ForegroundNotice(
+    center: NoticeCenter, inbox: NoticeInbox, foreground: Boolean, allowed: Boolean, open: (Long) -> Unit,
+) {
+    // ON_STOP ends a visit. A permission prompt, rotation or quick pause must not show the same item twice.
+    var through by rememberSaveable { mutableLongStateOf(0L) }
+    var showing by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(foreground, inbox.subscribed) {
+        if (!foreground || !inbox.subscribed) {
+            through = 0L
+            showing = null
+        }
+    }
+    if (!foreground || !allowed || !inbox.subscribed) return
+    val active = inbox.items.firstOrNull { it.id == showing && it.id in inbox.unread && it.id !in inbox.muted }
+    val next = center.popup(through)
+    LaunchedEffect(active?.id, next?.id) {
+        if (active == null && next != null) {
+            // Give navigation intents, resumed orders and the first refresh priority.
+            kotlinx.coroutines.delay(500)
+            showing = center.popup(through)?.id
+        }
+    }
+    if (active == null) return
+    val p = LocalLiteColors.current
+    fun close() {
+        // A backlog remains available in history. Do not stack dialogs on dismissal.
+        through = maxOf(inbox.revision, active.id)
+        showing = null
+    }
+    AlertDialog(
+        onDismissRequest = ::close,
+        containerColor = p.raised,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        title = { Text("应用通知", color = p.ink, fontWeight = FontWeight.Bold, fontSize = 19.sp) },
+        text = {
+            key(active.id) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(active.title, color = p.ink, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+                    Text(noticeDate(active.publishedAtMs), color = p.ink3, fontSize = 12.sp)
+                    Text(active.body, color = p.ink2, fontSize = 15.sp, lineHeight = 23.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { close(); open(active.id) }) { Text("查看详情") } },
+        dismissButton = {
+            androidx.compose.foundation.layout.FlowRow {
+                TextButton(onClick = { close(); center.mutePopup(active.id) }) { Text("本条不再显示") }
+                TextButton(onClick = ::close) { Text("暂时关闭") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -220,7 +278,7 @@ private fun NoticePreferences(center: NoticeCenter, box: NoticeInbox, resumeCoun
         if (!box.subscribed) {
             Text("订阅后，本机将匿名读取作者博客上的公开公告。只接收应用消息，不上传学号、学校登录信息或设备标识。订阅对本机生效，与学校账号无关。",
                 color = p.ink2, fontSize = 14.sp, lineHeight = 22.sp)
-            Text("首次更新静默收录已有消息。系统通知需另外开启，退订会清空本机消息。",
+            Text("首次更新静默收录已有消息。新消息会在应用内弹出，可逐条关闭。系统通知需另外开启，退订会清空本机消息。",
                 color = p.ink2, fontSize = 14.sp, lineHeight = 22.sp)
             Button(onClick = { center.subscribe(true) }, modifier = Modifier.fillMaxWidth()) { Text("订阅应用通知") }
         } else {
@@ -247,7 +305,7 @@ private fun NoticePreferences(center: NoticeCenter, box: NoticeInbox, resumeCoun
                     }
                 }) { Text("打开通知设置") }
             }
-            Text("前台自动更新，后台补取可能延迟。订阅在本机跨账号生效。",
+            Text("新消息会在应用内弹出，可逐条关闭。后台更新可能延迟，订阅在本机跨账号生效。",
                 fontSize = 12.sp, lineHeight = 18.sp, color = p.ink3)
         }
     }

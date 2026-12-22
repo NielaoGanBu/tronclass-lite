@@ -69,6 +69,22 @@ import top.nyqking.wallet.WalletProblem
 private val LocalWalletAccess = staticCompositionLocalOf<WalletAccess?> { null }
 internal val LocalWalletCashier = staticCompositionLocalOf<Cashier?> { null }
 
+// Overlapping sheets, the external cashier and an ongoing order can outlive each other.
+// Each composition releases only its own hold, even on account change or disposal.
+private val LocalNoticeHolds = staticCompositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
+
+@Composable
+internal fun HoldCampusNotices(held: Boolean) {
+    val holds = LocalNoticeHolds.current ?: return
+    if (held) DisposableEffect(holds) {
+        holds.intValue++
+        onDispose { holds.intValue-- }
+    }
+}
+
+@Composable
+internal fun campusNoticesHeld() = (LocalNoticeHolds.current?.intValue ?: 0) > 0
+
 /** Call around ScheduleHost only from the host's trusted, account-scoped composition. */
 @Keep
 @Composable
@@ -77,7 +93,9 @@ fun ProvideZhuliWallet(access: WalletAccess?, content: @Composable () -> Unit) {
     val scans = remember(access, login) {
         if (access is BathWaterAccess && login is WalletLogin.Connected) BathScanHandoff(access, login) else null
     }
-    CompositionLocalProvider(LocalWalletAccess provides access, LocalBathHandoff provides scans, content = content)
+    val holds = remember(access) { mutableIntStateOf(0) }
+    CompositionLocalProvider(LocalWalletAccess provides access, LocalBathHandoff provides scans,
+        LocalNoticeHolds provides holds, content = content)
 }
 
 // The optional build retains the injection boundary even before a partner is linked.
@@ -115,6 +133,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                 }
             }
         }
+        HoldCampusNotices(working)
         val disconnect: () -> Unit = { perform { access.disconnect() } }
         val colors = LocalKbColors.current
         val summaryError: @Composable () -> Unit = {
@@ -162,6 +181,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                 val water = remember(access, current) { (access as? BathWaterAccess)?.waterFor(current) }
                 val bath = water?.state?.collectAsState()?.value ?: BathState()
                 val sending = bath.work == BathWork.STARTING || bath.work == BathWork.ENDING
+                HoldCampusNotices(state.busy || state.unresolved || bath.busy || bath.unresolved)
                 if (water != null) {
                     // A resume, new connection or account restoration can only read orders.
                     DisposableEffect(water, foreground) {
@@ -249,6 +269,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                 }
                 var passwordSheet by remember(current) { mutableStateOf(false) }
                 var picking by remember(current) { mutableStateOf(needsProjectBind) }
+                HoldCampusNotices(passwordSheet || picking || needsAuthBindPhone)
                 var bindMode by remember(current) { mutableIntStateOf(0) }
                 var bindPhone by remember(current) { mutableStateOf("") }
                 var smsCode by remember(current) { mutableStateOf("") }
@@ -333,12 +354,14 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                         TextButton(onClick = disconnect, enabled = !working) { Text("取消关联") }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("钱包未连接", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.text)
-                            Text(when (current) {
-                                is WalletLogin.ChooseProject -> "选择所在校区，查看对应的洗浴钱包。"
-                                WalletLogin.VerifyPhone -> "验证手机号后即可查看余额。"
-                                else -> if (access.supportsInAppRecharge) "登录后可查看洗浴余额、补贴和充值状态。" else "登录后可查看洗浴余额。"
-                            }, color = colors.muted, fontSize = 14.sp, lineHeight = 21.sp)
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("钱包未连接", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                                Text(when (current) {
+                                    is WalletLogin.ChooseProject -> "选择所在校区，查看对应的洗浴钱包。"
+                                    WalletLogin.VerifyPhone -> "验证手机号后即可查看余额。"
+                                    else -> if (access.supportsInAppRecharge) "登录后可查余额、扫码洗浴和充值。" else "登录后可查看洗浴余额。"
+                                }, color = colors.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            }
                             Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(15.dp),
                                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
@@ -352,6 +375,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                             if (current == WalletLogin.SignedOut && access is top.nyqking.wallet.PasswordLoginAccess) {
                                 TextButton(enabled = foreground && !working,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = colors.accent),
                                     onClick = { passwordSheet = true }) { Text("手机号密码登录") }
                                 if (passwordSheet) PasswordLoginSheet(access, foreground) { passwordSheet = false }
                             }
@@ -435,8 +459,8 @@ internal fun ZhuliAttribution() {
     Spacer(Modifier.height(18.dp))
     HorizontalDivider(color = c.divider)
     Spacer(Modifier.height(18.dp))
-    Text("KazemiyaMione/whxinna-kmp", color = c.text, fontWeight = FontWeight.SemiBold)
-    Text("03050abd · 适配登录步骤、项目选择与钱包。第三方学习项目，未获厂商授权。", color = c.muted, fontSize = 13.sp)
+    Text("住理登录、项目选择与钱包", color = c.text, fontWeight = FontWeight.SemiBold)
+    Text("第三方学习项目，未获厂商授权。", color = c.muted, fontSize = 13.sp)
     Spacer(Modifier.height(12.dp))
     Text(license, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp)
 }

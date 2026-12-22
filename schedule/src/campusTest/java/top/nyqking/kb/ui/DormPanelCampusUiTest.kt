@@ -65,6 +65,7 @@ class DormPanelCampusUiTest {
     private var offline by mutableStateOf(false)
     private val calls = AtomicInteger()
     private var networkChange by mutableStateOf(0)
+    private var foreground by mutableStateOf(true)
     private var signIns = 0
     private var verifications = 0
     @Volatile private var reply = "ok"
@@ -121,7 +122,7 @@ class DormPanelCampusUiTest {
                     val panel = rememberDormPanel(
                         student, profile, offline, CampusSession.Status.Idle, visible = true,
                         onVerifyStudent = { verifications++ }, transport = fake, network = network,
-                        onPairingRequested = onPair, connectivity = networkChange,
+                        onPairingRequested = onPair, connectivity = networkChange, foreground = foreground,
                     )
                     Column(
                         Modifier.fillMaxSize().background(colors.bg).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -246,6 +247,21 @@ class DormPanelCampusUiTest {
         await("刷新电费")
         assertEquals(false, pending)
         assertEquals(1, calls.get())
+        ui.onNodeWithText("36.50 元").assertIsDisplayed()
+    }
+
+    @Test fun returnAfterExternalSchoolRenewalRetriesOnceWithoutAWebView() {
+        reply = "anonymous"
+        render()
+        ui.onNodeWithText("查询余额").performClick()
+        await("宿舍登录已失效")
+        ui.runOnIdle { foreground = false }
+        ui.waitForIdle()
+        reply = "ok"
+        ui.runOnIdle { foreground = true }
+        await("刷新电费")
+        assertEquals(4, calls.get())
+        ui.onNodeWithText("学校统一身份认证").assertDoesNotExist()
         ui.onNodeWithText("36.50 元").assertIsDisplayed()
     }
 

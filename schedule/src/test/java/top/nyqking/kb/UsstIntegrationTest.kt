@@ -17,6 +17,15 @@ class UsstIntegrationTest {
         return JSONObject().put("app", "usst-kb").put("version", 2).put("schedule", schedule).toString()
     }
 
+    @Test fun namesComeOnlyFromMatchingStudentRecords() {
+        val raw = JSONObject("""{"kbList":[{"xm":"授课教师","xh":"0001"}],"xsxx":{"xh":"0002","xm":"他人"}}""")
+        assertNull(UsstData.studentName(raw, "0001"))
+        raw.put("xsxxList", JSONArray("""[{"XH":"0001","XM":"张小明"}]"""))
+        assertEquals("张小明", UsstData.studentName(raw, "0001"))
+        raw.put("studentInfo", JSONObject("""{"xh":"0001","xm":"冲突姓名"}"""))
+        assertNull(UsstData.studentName(raw, "0001"))
+    }
+
     @Test fun acceptsOfficialAndLegacyUsstBackupsOnly() {
         assertTrue(Backup.inspect(backup(null)).hasSchedule)
         assertTrue(Backup.inspect(backup("usst")).hasSchedule)

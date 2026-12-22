@@ -34,6 +34,14 @@ class UsstPortalTest {
         }
     }
 
+    @Test fun coldRestoreLooksUpOnlyTheVerifiedStudentWithoutAnInteractiveLogin() {
+        val school = FakeSchool(::response)
+        val api = UsstAcademicApi(UsstPortal(school), date)
+        assertEquals("不保留的学生姓名", api.studentName(student))
+        assertThrows(ScheduleApi.Rejected::class.java) { api.studentName("other") }
+        assertTrue(school.trace.all { "cxXsgrkb" in it.first })
+    }
+
     private fun ok(body: String) = UsstPortal.Response(200, null, body)
     private fun redirect(to: String, cookie: String? = null) =
         UsstPortal.Response(302, to, "", listOfNotNull(cookie))

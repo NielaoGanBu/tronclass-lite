@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -114,6 +115,64 @@ class NoticeCampusUiTest {
         file.parentFile?.mkdirs()
         val bitmap = ui.runOnIdle { ui.activity.window.decorView.drawToBitmap() }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun foregroundPopupDefersForBusyScreensAndKeepsPerItemChoicesAcrossRestart() {
+        val front = mutableStateOf(false)
+        val safe = mutableStateOf(false)
+        seed()
+        ui.setContent {
+            TronClassLiteTheme("light", CourseTones()) {
+                ForegroundNotice(center, center.inbox.collectAsState().value, front.value, safe.value) {
+                    detail.value = it
+                }
+            }
+        }
+        fun advance() {
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(800)
+            ui.waitForIdle()
+        }
+        advance()
+        ui.onNodeWithText("暂时关闭").assertDoesNotExist()
+        ui.runOnIdle { front.value = true }
+        advance()
+        ui.onNodeWithText("暂时关闭").assertDoesNotExist()
+        ui.runOnIdle { safe.value = true }
+        advance()
+        ui.onNodeWithText(second.title).assertIsDisplayed()
+        val bitmap = ui.runOnIdle {
+            checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window).decorView.drawToBitmap()
+        }
+        File(System.getProperty("campus.artifacts"), "notice-popup.png").apply {
+            parentFile?.mkdirs()
+            outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        ui.onNodeWithText("暂时关闭").performClick()
+        runBlocking { center.refresh() }
+        advance()
+        ui.onNodeWithText("暂时关闭").assertDoesNotExist()
+        assertEquals(setOf(1L, 2L), center.inbox.value.unread)
+        fun returnToApp() {
+            ui.runOnIdle { front.value = false }
+            advance()
+            ui.runOnIdle { front.value = true }
+            advance()
+        }
+        returnToApp()
+        ui.onNodeWithText(second.title).assertIsDisplayed()
+        ui.onNodeWithText("本条不再显示").performClick()
+        val restarted = NoticeCenter(ctx, fake) { now }
+        assertEquals(setOf(2L), restarted.inbox.value.muted)
+        assertEquals(2, restarted.inbox.value.items.size)
+        assertEquals(sample, restarted.popup(0))
+        returnToApp()
+        ui.onNodeWithText(sample.title).assertIsDisplayed()
+        ui.onNodeWithText("查看详情").performClick()
+        assertEquals(1L, detail.value)
+        ui.runOnIdle { center.subscribe(false) }
+        advance()
+        assertTrue(NoticeCenter(ctx, fake) { now }.inbox.value.muted.isEmpty())
     }
 
     @Test fun optInReadLinkAllReadAndUnsubscribe() {

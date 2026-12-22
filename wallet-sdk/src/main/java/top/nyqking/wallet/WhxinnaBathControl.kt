@@ -116,6 +116,12 @@ internal class WhxinnaBathControl(
             operation(BathWork.CHECKING) {
                 if (!recover(manual) && mutable.value.unresolved) show(null)
             }
+            // A passive lookup failure is not evidence of a start/stop. Keep faults on
+            // explicit checks and on every unresolved mark, including an unreadable journal.
+            val checked = mutable.value
+            if (!manual && !checked.unresolved && checked.problem in setOf(
+                    BathProblem.NETWORK, BathProblem.UNCONFIRMED, BathProblem.DEVICE,
+                )) mutable.value = checked.copy(problem = null)
         } finally { mutex.unlock() }
     }
 
@@ -136,6 +142,11 @@ internal class WhxinnaBathControl(
             }
         }
         val current = read { getStaffConsuming() }
+        // Some project responses also contain completed history. Never use it
+        // to settle a local request or to authorize a new transaction.
+        if (mark == null && mutable.value.work == BathWork.CHECKING && current.isNotEmpty() &&
+            current.all { it.recognized() && (it.isTerminal || it.status == "cancelled") }
+        ) return false
         if (current.isEmpty()) {
             if (mark != null && manual) {
                 unknown(mark)

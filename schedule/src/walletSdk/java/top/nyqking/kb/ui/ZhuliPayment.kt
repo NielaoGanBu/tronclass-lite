@@ -24,11 +24,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
@@ -72,57 +72,46 @@ internal fun ConnectedBalance(
 ) {
     val c = LocalKbColors.current
     val details = state.balance?.details
-    val ink = Color.White
-    val quiet = Color(0xFFE0F2FF)
-    val start = if (c.dark) Color(0xFF172F57) else Color(0xFF173E94)
-    val end = if (c.dark) Color(0xFF125772) else Color(0xFF086C99)
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-            .background(Brush.linearGradient(listOf(start, end)))
-            .drawBehind {
-                val w = size.width
-                val h = size.height
-                fun wave(y: Float, shift: Float, alpha: Float) {
-                    val path = Path().apply {
-                        moveTo(0f, h * y)
-                        cubicTo(w * .46f, h * (y - shift), w * .63f, h * (y + shift), w, h * (y - .32f))
-                        lineTo(w, h)
-                        lineTo(0f, h)
-                        close()
-                    }
-                    drawPath(path, Color(0xFF8EF5F3).copy(alpha = alpha))
-                }
-                wave(.83f, -.23f, .10f)
-                wave(.92f, .28f, .12f)
-                drawCircle(ink.copy(alpha = .12f), 6.dp.toPx(), Offset(.90f * w, .46f * h))
-                drawCircle(ink.copy(alpha = .15f), 3.dp.toPx(), Offset(.84f * w, .38f * h))
-            }.padding(start = 16.dp, end = 14.dp, bottom = 14.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(project.name, Modifier.weight(1f), color = quiet, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            TextButton(onClick = refresh, enabled = enabled,
-                contentPadding = PaddingValues(horizontal = 4.dp)) {
-                Text("刷新余额", color = if (enabled) ink else quiet.copy(alpha = .72f), fontSize = 13.sp)
-            }
+    // Wrap the whole refresh action before splitting a long balance from its unit.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("可用余额", color = c.muted, fontSize = 13.sp, lineHeight = 18.sp)
+            val available = state.balance?.availableFen
+            if (available != null) {
+                val amount = money(available)
+                Text(buildAnnotatedString {
+                    append(amount)
+                    withStyle(SpanStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium)) { append(" 元") }
+                }, style = TabNumStyle, color = c.text, fontWeight = FontWeight.Bold,
+                    fontSize = if (amount.length > 8) 23.sp else 30.sp, lineHeight = 36.sp)
+            } else Text(if (state.busy) "查询中…" else "暂未取得余额", color = c.text,
+                fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 28.sp)
         }
-        Text("可用余额", fontSize = 13.sp, color = quiet)
-        val available = state.balance?.availableFen
-        if (available != null) {
-            val amount = money(available)
-            Text("$amount 元", style = TabNumStyle, color = ink,
-                fontWeight = FontWeight.Bold, fontSize = (if (amount.length > 8) 26 else 34).sp, lineHeight = 42.sp)
-        } else Text(if (state.busy) "查询中…" else "暂未取得余额", color = ink,
-            fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 42.sp)
-        if (details != null) FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            details.giftBalanceFen?.let { Text("补贴 ¥${money(it)}", color = ink, fontSize = 13.sp) }
-            details.cashCouponCount?.let { Text("代金券 $it 张", color = ink, fontSize = 13.sp) }
-            details.frozenBalanceFen?.takeIf { it > 0L }?.let { Text("冻结 ¥${money(it)}", color = ink, fontSize = 13.sp) }
+        TextButton(onClick = refresh, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            colors = ButtonDefaults.textButtonColors(containerColor = c.accentSoft, contentColor = c.accent)) {
+            MenuIcon(MenuGlyph.REFRESH, if (enabled) c.accent else c.muted, 16.dp)
+            Spacer(Modifier.width(5.dp))
+            Text("刷新余额", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
     }
-    state.queriedAt?.let {
-        val stamp = Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(queryTime)
-        Text("更新于 $stamp", Modifier.padding(top = 8.dp), color = c.muted, fontSize = 12.sp, style = TabNumStyle)
+    val benefits = buildList {
+        details?.giftBalanceFen?.let { add("补贴 ¥${money(it)}") }
+        details?.cashCouponCount?.let { add("代金券 $it 张") }
+        details?.frozenBalanceFen?.takeIf { it > 0L }?.let { add("冻结 ¥${money(it)}") }
+    }
+    if (benefits.isNotEmpty()) FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        benefits.forEach { Text(it, color = c.text, fontSize = 13.sp, lineHeight = 19.sp, style = TabNumStyle) }
+    }
+    HorizontalDivider(Modifier.padding(top = 10.dp), color = c.divider)
+    FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(project.name, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(end = 8.dp))
+        state.queriedAt?.let {
+            val stamp = Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(queryTime)
+            Text("更新于 $stamp", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, style = TabNumStyle)
+        }
     }
     SettlementNote(state)
     if (state.unresolved) OutlinedButton(onClick = checkOrder, enabled = enabled, modifier = Modifier.fillMaxWidth()) {

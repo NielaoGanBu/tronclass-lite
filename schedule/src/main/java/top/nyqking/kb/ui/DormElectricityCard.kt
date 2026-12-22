@@ -159,7 +159,13 @@ internal fun rememberDormPanel(
         }
         LaunchedEffect(visible, foreground) {
             if (!visible) showLogin = false
-            if (!visible || !foreground) cached = true
+            if (!visible || !foreground) {
+                cached = true
+            } else if (!loading && !showLogin && problem == DormProblem.SIGN_IN) {
+                // Another school page may have renewed CAS while this card was away.
+                // One read on return, never a login prompt or a timer.
+                refresh(afterWebLogin = false)
+            }
         }
         LaunchedEffect(visible, foreground, retryAfterPairing, connectivity, loading) {
             if (!visible || !foreground || loading || showLogin) return@LaunchedEffect
@@ -175,6 +181,7 @@ internal fun rememberDormPanel(
                 refresh(afterWebLogin = false)
             }
         }
+        HoldCampusNotices(showLogin && visible)
         if (showLogin && visible) SchoolSignIn(
             service = UsstPortal.Service.DORM,
             onDismiss = { showLogin = false },

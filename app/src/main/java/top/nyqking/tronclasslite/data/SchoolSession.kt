@@ -99,14 +99,54 @@ internal object SchoolSession {
         return verify()
     }
 
+    private val tag = Regex("""<[A-Za-z][^<>]{0,2048}>\s*([^<>]{0,128})""")
+    private val attribute = Regex("""\s([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+    private val plainName = Regex("""[\p{L}\p{M}]+(?:[ ·•.'’-][\p{L}\p{M}]+)*""")
+    private val placeholders = setOf("同学", "学生", "姓名", "学号", "用户", "用户名", "未设置", "未登录", "未知", "游客",
+        "null", "undefined", "student", "user", "guest", "unknown")
+
+    private fun cleanName(value: String?): String? {
+        val name = value?.takeIf { it.length <= 128 }?.replace("&nbsp;", " ")?.replace("&#39;", "'")
+            ?.trim()?.replace(Regex("""\s+"""), " ")
+            ?.replace(Regex("""^(?:[A-Za-z]?\d{5,}[\s_-]+)|(?:\s*[(（][A-Za-z]?\d{5,}[)）])$"""), "")
+            ?.removeSuffix("同学")?.trim() ?: return null
+        return name.takeIf { it.length in 2..48 && it.lowercase() !in placeholders && plainName.matches(it) }
+    }
+
+    fun salutation(user: UserInfo?, activeId: Long, academicName: String?): String {
+        if (user == null || user.id <= 0 || user.id != activeId) return "同学"
+        val name = cleanName(academicName) ?: cleanName(user.name) ?: return "同学"
+        return "${name}同学"
+    }
+
     fun profile(html: String, expected: Long?): UserInfo {
-        val id = Regex("""\sid=["']userId["'][^>]*\sdata-id=["'](\d+)["']""").find(html)
-            ?: Regex("""\sdata-id=["'](\d+)["'][^>]*\sid=["']userId["']""").find(html)
-        val uid = id?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
-            ?: throw ApiException("暂时无法核实学校账号")
+        val ids = mutableSetOf<Long>()
+        val explicit = mutableSetOf<String>()
+        val display = mutableSetOf<String>()
+        val page = html.replace(Regex("""(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1\s*>"""), "")
+        for (element in tag.findAll(page)) {
+            val opening = element.value.substringBefore('>')
+            if (!opening.contains("user", true) && !opening.contains("name", true)) continue
+            val attrs = attribute.findAll(opening).associate { match ->
+                match.groupValues[1].lowercase() to match.groupValues[2].ifEmpty { match.groupValues[3] }
+            }
+            val field = attrs["id"]?.lowercase()
+            val value = attrs["value"] ?: element.groupValues[1]
+            when (field) {
+                "userid" -> {
+                    attrs["data-id"]?.toLongOrNull()?.takeIf { it > 0 }?.let(ids::add)
+                    cleanName(attrs["data-real-name"] ?: attrs["data-name"])?.let(explicit::add)
+                }
+                "realname", "real_name", "userrealname", "fullname" -> cleanName(value)?.let(explicit::add)
+                "username" -> cleanName(value)?.let(display::add)
+                else -> if (attrs["class"]?.split(Regex("""\s+"""))?.contains("user-name") == true) {
+                    cleanName(value)?.let(display::add)
+                }
+            }
+        }
+        val uid = ids.singleOrNull() ?: throw ApiException("暂时无法核实学校账号")
         if (expected != null && uid != expected) throw SessionExpiredException()
-        val name = Regex("""id=["']userName["'][^>]*value=["']([^"']+)["']""").find(html)
-            ?: Regex("""class=["'][^"']*user-name[^"']*["'][^>]*>([^<]+)<""").find(html)
-        return UserInfo(id = uid, name = name?.groupValues?.get(1)?.trim().orEmpty().ifBlank { "同学" })
+        val name = explicit.ifEmpty { display }.singleOrNull() ?: "同学"
+        return UserInfo(id = uid, name = name)
     }
 }

@@ -89,6 +89,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -112,6 +113,7 @@ import top.nyqking.tronclasslite.data.AccountPreferences
 import top.nyqking.tronclasslite.data.ActivityItem
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.NoticeCenter
+import top.nyqking.tronclasslite.data.SchoolSession
 import top.nyqking.tronclasslite.data.AppUpdater
 import top.nyqking.tronclasslite.data.BulletinHistory
 import top.nyqking.tronclasslite.data.BulletinItem
@@ -380,7 +382,7 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         val ticket = store.sessionEpoch.capture()
         scope.launch {
             val profile = account?.key ?: return@launch
-            val feedback = CampusSession.linkClassroom(store.application, profile, fresh) {
+            val feedback = CampusSession.linkClassroom(store.application, profile, fresh, missingName = user?.name == "同学") {
                 store.sessionEpoch.capture() == ticket
             }
             if (feedback != null && store.sessionEpoch.capture() == ticket) showNotice(feedback)
@@ -408,7 +410,7 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         watch = null
         homeRefresh.clear()
         resetRollcalls()
-        if (expired) CampusSession.expireOnlineSession() else CampusSession.clearBrowserSession(store.application)
+        if (expired) CampusSession.expireOnlineSession(store.application) else CampusSession.clearBrowserSession(store.application)
         store.clearSession()
         readBulletins = BulletinHistory()
         account = null
@@ -793,7 +795,7 @@ internal fun ClassroomContent(
             },
             ) { campus ->
                 CompositionLocalProvider(LocalCampusTimeMillis provides campus.timeMillis) {
-                    CampusContent(app, campus, usst, rollcallRequest, requestedPage, onPageHandled, onNotificationRefresh)
+                    CampusContent(app, campus, usst, rollcallRequest, requestedPage, onPageHandled, foreground, onNotificationRefresh)
                 }
             }
         }
@@ -825,6 +827,7 @@ private fun CampusContent(
     rollcallRequest: Int,
     requestedPage: LiteTab?,
     onPageHandled: () -> Unit,
+    foreground: Boolean,
     onNotificationRefresh: () -> Unit,
 ) {
     val p = LocalLiteColors.current
@@ -866,8 +869,11 @@ private fun CampusContent(
     var showAttendance by remember(app.user) { mutableStateOf(false) }
     val messages by app.messages.inbox.collectAsState()
 
-    LaunchedEffect(app.messageTarget) {
-        if (app.messageTarget != null) {
+    // Even a tapped system notification must wait for the camera, cashier or an order.
+    // The message list remains reachable when deliberately opened from settings.
+    val deferTarget = app.messageTarget != 0L && (app.currentRoute is Route.ScanPage || campus.noticesHeld)
+    LaunchedEffect(app.messageTarget, deferTarget) {
+        if (app.messageTarget != null && !deferTarget) {
             showSettings = false
             showAttendance = false
             showUpdateSourceDialog = false
@@ -1354,7 +1360,7 @@ private fun CampusContent(
                                 when {
                                     campus.demo -> "演示数据"
                                     offline -> "离线模式"
-                                    else -> app.user?.name.orEmpty()
+                                    else -> SchoolSession.salutation(app.user, app.store.userId, campus.studentName)
                                 },
                                 color = p.ink, style = MaterialTheme.typography.titleMedium,
                             )
@@ -1529,7 +1535,16 @@ private fun CampusContent(
         )
     }
 
-    app.messageTarget?.let { target ->
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    ForegroundNotice(
+        app.messages, messages, foreground,
+        allowed = lifecycleState == Lifecycle.State.RESUMED && showHome && !app.booting && !reauth &&
+            app.currentRoute == Route.Home && app.tab != LiteTab.Rollcall && !campus.noticesHeld &&
+            !campus.hasOverlay && !showSettings && !showUpdateSourceDialog && !showAttendance &&
+            !updateVisible && requestedPage == null && app.pendingScheduleShare == null && app.messageTarget == null,
+    ) { app.messageTarget = it }
+
+    app.messageTarget?.takeUnless { deferTarget }?.let { target ->
         NoticeDialog(app.messages, target, app.resumeCount, onDismiss = { app.messageTarget = null })
     }
 

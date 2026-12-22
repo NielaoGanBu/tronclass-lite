@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -112,7 +115,7 @@ internal fun ZhuliWalletCard(
         ZhuliWallet.write(context, owner, next)
         entries = next
     }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.border, shape)
             .padding(horizontal = 16.dp).padding(top = 4.dp),
@@ -122,8 +125,10 @@ internal fun ZhuliWalletCard(
             Spacer(Modifier.width(8.dp))
             Text("住理生活", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (panel != null) {
-                TextButton(onClick = { tab = WalletTab.MORE }) {
+                TextButton(onClick = { tab = WalletTab.MORE }, contentPadding = PaddingValues(horizontal = 6.dp)) {
                     Text("更多", color = c.muted, fontSize = 14.sp)
+                    Spacer(Modifier.width(4.dp))
+                    IconChevron(left = false, color = c.muted, size = 11.dp)
                 }
             } else Box(
                 Modifier.heightIn(min = 48.dp).clip(CircleShape).bouncyClick(role = Role.Button) {
@@ -177,16 +182,30 @@ internal fun ZhuliWalletCard(
         Spacer(Modifier.height(10.dp))
         if (panel != null) {
             if (panel.showRecharge) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    panel.device?.let { content -> Box(Modifier.weight(1f)) { content() } }
+                val charge: @Composable () -> Unit = {
                     Button(
                         onClick = { tab = WalletTab.CHARGE },
                         enabled = panel.chargeEnabled && foreground,
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-                        shape = RoundedCornerShape(15.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = c.accentSoft, contentColor = c.accent,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("充值", fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth < 244.dp || LocalDensity.current.fontScale > 1.35f) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            panel.device?.invoke()
+                            charge()
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            panel.device?.let { content -> Box(Modifier.weight(1.2f)) { content() } }
+                            Box(Modifier.weight(1f)) { charge() }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
             }
@@ -207,6 +226,7 @@ internal fun ZhuliWalletCard(
         }
     }
 
+    HoldCampusNotices(tab != null && visible)
     val page = tab
     if (page != null && visible) key(owner, page, panel?.identity) {
         KbSheet({ tab = null }, secure = true) {

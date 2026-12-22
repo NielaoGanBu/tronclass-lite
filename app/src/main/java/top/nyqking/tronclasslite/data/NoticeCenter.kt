@@ -173,6 +173,11 @@ internal class NoticeCenter(
     }
 
     @Synchronized
+    fun mutePopup(id: Long) = store(state.value.mute(id))
+
+    fun popup(after: Long) = state.value.popup(clock(), after)
+
+    @Synchronized
     fun reconcile() {
         val current = state.value
         val next = current.compact(clock())

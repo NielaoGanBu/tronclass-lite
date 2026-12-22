@@ -125,6 +125,7 @@ internal fun BathDeviceButton(
         if (scanner != null) scan = Any()
     }
     val handoff = LocalBathHandoff.current
+    HoldCampusNotices(scan != null || sheet || handoff?.pending != null)
     LaunchedEffect(handoff, handoff?.pending) {
         val ref = handoff?.take(login) ?: return@LaunchedEffect
         if (water != null && active) {
@@ -147,14 +148,14 @@ internal fun BathDeviceButton(
         saved == null -> "扫码关联"
         else -> "水控设备"
     }
-    OutlinedButton(
+    Button(
         enabled = (if (use != null) foreground else enabled) && scan == null,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(horizontal = 6.dp),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (state.unresolved) c.mustSoft else c.surface,
-            contentColor = if (state.unresolved) c.mustInk else c.accent,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (state.unresolved) c.mustSoft else c.accent,
+            contentColor = if (state.unresolved) c.mustInk else c.onAccent,
         ),
         onClick = {
             when {
@@ -163,7 +164,13 @@ internal fun BathDeviceButton(
                 else -> openScanner()
             }
         },
-    ) { Text(label, fontWeight = FontWeight.SemiBold) }
+    ) {
+        if (use == null && water != null && !busy) {
+            MenuIcon(MenuGlyph.SCAN, LocalContentColor.current, 18.dp)
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    }
 
     val ticket = scan
     if (ticket != null && scanner != null) {

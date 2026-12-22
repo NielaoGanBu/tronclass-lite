@@ -97,9 +97,12 @@ class SchedulePages internal constructor(
     val demo: Boolean,
     val syncing: Boolean,
     val editing: Boolean,
+    val hasOverlay: Boolean,
+    val noticesHeld: Boolean,
     val date: String,
     val timeMillis: Long,
     val summary: String,
+    val studentName: String?,
     val error: String?,
     val today: @Composable () -> Unit,
     val week: @Composable () -> Unit,
@@ -244,6 +247,7 @@ fun ScheduleHost(
     }
 
     val sync by CampusSession.status.collectAsState()
+    val academicName by CampusSession.academicName.collectAsState()
     var loadingDemo by remember { mutableStateOf(false) }
     var showSchoolLogin by remember { mutableStateOf(false) }
     val syncing = sync == CampusSession.Status.Syncing || loadingDemo
@@ -476,9 +480,19 @@ fun ScheduleHost(
                 demo = demo,
                 syncing = syncing,
                 editing = courseDraft != null && showingWeek,
+                noticesHeld = campusNoticesHeld(),
+                hasOverlay = networkSheet || showSchoolLogin || showLogoutConfirm || showAbout || loggingOut ||
+                    keepAliveSheet != null || showBackup || showAppearance || showFreeRooms || showGrades ||
+                    overrideSelection != null || (courseDraft != null && showingWeek) || showExams ||
+                    agendaSheet != null || shareScope != null || showCompare || importPayload != null || pasteShare ||
+                    showReminderSheet || showCalendarSheet || showHolidaySheet || scheduleChanges != null ||
+                    detailSelection != null,
                 date = now.toLocalDate().withWeekday(),
                 timeMillis = currentTime.toInstant().toEpochMilli(),
                 summary = summary,
+                studentName = academicName?.takeIf {
+                    enabled && !demo && !offlineRestore && it.profile == classroomProfile && it.student == currentSaved?.username
+                }?.name,
                 error = syncError,
                 today = {
                     if (currentSaved != null) {
