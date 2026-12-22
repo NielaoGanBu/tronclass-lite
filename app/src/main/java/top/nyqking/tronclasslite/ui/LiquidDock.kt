@@ -8,7 +8,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -79,8 +81,19 @@ enum class LiteTab(val label: String, val icon: LiteIcon) {
     val academic get() = this == Today || this == Schedule || this == Tools
 }
 
-/** 叶子页与底栏分开。上理的作业和课程共享同一格，签到是可返回的独立操作。 */
-internal enum class DockPage(val section: LiteTab, val label: String = section.label, val icon: LiteIcon = section.icon) {
+/** 扫码只占一个按钮，不分配 Pager 页码，预加载、拖动和外部通知都不能打开相机。 */
+internal sealed interface DockItem {
+    val label: String
+    val icon: LiteIcon
+    data object Scan : DockItem {
+        override val label = "扫码"
+        override val icon = LiteIcon.Scan
+    }
+}
+
+internal enum class DockPage(
+    val section: LiteTab, override val label: String = section.label, override val icon: LiteIcon = section.icon,
+) : DockItem {
     Today(LiteTab.Today),
     Schedule(LiteTab.Schedule),
     Study(LiteTab.Tasks, "学习", LiteIcon.Book),
@@ -96,9 +109,20 @@ internal enum class DockPage(val section: LiteTab, val label: String = section.l
 
     companion object {
         private val campus = listOf(Today, Schedule, Study, Campus)
+        private val campusDock = listOf(Today, Schedule, DockItem.Scan, Study, Campus)
         private val classroom = listOf(Rollcall, Tasks, Courses)
         fun pages(usst: Boolean) = if (usst) campus else classroom
+        fun dock(usst: Boolean) = if (usst) campusDock else classroom
+
+        fun progress(page: Float, usst: Boolean): Float =
+            if (usst) page + (page - 1f).coerceIn(0f, 1f) else page
     }
+}
+
+internal fun List<DockItem>.dragDestination(from: Int, position: Float): Int {
+    val slot = position.roundToInt().coerceIn(indices)
+    if (this[slot] != DockItem.Scan || from == slot) return slot
+    return if (from < slot) slot + 1 else slot - 1
 }
 
 /**
@@ -108,13 +132,13 @@ internal enum class DockPage(val section: LiteTab, val label: String = section.l
  */
 @Composable
 internal fun LiquidGlassDock(
-    selected: DockPage,
+    selected: DockItem,
     liveRollcallCount: Int,
     todoCount: Int,
-    onSelect: (DockPage) -> Unit,
+    onSelect: (DockItem) -> Unit,
     modifier: Modifier = Modifier,
     externalProgress: Float? = null,
-    tabs: List<DockPage>,
+    tabs: List<DockItem>,
 ) {
     val p = LocalLiteColors.current
     val haptic = LocalHapticFeedback.current
@@ -135,7 +159,7 @@ internal fun LiquidGlassDock(
             val clamped = externalProgress.coerceIn(0f, (count - 1).toFloat())
             pillPos.snapTo(clamped)
             val nearest = clamped.roundToInt().coerceIn(0, count - 1)
-            if (nearest != lastHapticIndex) {
+            if (nearest != lastHapticIndex && (tabs[nearest] != DockItem.Scan || selected == DockItem.Scan)) {
                 lastHapticIndex = nearest
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
@@ -196,9 +220,11 @@ internal fun LiquidGlassDock(
                             drawLine(p.glassHighlight, Offset(0f, 1f), Offset(size.width, 1f), 1.dp.toPx())
                         }
                         .padding(6.dp)
-                        .pointerInput(count) {
+                        .pointerInput(tabs) {
+                            var position = 0f
                             detectHorizontalDragGestures(
                                 onDragStart = {
+                                    position = selectedIndex.toFloat()
                                     dragging = true
                                     dragSpeed = 0f
                                 },
@@ -207,9 +233,10 @@ internal fun LiquidGlassDock(
                                     val slotW = size.width / count.toFloat()
                                     if (slotW > 1f) {
                                         dragSpeed = dragAmount
-                                        val target = (pillPos.value + dragAmount / slotW).coerceIn(-0.14f, (count - 1) + 0.14f)
+                                        val target = (position + dragAmount / slotW).coerceIn(-0.14f, (count - 1) + 0.14f)
+                                        position = target
                                         scope.launch { pillPos.snapTo(target) }
-                                        val nearest = target.roundToInt().coerceIn(0, count - 1)
+                                        val nearest = tabs.dragDestination(selectedIndex, target)
                                         if (nearest != lastHapticIndex) {
                                             lastHapticIndex = nearest
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -217,10 +244,10 @@ internal fun LiquidGlassDock(
                                     }
                                 },
                                 onDragEnd = {
-                                    val target = pillPos.value.roundToInt().coerceIn(0, count - 1)
+                                    val target = tabs.dragDestination(selectedIndex, position)
                                     dragging = false
                                     dragSpeed = 0f
-                                    select(tabs[target])
+                                    if (tabs[target] != DockItem.Scan) select(tabs[target])
                                     scope.launch {
                                         pillPos.animateTo(
                                             targetValue = target.toFloat(),
@@ -240,9 +267,14 @@ internal fun LiquidGlassDock(
                                 },
                             )
                         }
-                        .pointerInput(count) {
-                            detectTapGestures { offset ->
+                        .pointerInput(tabs) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown().position
+                                val offset = waitForUpOrCancellation()?.position ?: return@awaitEachGesture
                                 val idx = ((offset.x / size.width) * count).toInt().coerceIn(0, count - 1)
+                                if (tabs[idx] == DockItem.Scan && (dragging ||
+                                    (down - offset).getDistance() > viewConfiguration.touchSlop ||
+                                    (down.x / size.width * count).toInt() != idx)) return@awaitEachGesture
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 select(tabs[idx])
                             }
@@ -262,6 +294,7 @@ internal fun LiquidGlassDock(
                             .graphicsLayer {
                                 scaleX = stretchX
                                 scaleY = squishY
+                                if (count == 5 && selected != DockItem.Scan) alpha = abs(current - 2f).coerceAtMost(1f)
                             }
                             .clip(shape)
                             .background(Brush.verticalGradient(listOf(p.dockLensTop, p.dockLensBottom)))
@@ -273,7 +306,8 @@ internal fun LiquidGlassDock(
 
                     Row(modifier = Modifier.fillMaxSize()) {
                         tabs.forEachIndexed { idx, tab ->
-                            val proximity = (1f - abs(current - idx)).coerceIn(0f, 1f)
+                            val scan = tab == DockItem.Scan
+                            val proximity = if (scan && selected != tab) 0f else (1f - abs(current - idx)).coerceIn(0f, 1f)
                             val tint by animateColorAsState(
                                 targetValue = if (proximity > 0.5f) p.primary else p.ink2,
                                 animationSpec = tween(140),
@@ -308,7 +342,14 @@ internal fun LiquidGlassDock(
                                     verticalArrangement = Arrangement.Center,
                                 ) {
                                     Box(contentAlignment = Alignment.TopEnd) {
-                                        LiteIconView(
+                                        if (scan) Box(
+                                            Modifier.size(34.dp, 26.dp).background(
+                                                Brush.verticalGradient(listOf(p.accent, p.primary)), RoundedCornerShape(10.dp),
+                                            ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            LiteIconView(tab.icon, p.onPrimary, size = 20.dp, strokeWidthDp = 2f)
+                                        } else LiteIconView(
                                             icon = tab.icon,
                                             tint = tint,
                                             size = if (count > 3) 20.dp else 22.dp,
@@ -334,12 +375,12 @@ internal fun LiquidGlassDock(
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(2.dp))
+                                    Spacer(Modifier.height(if (scan) 0.dp else 2.dp))
                                     Text(
                                         text = tab.label,
-                                        color = tint,
+                                        color = if (scan) p.primary else tint,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (proximity > 0.5f) FontWeight.Bold else FontWeight.Medium,
+                                        fontWeight = if (scan || proximity > 0.5f) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                     )
                                 }

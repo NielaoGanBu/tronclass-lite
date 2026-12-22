@@ -24,11 +24,16 @@ val LocalBathHandoff = compositionLocalOf<BathScanHandoff?> { null }
 
 /** Shared camera to campus tab. Never store raw codes, save this state or cross a login change. */
 class BathScanHandoff internal constructor(
-    private val access: WalletAccess, private val login: WalletLogin.Connected,
+    internal val access: WalletAccess, internal val login: WalletLogin.Connected,
 ) {
     internal var pending by mutableStateOf<BathReference?>(null)
         private set
     private var seen = 0L
+
+    internal fun water(): BathControl? = if (access.login.value === login)
+        (access as? BathWaterAccess)?.waterFor(login) else null
+
+    fun needsOrderCheck() = water()?.state?.value?.unresolved == true
 
     fun offer(ref: BathReference): Boolean {
         if (access.login.value !== login || ref.mac || !ref.value.matches(Regex("[0-9]{7}"))) return false
@@ -56,7 +61,6 @@ internal fun BathDeviceButton(
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current as? ComponentActivity
     val active by rememberUpdatedState(foreground)
-    val allowed by rememberUpdatedState(enabled)
     var saved by remember { mutableStateOf(access.savedBathId(owner)) }
     var sheet by remember { mutableStateOf(false) }
     var scan by remember { mutableStateOf<Any?>(null) }
@@ -194,44 +198,9 @@ internal fun BathDeviceButton(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val preview = state.preview
             val device = preview?.device ?: legacy
-            val heading = when {
-                water == null -> "关联水控设备"
-                state.work == BathWork.ENDING -> "正在请求结束用水"
-                use != null && state.problem != null && use.canEnd -> "用水状态待核对"
-                use != null -> use.title()
-                state.work == BathWork.STARTING -> "正在核对开水请求"
-                device != null -> "确认洗浴设备"
-                else -> "水控洗浴"
-            }
-            Text(heading, fontSize = 21.sp, color = c.text, fontWeight = FontWeight.Bold)
-            Text(login.project.name, color = c.muted, fontSize = 14.sp)
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (use != null && water != null) {
-                BathOrderContent(use, state, foreground,
-                    onCheck = { scope.launch { if (live()) water.checkOrder(manual = true) } },
-                    onConfirmReceipt = { scope.launch { if (live()) water.confirmReceipt(use) } },
-                    onEnd = { scope.launch { water.end(use, ::live) } },
-                    onDismiss = ::dismiss,
-                )
-                return@Column
-            }
-            if (state.work == BathWork.STARTING) {
-                Text("正在核对设备、价格和订单。请勿重复操作，关闭页面不会结束用水。", color = c.mustInk)
-                return@Column
-            }
-            state.problem?.let { Text(it.hint(), color = c.mustInk, fontSize = 14.sp) }
+            BathDetails(login, water, state, device, busy, enabled, foreground, ::live, ::dismiss)
+            if (use != null || state.work == BathWork.STARTING) return@Column
             if (device != null) {
-                BathDeviceInfo(device, preview)
-                if (preview?.ready == true && water != null) {
-                    Text("请与面前的设备核对编号和位置。确认后将提交开水订单，按以上规则从住理余额扣费。", color = c.muted,
-                        fontSize = 14.sp, lineHeight = 20.sp)
-                    Button(
-                        enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-                        shape = RoundedCornerShape(16.dp),
-                        onClick = { scope.launch { water.start(preview) { live() && allowed } } },
-                    ) { Text("确认开水", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
-                }
                 if (device.id != saved) {
                     TextButton(onClick = {
                         try {
@@ -289,6 +258,64 @@ internal fun BathDeviceButton(
                     Text("手动输入编号")
                 }
             }
+        }
+    }
+}
+
+
+/** Both entry points use the very same quote, confirmation, stop and settlement actions. */
+@Composable
+internal fun BathDetails(
+    login: WalletLogin.Connected, water: BathControl?, state: BathState, device: BathDevice?,
+    busy: Boolean, enabled: Boolean, foreground: Boolean, live: () -> Boolean,
+    onDismiss: () -> Unit, inline: Boolean = false,
+) {
+    val c = LocalKbColors.current
+    val use = state.use
+    val scope = rememberCoroutineScope()
+    val allowed by rememberUpdatedState(enabled)
+    val preview = state.preview
+    val heading = when {
+        water == null -> "关联水控设备"
+        state.work == BathWork.ENDING -> "正在请求结束用水"
+        use != null && state.problem != null && use.canEnd -> "用水状态待核对"
+        use != null -> use.title()
+        state.work == BathWork.STARTING -> "正在核对开水请求"
+        device != null -> "确认洗浴设备"
+        else -> "水控洗浴"
+    }
+    Text(heading, fontSize = 21.sp, color = c.text, fontWeight = FontWeight.Bold)
+    Text(login.project.name, color = c.muted, fontSize = 14.sp)
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (use != null && water != null) {
+        BathOrderContent(use, state, foreground,
+            onCheck = { scope.launch { if (live()) water.checkOrder(manual = true) } },
+            onConfirmReceipt = { scope.launch { if (live()) water.confirmReceipt(use) } },
+            onEnd = { scope.launch { if (live() && water.state.value.use === use) water.end(use, live) } },
+            onDismiss = onDismiss, showWalletReturn = !inline,
+        )
+        return
+    }
+    if (state.work == BathWork.STARTING) {
+        Text("正在核对设备、价格和订单。请勿重复操作，关闭页面不会结束用水。", color = c.mustInk)
+        return
+    }
+    state.problem?.let { Text(it.hint(), color = c.mustInk, fontSize = 14.sp) }
+    if (device != null) {
+        BathDeviceInfo(device, preview)
+        if (preview?.ready == true && water != null) {
+            Text("请与面前的设备核对编号和位置。确认后将提交开水订单，按以上规则从住理余额扣费。", color = c.muted,
+                fontSize = 14.sp, lineHeight = 20.sp)
+            Button(
+                enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                shape = RoundedCornerShape(16.dp),
+                onClick = {
+                    scope.launch {
+                        if (live() && water.state.value.preview === preview) water.start(preview) { live() && allowed }
+                    }
+                },
+            ) { Text("确认开水", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
         }
     }
 }

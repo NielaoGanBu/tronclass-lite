@@ -38,8 +38,8 @@ android {
         // Release contract targets Android 16 until the next platform migration.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 317
-        versionName = "3.0.4"
+        versionCode = 318
+        versionName = "3.0.5"
         buildConfigField("String", "USST_RELAY_DIGEST", "\"\"")
 
         ndk {
@@ -76,6 +76,8 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            // 调试包也可校验正式版同一份 .usst 配置，仍不内置地址或授权。
+            buildConfigField("String", "USST_RELAY_DIGEST", "\"$relayDigest\"")
             // API 35 模拟器使用 x86_64。发行包继续只含 arm64-v8a。
             ndk.abiFilters += listOf("x86_64")
         }

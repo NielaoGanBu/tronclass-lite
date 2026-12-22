@@ -190,24 +190,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                     LaunchedEffect(water, foreground, resumeCount, connectivity) {
                         if (foreground && access.login.value === current) water.checkOrder()
                     }
-                    LaunchedEffect(water, foreground, bath.use?.stage, bath.problem) {
-                        val phase = bath.use?.stage ?: return@LaunchedEffect
-                        if (!foreground || !bath.unresolved || bath.problem != null ||
-                            phase == BathStage.OTHER || phase == BathStage.REVIEW_RECEIPT) return@LaunchedEffect
-                        // Keep an active on-screen fee current. Other states get bounded read-only
-                        // checks, then wait for the user or a foreground/network transition.
-                        var reads = 0
-                        while (phase == BathStage.ACTIVE || reads < 6) {
-                            delay(when {
-                                phase == BathStage.ACTIVE -> 15_000L
-                                reads < 3 -> 3_000L
-                                else -> 10_000L
-                            })
-                            if (access.login.value !== current || water.state.value.use?.stage != phase) break
-                            water.checkOrder()
-                            reads++
-                        }
-                    }
+                    PollBathOrder(water, foreground, bath) { access.login.value === current }
                     LaunchedEffect(water, foreground, bath.use?.terminal) {
                         if (foreground && bath.use?.terminal == true && !controller.state.value.unresolved) {
                             controller.refresh()
@@ -463,4 +446,29 @@ internal fun ZhuliAttribution() {
     Text("第三方学习项目，未获厂商授权。", color = c.muted, fontSize = 13.sp)
     Spacer(Modifier.height(12.dp))
     Text(license, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp)
+}
+
+@Composable
+internal fun PollBathOrder(
+    water: top.nyqking.wallet.BathControl, foreground: Boolean, bath: BathState,
+    currentLogin: () -> Boolean,
+) {
+    LaunchedEffect(water, foreground, bath.use?.stage, bath.problem) {
+        val phase = bath.use?.stage ?: return@LaunchedEffect
+        if (!foreground || !bath.unresolved || bath.problem != null ||
+            phase == BathStage.OTHER || phase == BathStage.REVIEW_RECEIPT) return@LaunchedEffect
+        // Keep an active on-screen fee current. Other states get bounded read-only
+        // checks, then wait for the user or a foreground/network transition.
+        var reads = 0
+        while (phase == BathStage.ACTIVE || reads < 6) {
+            delay(when {
+                phase == BathStage.ACTIVE -> 15_000L
+                reads < 3 -> 3_000L
+                else -> 10_000L
+            })
+            if (!currentLogin() || water.state.value.use?.stage != phase) break
+            water.checkOrder()
+            reads++
+        }
+    }
 }

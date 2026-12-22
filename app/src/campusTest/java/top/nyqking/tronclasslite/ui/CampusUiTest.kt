@@ -226,7 +226,8 @@ class CampusUiTest {
             tab = LiteTab.Tools
         }
         try {
-            ui.setContent { ClassroomContent(state) }
+            // 这条用例固定验证未配置校外通道的直连模式，避免受构建时注入的公开摘要影响。
+            ui.setContent { ClassroomContent(state, relayDigest = "") }
             ui.awaitText("刷新电费")
             ui.tab("校园").assertIsSelected()
             ui.onNodeWithText("36.50 元").assertIsDisplayed()

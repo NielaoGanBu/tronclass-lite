@@ -20,6 +20,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -111,6 +112,7 @@ import top.nyqking.tronclasslite.R
 import top.nyqking.tronclasslite.RollcallWatch
 import top.nyqking.tronclasslite.data.AccountPreferences
 import top.nyqking.tronclasslite.data.ActivityItem
+import top.nyqking.tronclasslite.data.AnswerOutcome
 import top.nyqking.tronclasslite.data.AppUpdateInfo
 import top.nyqking.tronclasslite.data.NoticeCenter
 import top.nyqking.tronclasslite.data.SchoolSession
@@ -126,6 +128,7 @@ import top.nyqking.tronclasslite.data.ForumCategoryItem
 import top.nyqking.tronclasslite.data.ForumTopicItem
 import top.nyqking.tronclasslite.data.HomeRefresh
 import top.nyqking.tronclasslite.data.HomeSnapshot
+import top.nyqking.tronclasslite.data.QrRollcallPayload
 import top.nyqking.tronclasslite.data.RollcallItem
 import top.nyqking.tronclasslite.data.SessionExpiredException
 import top.nyqking.tronclasslite.data.ShareCopies
@@ -179,6 +182,7 @@ sealed interface Route {
 
 sealed interface ScanTarget {
     data object BathDevice : ScanTarget
+    data object Unified : ScanTarget
     data object Smart : ScanTarget
     data class RollcallQr(val rollcallId: Long, val courseName: String) : ScanTarget
 }
@@ -188,6 +192,9 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     internal var messageTarget by mutableStateOf<Long?>(null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val api = TronClassApi(store)
+    internal val scanActions = ScanActions(scope, store.sessionEpoch::capture,
+        answer = { api.answerQrRollcall(it.rollcallId, it.data) },
+        refresh = { loadRollcalls(quiet = true) })
     private val shares = ShareCopies(File(store.application.cacheDir, "shares"))
     private var shareCleanup: Job? = null
 
@@ -545,7 +552,20 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         if (refresh) loadRollcalls(quiet = false)
     }
 
-    fun openScan(target: ScanTarget) = push(Route.ScanPage(target))
+    fun openScan(target: ScanTarget) {
+        if (currentRoute is Route.ScanPage) return
+        if (target == ScanTarget.Unified && (currentRoute != Route.Home || !CampusSession.isUsst(site))) return
+        push(Route.ScanPage(target))
+    }
+
+    internal suspend fun signScanned(
+        qr: QrRollcallPayload,
+        actions: ScanActions = scanActions,
+    ): AnswerOutcome {
+        if (user == null) return AnswerOutcome(false, "请先登录学校账号后再签到")
+        val status = rollcalls.firstOrNull { it.id == qr.rollcallId }?.let(Fmt::attendanceBucket)
+        return actions.sign(qr, status == Fmt.AttendanceBucket.ON_CALL || status == Fmt.AttendanceBucket.LATE)
+    }
 
     /**
      * 刷新学期、课程、待办与点名。[userInitiated] 为 true（顶栏 / 页面上的刷新按钮）时点名刷新会做逐课兜底扫描，
@@ -980,19 +1000,21 @@ private fun CampusContent(
                 }
                 LaunchedEffect(pagerState) {
                     // 首帧只是初始位置，不是一次手势。不能把它写回并盖掉冷启动组件的指定目标。
-                    snapshotFlow { pagerState.settledPage }.drop(1).collect { page ->
-                        if (!pagerState.isScrollInProgress) app.tab = tabs[page].target(app.lastStudy)
+                    // settledPage 可能先于惯性滚动结束变化。一起观察停止状态，否则刚滑完的下一次点击会回到旧页。
+                    snapshotFlow { if (pagerState.isScrollInProgress) null else pagerState.currentPage }.drop(1).collect { page ->
+                        if (page != null) app.tab = tabs[page].target(app.lastStudy)
                     }
                 }
 
                 val activeScan = app.currentRoute as? Route.ScanPage
+                val unified = activeScan?.target == ScanTarget.Unified
                 val baseRoute = if (activeScan != null) {
                     app.backStack.dropLast(1).lastOrNull() ?: Route.Home
                 } else {
                     app.currentRoute
                 }
                 var lastScanTarget by remember { mutableStateOf<ScanTarget>(ScanTarget.Smart) }
-                if (activeScan != null) {
+                if (activeScan != null && !unified) {
                     lastScanTarget = activeScan.target
                 }
 
@@ -1058,9 +1080,11 @@ private fun CampusContent(
                                         HorizontalPager(
                                             state = pagerState,
                                             beyondViewportPageCount = 1,
-                                            userScrollEnabled = !campus.editing,
+                                            userScrollEnabled = !campus.editing && activeScan == null,
                                             key = { tabs[it].name },
-                                            modifier = capture.fillMaxSize(),
+                                            modifier = capture.fillMaxSize().then(
+                                                if (unified) Modifier.clearAndSetSemantics {} else Modifier,
+                                            ),
                                         ) { page ->
                                             val tab = tabs[page].target(app.lastStudy)
                                             Box(
@@ -1100,7 +1124,7 @@ private fun CampusContent(
                                             tabs[selectedPage]
                                         } else tabs[pagerState.currentPage]
                                         val shownTab = shownPage.target(app.lastStudy)
-                                        GlassTopBar(
+                                        if (!unified) GlassTopBar(
                                             modifier = Modifier.trackCoverBar(clip.homeBar),
                                             title = shownTab.label,
                                             headingContent = if (shownPage == DockPage.Study) {
@@ -1182,16 +1206,42 @@ private fun CampusContent(
                                             },
                                         )
 
+                                        fun leaveScanner(page: DockPage?) {
+                                            if (!unified || app.currentRoute !== activeScan) return
+                                            if (page != null) {
+                                                pagerState.requestScrollToPage(tabs.indexOf(page))
+                                                app.tab = page.target(app.lastStudy)
+                                            }
+                                            app.pop()
+                                        }
                                         val pagerProgress = pagerState.currentPage + pagerState.currentPageOffsetFraction
-                                        if (!campus.editing) LiquidGlassDock(
-                                            selected = shownPage,
-                                            tabs = tabs,
-                                            liveRollcallCount = liveCount,
-                                            todoCount = if (offline) 0 else app.todos.size,
-                                            externalProgress = pagerProgress,
-                                            onSelect = { app.tab = it.target(app.lastStudy) },
-                                            modifier = Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock),
-                                        )
+                                        val dock: @Composable BoxScope.((DockPage?) -> Unit) -> Unit = { leave ->
+                                            LiquidGlassDock(
+                                                selected = if (unified) DockItem.Scan else shownPage,
+                                                tabs = DockPage.dock(usst),
+                                                liveRollcallCount = liveCount,
+                                                todoCount = if (offline) 0 else app.todos.size,
+                                                externalProgress = if (unified) 2f else DockPage.progress(pagerProgress, usst),
+                                                onSelect = { item ->
+                                                    when (item) {
+                                                        DockItem.Scan -> if (!pagerState.isScrollInProgress &&
+                                                            pagerState.currentPage == selectedPage && foreground &&
+                                                            !campus.hasOverlay && !updateVisible && app.currentRoute == Route.Home
+                                                        ) app.openScan(ScanTarget.Unified)
+                                                        is DockPage -> if (unified) leave(item)
+                                                            else app.tab = item.target(app.lastStudy)
+                                                    }
+                                                },
+                                                modifier = Modifier.align(Alignment.BottomCenter).trackCoverBar(clip.dock),
+                                            )
+                                        }
+                                        if (unified) {
+                                            UnifiedScanPage(
+                                                app = app, foreground = foreground && !updateVisible && !campus.hasOverlay &&
+                                                    !pagerState.isScrollInProgress && app.currentRoute === activeScan,
+                                                onLeave = ::leaveScanner, dock = dock,
+                                            )
+                                        } else if (!campus.editing) dock(::leaveScanner)
                                     }
                                 }
 
@@ -1281,13 +1331,15 @@ private fun CampusContent(
                 }
 
                 AnimatedVisibility(
-                    visible = activeScan != null,
+                    visible = activeScan != null && !unified,
                     enter = fadeIn(tween(200)) + slideInVertically(
                         spring(dampingRatio = 0.88f, stiffness = 420f),
                     ) { it / 10 },
                     exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 10 },
                 ) {
-                    ScanScreen(app, lastScanTarget) { app.pop() }
+                    ScanScreen(app, lastScanTarget, active = activeScan != null && !unified && foreground && !updateVisible) {
+                        if (app.currentRoute === activeScan) app.pop()
+                    }
                 }
             }
         }

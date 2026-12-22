@@ -106,6 +106,7 @@ internal fun BathDeviceInfo(device: BathDevice, preview: BathPreview?) {
 internal fun BathOrderContent(
     use: BathUse, state: BathState, foreground: Boolean,
     onCheck: () -> Unit, onConfirmReceipt: () -> Unit, onEnd: () -> Unit, onDismiss: () -> Unit,
+    showWalletReturn: Boolean = true,
 ) {
     val c = LocalKbColors.current
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = c.surfaceSubtle) {
@@ -127,7 +128,7 @@ internal fun BathOrderContent(
     }
     val ready = foreground && !state.busy
     if (use.terminal) {
-        Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("完成") }
+        Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text(if (showWalletReturn) "完成" else "继续扫码") }
         return
     }
     if (use.canEnd) {
@@ -157,5 +158,5 @@ internal fun BathOrderContent(
     OutlinedButton(onClick = onCheck, enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text("核对用水订单")
     }
-    TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("返回钱包") }
+    if (showWalletReturn) TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("返回钱包") }
 }
