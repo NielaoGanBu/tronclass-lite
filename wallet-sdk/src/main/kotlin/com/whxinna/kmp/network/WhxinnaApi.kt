@@ -436,18 +436,14 @@ class WhxinnaApi(
         return parseDeviceInfo(obj).copy(projectConfirmed = routed || echoed)
     }
 
-    /**
-     * `GET /webapi/v1/device/refresh_device_status?device_id=...` (`ht.refreshDeviceStatusByDeviceId`).
-     * Falls back to `getDeviceById(deviceId)` if the refresh response does not contain a full device object.
-     */
+    /** A cached get_by_id record is not a live acknowledgement. */
     suspend fun refreshDeviceStatus(deviceId: String): DeviceInfo {
         val data = requestProject(
             path = "/webapi/v1/device/refresh_device_status",
-            params = mapOf("device_id" to deviceId)
+            params = mapOf("device_id" to deviceId),
+            water = true,
         )
-        val obj = data as? JsonObject
-        val parsed = obj?.let(::parseDeviceInfo)
-        return if (parsed != null && parsed.deviceId.isNotBlank()) parsed else getDeviceById(deviceId)
+        return parseDeviceInfo(data as? JsonObject ?: JsonObject(emptyMap()))
     }
 
     suspend fun getDeviceChargeRule(deviceId: String, staffGroupId: String = ""): ChargeRuleInfo {
@@ -1211,8 +1207,12 @@ class WhxinnaApi(
         waterSupplyTime = obj.str("water_supply_time"),
         groupId = obj.int("group_id"),
         consumeType = obj.str("consume_type", "type"),
-        statusConfirmed = listOf("status", "consume_status", "repair_status", "appointment_status")
-            .all { (obj[it] as? JsonPrimitive)?.intOrNull != null },
+        // Older controllers omit reservation and repair flags when not applicable.
+        // An explicitly malformed field must never look like an absent flag.
+        statusConfirmed = listOf("status", "consume_status").all { (obj[it] as? JsonPrimitive)?.intOrNull != null },
+        statusMalformed = listOf("status", "consume_status", "repair_status", "appointment_status").any {
+            it in obj && (obj[it] as? JsonPrimitive)?.intOrNull == null
+        },
     )
 
     private fun parseChargeRule(obj: JsonObject, fallbackDeviceId: String): ChargeRuleInfo = ChargeRuleInfo(

@@ -252,8 +252,14 @@ class WhxinnaWalletAccess internal constructor(
         return BathDevice(device.deviceId, clean(device.deviceName).ifBlank { "水控设备" },
             listOf(device.buildingName, device.floorName, device.roomName)
                 .map(::clean).filter(String::isNotBlank).joinToString(" · "),
-            if (device.statusText == "正常" && !device.readyForWater())
-                "待核实" else device.statusText)
+            when (device.waterProblem()) {
+                BathProblem.BUSY -> "上次显示繁忙，确认时重查"
+                BathProblem.OFFLINE -> "上次显示离线，确认时重查"
+                BathProblem.INCOMPLETE_STATUS -> "确认时查询实时状态"
+                BathProblem.UNAVAILABLE -> "状态异常"
+                BathProblem.REPAIR -> "维修"
+                else -> device.statusText
+            })
     }
 
     override fun savedBathId(owner: WalletId): String? {

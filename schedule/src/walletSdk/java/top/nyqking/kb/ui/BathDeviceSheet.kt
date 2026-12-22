@@ -304,7 +304,7 @@ internal fun BathDetails(
     if (device != null) {
         BathDeviceInfo(device, preview)
         if (preview?.ready == true && water != null) {
-            Text("请与面前的设备核对编号和位置。确认后将提交开水订单，按以上规则从住理余额扣费。", color = c.muted,
+            Text("请核对设备编号和位置。确认后先查询实时状态，设备可用才会开水，并按以上规则从住理余额扣费。", color = c.muted,
                 fontSize = 14.sp, lineHeight = 20.sp)
             Button(
                 enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),

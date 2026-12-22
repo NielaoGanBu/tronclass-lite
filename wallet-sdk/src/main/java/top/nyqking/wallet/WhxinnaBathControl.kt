@@ -256,6 +256,10 @@ internal class WhxinnaBathControl(
                 val device = preview.device.id
                 val fresh = access.quote(login, checkNotNull(BathReference.parse(device)))
                 if (!permitted(ticket, foreground)) return@operation
+                if (fresh.preview.block != null) {
+                    present(fresh)
+                    return@operation
+                }
                 if (!accepted.unchanged(fresh) || now() - originalTime !in 0..QUOTE_TTL) {
                     present(fresh, BathProblem.CHANGED)
                     return@operation
@@ -266,9 +270,16 @@ internal class WhxinnaBathControl(
                     collectGprsDeviceStatus(device, login.owner.wallet, network, mapOf("pay_channel" to "balance"))
                 }
                 if (!permitted(ticket, foreground)) return@operation
-                if (online.deviceId != device || !online.readyForWater() || online.waterNetwork() != network ||
-                    online.consumeType !in setOf("", "bath")) {
-                    failed(BathProblem.UNAVAILABLE)
+                var problem = online.liveProblem(device, network)
+                if (problem == BathProblem.INCOMPLETE_STATUS) {
+                    // A partial response for this exact device permits one read,
+                    // never a second device command or an order retry.
+                    val refreshed = access.waterCall(login) { refreshDeviceStatus(device) }
+                    if (!permitted(ticket, foreground)) return@operation
+                    problem = refreshed.liveProblem(device, network)
+                }
+                if (problem != null) {
+                    failed(problem)
                     return@operation
                 }
                 if (recover() || !permitted(ticket, foreground)) return@operation

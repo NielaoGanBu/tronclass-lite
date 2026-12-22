@@ -25,13 +25,11 @@ class BathGuardTest {
             good.replace(""""project_id":"campus"""", """"pid":"test-app","server_appid":"other""""),
             good.replace(""""project_id":"campus"""", """"server_id":"unrelated""""),
             good.replace("bath", "washer"),
-            good.replace(""""status":1""", """"status":3"""),
             good.replace(""""status":1""", """"status":6"""),
-            good.replace(""""status":1""", """"status":0"""),
-            good.replace(""""consume_status":1""", """"consume_status":2"""),
+            good.replace(""""status":1""", """"status":99"""),
             good.replace(""""appointment_status":1""", """"appointment_status":2"""),
             good.replace(""""repair_status":0""", """"repair_status":2"""),
-            good.replace(""""appointment_status":1,""", ""),
+            good.replace(""""appointment_status":1""", """"appointment_status":null"""),
             good.replace(""""repair_status":0""", """"repair_status":false"""),
             good.replace(""""net_type":1""", """"net_type":4"""),
             good.replace(""""net_type":1""", """"net_type":99"""),
@@ -42,6 +40,87 @@ class BathGuardTest {
             blocked()
         }
         assertFalse("get" in calls)
+    }
+
+    @Test fun staleBusyPreviewOnlyStartsAfterLiveCheckAndConfirmation() = bathTest {
+        online = device
+        device = device.replace(""""consume_status":1""", """"consume_status":2""")
+        val preview = inspect()
+        assertTrue(preview.device.status.contains("繁忙"))
+        assertFalse("collect_gprs_device_status" in calls)
+        assertEquals(0, starts)
+        control.start(preview) { true }
+        assertEquals(BathStage.ACTIVE, state.use?.stage)
+        assertEquals(1, starts)
+        assertEquals(1, calls.count { it == "collect_gprs_device_status" })
+    }
+
+    @Test fun partialStatusUsesOneSameDeviceRefreshOnlyAfterConfirmation() = bathTest {
+        device = device.replace(""""appointment_status":1,""", "").replace(""""status":1,""", "")
+        online = """{"device_id":"$deviceId","status":1}"""
+        refreshed = """{"device_id":"$deviceId","status":"1","consume_status":"1"}"""
+        val preview = inspect()
+        assertFalse("refresh_device_status" in calls)
+        control.start(preview) { true }
+        assertEquals(1, starts)
+        assertEquals(1, calls.count { it == "refresh_device_status" })
+        assertEquals(1, calls.count { it == "collect_gprs_device_status" })
+    }
+
+    @Test fun offlineSnapshotCanRecoverButMaintenanceOnRecheckStopsBeforeProbe() = bathTest {
+        val original = device
+        device = original.replace(""""status":1""", """"status":3""")
+        val preview = inspect()
+        device = original.replace(""""status":1""", """"status":6""")
+        control.start(preview) { true }
+        assertEquals(BathProblem.MAINTENANCE, state.preview?.block)
+        assertFalse("collect_gprs_device_status" in calls)
+        assertEquals(0, starts)
+        device = original.replace(""""status":1""", """"status":3""")
+        online = original
+        begin()
+        assertEquals(1, starts)
+    }
+
+    @Test fun cancellationDuringRefreshPreventsOrdering() = bathTest {
+        online = """{"device_id":"$deviceId"}"""
+        refreshed = device
+        hook = { if (it == "refresh_device_status") control.leave() }
+        begin()
+        assertTrue("refresh_device_status" in calls)
+        assertEquals(0, starts)
+        assertTrue(data.isEmpty())
+    }
+
+    @Test fun refreshedStatusMustBeCurrentAndInScope() = bathTest {
+        online = """{"device_id":"$deviceId","status":0}"""
+        for (bad in listOf("{}", online!!, device.replace(deviceId, "other1"),
+            device.replace("campus", "other"), device.replace("bath", "washer"),
+            device.replace(""""net_type":1""", """"net_type":5"""))) {
+            refreshed = bad
+            begin()
+            assertEquals(0, starts)
+            assertTrue(data.isEmpty())
+        }
+    }
+
+    @Test fun unavailableLiveStatesAreNotRetriedOrCombinedIntoAGenericError() = bathTest {
+        refreshed = device
+        for ((field, reason) in listOf(
+            """"status":3""" to BathProblem.OFFLINE,
+            """"status":6""" to BathProblem.MAINTENANCE,
+            """"consume_status":2""" to BathProblem.BUSY,
+            """"appointment_status":2""" to BathProblem.RESERVED,
+            """"repair_status":1""" to BathProblem.REPAIR,
+            """"repair_status":false""" to BathProblem.UNAVAILABLE,
+        )) {
+            val name = field.substringBefore(':')
+            online = device.replace(Regex(name + ":[0-9]"), field)
+            begin()
+            assertEquals(reason, state.problem)
+            assertEquals(0, starts)
+            assertFalse("refresh_device_status" in calls)
+        }
     }
 
     @Test fun projectScopedLookupWithoutEchoCanStartOnlyAfterConfirmation() = bathTest {

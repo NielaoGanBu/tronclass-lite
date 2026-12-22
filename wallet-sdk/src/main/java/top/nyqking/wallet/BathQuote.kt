@@ -13,8 +13,29 @@ internal class BathQuote(
         preview.device.location == next.preview.device.location
 }
 
-internal fun DeviceInfo.readyForWater(): Boolean =
-    statusConfirmed && status == 1 && consumeStatus == 1 && repairStatus == 0 && appointmentStatus in 0..1
+internal fun DeviceInfo.waterProblem(): BathProblem? = when {
+    status == 6 -> BathProblem.MAINTENANCE
+    repairStatus != 0 -> BathProblem.REPAIR
+    appointmentStatus == 2 -> BathProblem.RESERVED
+    status == 3 -> BathProblem.OFFLINE
+    consumeStatus == 2 -> BathProblem.BUSY
+    statusMalformed || appointmentStatus !in 0..1 || consumeStatus !in 0..2 -> BathProblem.UNAVAILABLE
+    !statusConfirmed || status == 0 -> BathProblem.INCOMPLETE_STATUS
+    status != 1 -> BathProblem.UNAVAILABLE
+    else -> null
+}
+
+internal fun DeviceInfo.liveProblem(id: String, channel: Int): BathProblem? {
+    if (deviceId != id) return BathProblem.DEVICE
+    if (consumeType !in setOf("", "bath")) return BathProblem.UNSUPPORTED
+    val problem = waterProblem()
+    if (problem != null && problem != BathProblem.INCOMPLETE_STATUS) return problem
+    // Status-only replies can omit radio metadata. Never accept a different channel.
+    if (netType != 0 || primaryConsumeNetType != 0 || netModule.isNotBlank()) {
+        if (waterNetwork() != channel) return BathProblem.UNSUPPORTED
+    }
+    return problem
+}
 
 /** No implicit "network 1" fallback and no BLE, local commands or alternate transport retry. */
 internal fun DeviceInfo.waterNetwork(): Int? {
@@ -54,7 +75,12 @@ internal suspend fun WhxinnaWalletAccess.quote(
     }
     if (info.consumeType.isNotBlank() && info.consumeType != "bath") return blocked(BathProblem.UNSUPPORTED)
     val network = info.waterNetwork() ?: return blocked(BathProblem.UNSUPPORTED)
-    if (!info.readyForWater()) return blocked(BathProblem.UNAVAILABLE)
+    // get_by_id may still describe the previous shower. A quote does not start
+    // a device. Require an independent live check after the user confirms.
+    when (val cached = info.waterProblem()) {
+        null, BathProblem.BUSY, BathProblem.INCOMPLETE_STATUS, BathProblem.OFFLINE -> Unit
+        else -> return blocked(cached)
+    }
 
     val rule = waterCall(login) {
         getDeviceChargeRule(device.id, checkNotNull(currentSession()).userInfo.staffGroupId)

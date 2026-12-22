@@ -142,6 +142,7 @@ data class DeviceInfo(
     @kotlinx.serialization.Transient val floorId: String = "",
     @kotlinx.serialization.Transient val roomId: String = "",
     @kotlinx.serialization.Transient val statusConfirmed: Boolean = false,
+    @kotlinx.serialization.Transient val statusMalformed: Boolean = false,
 ) {
     val isBusy: Boolean get() = consumeStatus == 2
     val isReserved: Boolean get() = appointmentStatus == 2

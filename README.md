@@ -2,7 +2,7 @@
 
 上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载 v3.0.7 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.0.7/TronClass-Lite-3.0.7.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
+**[下载 v3.0.8 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.0.8/TronClass-Lite-3.0.8.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
 Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 

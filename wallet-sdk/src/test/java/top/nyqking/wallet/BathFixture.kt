@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -46,6 +47,7 @@ internal class BathFixture {
     val ends get() = calls.count { it == "remote_end_order" }
     var device = """{"device_id":"$deviceId","device_name":"模拟淋浴","project_id":"campus","consume_type":"bath","status":1,"net_type":1,"consume_status":1,"appointment_status":1,"repair_status":0}"""
     var online: String? = null
+    var refreshed: String = "{}"
     var showers = "[]"
     var price = """{"id":"rule","device_id":"$deviceId","unit_price_fen":6,"billing_unit":"元/升","pre_deduct_fen":300,"min_balance_fen":200}"""
     var methods = """{"pay_methods":[{"name":"balance","consume_mode":0,"extensions":{"balance":6.25,"is_hidden":false}},{"name":"alipay_withhold","consume_mode":5}]}"""
@@ -121,6 +123,11 @@ internal class BathFixture {
             }
             "staff/query_pending_order" -> pending
             "device/collect_gprs_device_status" -> online ?: device
+            "device/refresh_device_status" -> {
+                assertEquals(deviceId, q["device_id"])
+                assertNull(q["send_to_device"])
+                refreshed
+            }
             "consume/create_order" -> create
             "consume/remote_end_order" -> end
             "staff/get_bill_detail_by_id" -> {
