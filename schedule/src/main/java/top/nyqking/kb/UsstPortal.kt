@@ -22,6 +22,7 @@ internal class UsstPortal(
         val body: String,
         val setCookies: List<String> = emptyList(),
         val contentType: String? = null,
+        val serverMillis: Long = 0L,
     )
 
     interface Transport {
@@ -29,12 +30,16 @@ internal class UsstPortal(
         fun setCookie(url: String, value: String)
         fun flushCookies() {}
         fun send(url: String, body: String?, cookies: String): Response
+        fun sendAddition(url: String, body: String, cookies: String, guard: () -> Unit): Response =
+            throw IllegalStateException("该传输未启用加选")
     }
 
     internal class SchoolHttps(private val tunnel: DormTunnel? = null) : Transport {
         override fun getCookies(url: String) = CookieManager.getInstance().getCookie(url).orEmpty()
         override fun setCookie(url: String, value: String) = CookieManager.getInstance().setCookie(url, value)
         override fun flushCookies() = CookieManager.getInstance().flush()
+        override fun sendAddition(url: String, body: String, cookies: String, guard: () -> Unit) =
+            SelectionPost.send(url, body, cookies, guard)
 
         override fun send(url: String, body: String?, cookies: String): Response {
             val uri = URI(url)
@@ -63,7 +68,9 @@ internal class UsstPortal(
                     connection.setRequestProperty("X-Requested-With", "XMLHttpRequest")
                     connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                     connection.setRequestProperty("Origin", JWGL)
-                    connection.setRequestProperty("Referer", "$JWGL/jwglxt/xtgl/index_initMenu.html")
+                    val referrer = if (uri.rawPath.startsWith(SelectionPost.PREFIX)) SelectionRound.ENTRY
+                        else "$JWGL/jwglxt/xtgl/index_initMenu.html"
+                    connection.setRequestProperty("Referer", referrer)
                     connection.setFixedLengthStreamingMode(bytes.size)
                     connection.outputStream.use { it.write(bytes) }
                 }
@@ -81,7 +88,7 @@ internal class UsstPortal(
                     }
                     result.toString().removePrefix("\uFEFF")
                 } else ""
-                return Response(status, connection.getHeaderField("Location"), page, updates, connection.contentType)
+                return Response(status, connection.getHeaderField("Location"), page, updates, connection.contentType, connection.date)
             } finally {
                 connection.disconnect()
             }
@@ -173,12 +180,49 @@ internal class UsstPortal(
         return reply
     }
 
-    fun read(path: String, form: Map<String, String>?): String {
-        require(path.startsWith("/jwglxt/") && ".." !in path && '#' !in path)
-        val body = form?.entries?.joinToString("&") { (k, v) ->
+    private fun encode(form: Map<String, String>) = form.entries.joinToString("&") { (k, v) ->
             "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
         }
-        val result = exchange(JWGL + path, body)
+
+    fun selectionPage(): Response {
+        val result = exchange(SelectionRound.ENTRY)
+        if (result.status != 200 || isLoginPage(result.body)) throw SignInRequired()
+        return result
+    }
+
+    /** 绑定本次核验的站内会话，包括等待连接和真正写出请求体之前。 */
+    fun selectionGuard(): () -> Unit {
+        val url = JWGL + SelectionPost.ADD
+        val before = transport.getCookies(url).takeIf { it.isNotBlank() } ?: throw SignInRequired()
+        return {
+            ensureCurrent()
+            if (transport.getCookies(url) != before) throw SignInRequired()
+        }
+    }
+
+    fun submitSelection(form: Map<String, String>, current: () -> Unit): Response {
+        val url = JWGL + SelectionPost.ADD
+        val cookies = transport.getCookies(url)
+        current()
+        val response = transport.sendAddition(url, encode(form), cookies, current)
+        ensureCurrent()
+        if (response.status in setOf(401, 403, 901) || response.status in redirects || isLoginPage(response.body))
+            throw SignInRequired()
+        if (response.status != 200) throw HttpFailure(response.status)
+        for (header in response.setCookies) {
+            ensureCurrent()
+            transport.setCookie(url, header)
+        }
+        return response
+    }
+
+    fun read(path: String, form: Map<String, String>?): String {
+        require(path.startsWith("/jwglxt/") && ".." !in path && '#' !in path)
+        if (path.startsWith(SelectionPost.PREFIX)) {
+            require(path in setOf(SelectionPost.TITLE, SelectionPost.CONFLICT) ||
+                SelectionRead.entries.any { path.substringBefore('?') == it.path })
+        }
+        val result = exchange(JWGL + path, form?.let(::encode))
         if (result.status != 200 || isLoginPage(result.body)) throw SignInRequired()
         return result.body
     }

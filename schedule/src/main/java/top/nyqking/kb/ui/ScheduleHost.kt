@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -85,6 +86,8 @@ import top.nyqking.kb.ScheduleApi
 import top.nyqking.kb.ScheduleDiff
 import top.nyqking.kb.ScheduleStore
 import top.nyqking.kb.SchoolCalendar
+import top.nyqking.kb.SelectionScope
+import top.nyqking.kb.SelectionStore
 import top.nyqking.kb.ThemeMode
 import top.nyqking.kb.UsstPortal
 import top.nyqking.kb.WidgetHealth
@@ -117,6 +120,7 @@ class SchedulePages internal constructor(
     val loadDemo: (() -> Unit)?,
     val confirmLogout: () -> Unit,
     val dismissForNavigation: () -> Unit,
+    val openSelection: () -> Unit,
 )
 
 /** 课表、标记或校历变了以后：小组件、课前提醒、上课状态、系统日历全部跟上 */
@@ -189,6 +193,7 @@ fun ScheduleHost(
     var showHolidaySheet by remember { mutableStateOf(false) }
     var agenda by remember { mutableStateOf(Agenda.load(appContext)) }
     var showExams by remember { mutableStateOf(false) }
+    var showSelection by remember(enabled, classroomProfile) { mutableStateOf(false) }
     // 日程与作业：first 是要编辑的条目，second 是从课程详情带过来的课名
     var agendaSheet by remember { mutableStateOf<Pair<AgendaItem?, String?>?>(null) }
     var shareScope by remember { mutableStateOf<Int?>(null) }
@@ -225,6 +230,7 @@ fun ScheduleHost(
     LaunchedEffect(resumeCount, enabled) {
         if (!enabled || resumeCount == 0) return@LaunchedEffect
         val (latest, hint) = withContext(Dispatchers.IO) {
+            SelectionStore.reconcile(appContext)
             val missed = WidgetHealth.shouldHint(appContext)
             KeepAlive.onAppStart(appContext)
             if (CalendarExport.isSynced(appContext)) CalendarExport.migrateTimeZone(appContext)
@@ -382,6 +388,9 @@ fun ScheduleHost(
     val schedule = currentSaved?.schedule
     val syncError = syncFailure ?: (sync as? CampusSession.Status.Failed)?.reason
     val demo = currentSaved?.username?.isBlank() == true
+    val selectionScope = remember(classroomProfile, demo, enabled) {
+        SelectionScope.fromProfile(classroomProfile.takeIf { enabled && !demo })
+    }
     val thisWeek = schedule?.weekOf(schoolNow.toLocalDate())?.takeIf { it in 1..schedule.maxWeek }
     val summary = listOfNotNull(
         thisWeek?.let { "第 $it 周" },
@@ -486,7 +495,7 @@ fun ScheduleHost(
                     overrideSelection != null || (courseDraft != null && showingWeek) || showExams ||
                     agendaSheet != null || shareScope != null || showCompare || importPayload != null || pasteShare ||
                     showReminderSheet || showCalendarSheet || showHolidaySheet || scheduleChanges != null ||
-                    detailSelection != null,
+                    detailSelection != null || showSelection,
                 date = now.toLocalDate().withWeekday(),
                 timeMillis = currentTime.toInstant().toEpochMilli(),
                 summary = summary,
@@ -522,7 +531,7 @@ fun ScheduleHost(
                         val activeWeek = (chosenWeek ?: schedule.currentDisplayWeek(schoolNow.toLocalDate()))
                             .coerceIn(1, schedule.maxWeek)
                         WeekScreen(
-                            saved = currentSaved,
+                            schedule = schedule,
                             week = activeWeek,
                             now = schoolNow,
                             onChangeWeek = { chosenWeek = it },
@@ -545,6 +554,9 @@ fun ScheduleHost(
                     } else ScheduleStatus(syncing, syncError) { fetch() }
                 },
                 tools = { onSignIn ->
+                    val selectionEntry: @Composable () -> Unit = {
+                        SelectionEntry(selectionScope, now.toInstant(), showSelection) { showSelection = true }
+                    }
                     if (schedule != null) {
                         val toolsState by produceState(ToolsState(null, 0), showGrades, showCompare, importPayload, saved) {
                             value = withContext(Dispatchers.IO) {
@@ -567,9 +579,12 @@ fun ScheduleHost(
                             onOpenCompare = { showCompare = true },
                             onOpenShare = { shareScope = 0 },
                             onOpenHolidays = { showHolidaySheet = true },
+                            selection = selectionEntry,
                         )
                     } else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
                         dormContent(onSignIn)
+                        Spacer(Modifier.height(10.dp))
+                        selectionEntry()
                         ScheduleStatus(syncing, syncError) { fetch() }
                     }
                 },
@@ -609,7 +624,9 @@ fun ScheduleHost(
                     { fetch(demo = true) }
                 } else null,
                 confirmLogout = { showLogoutConfirm = true },
+                openSelection = { showSelection = true },
                 dismissForNavigation = {
+                    showSelection = false
                     networkSheet = false
                     // 组件直达根页，保留正在编辑的加课草稿，回课表可继续。
                     keepAliveSheet = null
@@ -954,6 +971,17 @@ fun ScheduleHost(
                 }
             }
 
+            if (enabled && showingHome && showSelection && !loggingOut) {
+                key(selectionScope, demo) {
+                    SelectionDialog(
+                        scope = selectionScope, demo = demo, offline = offlineRestore,
+                        allowWatchDemo = classroomProfile == null,
+                        foreground = foreground, resumeCount = resumeCount,
+                        onDismiss = { showSelection = false },
+                    )
+                }
+            }
+
             if (pasteShare && showingHome) {
                 PasteShareDialog(
                     onPreview = {
@@ -1004,7 +1032,7 @@ fun ScheduleHost(
                 SpringConfirmDialog(
                     title = if (demo) "退出演示？" else "退出学校账号？",
                     body = if (demo) "将清除本机演示数据，返回统一登录页。"
-                        else "将退出学校账号，清除本机课表、成绩、电费读数与接入配置、住理本机记录、待办、同学课表及同步到系统日历的课程，并停止提醒。系统证书和官方钱包不受影响。需要保留课表时，请先备份。",
+                        else "将退出学校账号，清除本机课表、选课清单与预排、成绩、电费读数与接入配置、住理本机记录、待办、同学课表及同步到系统日历的课程，并停止提醒。系统证书和官方钱包不受影响。选课清单不含在课表备份内。",
                     confirmText = if (demo) "退出演示" else "确认退出",
                     isDestructive = true,
                     onConfirm = {

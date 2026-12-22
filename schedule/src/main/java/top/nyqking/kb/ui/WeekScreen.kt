@@ -80,7 +80,6 @@ import top.nyqking.kb.CourseDraft
 import top.nyqking.kb.CourseEditor
 import top.nyqking.kb.CourseSlot
 import top.nyqking.kb.Schedule
-import top.nyqking.kb.ScheduleStore
 
 private val SHORT_DAYS = listOf("", "一", "二", "三", "四", "五", "六", "日")
 
@@ -142,7 +141,7 @@ internal fun Schedule.WeekItem.isNextLesson(next: Schedule.Slot?): Boolean =
 
 @Composable
 fun WeekScreen(
-    saved: ScheduleStore.Saved,
+    schedule: Schedule,
     week: Int,
     now: LocalDateTime,
     onChangeWeek: (Int) -> Unit,
@@ -153,6 +152,8 @@ fun WeekScreen(
     onQuickAdd: () -> Unit = {},
     obscuredFromY: Float? = null,
     freshGroup: String? = null,
+    weekRange: IntRange = 1..schedule.maxWeek,
+    addLabel: String = "手动加课",
 ) {
     val colors = LocalKbColors.current
     val density = LocalDensity.current
@@ -161,7 +162,6 @@ fun WeekScreen(
     // 正在编辑的虚线块在屏幕上的上下边，以及课表滚动区的顶边（都是窗口坐标）
     var ghostBounds by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var viewportTop by remember { mutableFloatStateOf(0f) }
-    val schedule = saved.schedule
     val today = now.toLocalDate()
     val currentWeek = schedule.weekOf(today)
     val currentTermWeek = currentWeek?.takeIf { it in 1..schedule.maxWeek }
@@ -192,7 +192,9 @@ fun WeekScreen(
     }
 
     val absent = remember(schedule, week) {
-        schedule.courses.filter { week !in it.weeks }.distinctBy { it.name }
+        val present = view.items.mapTo(mutableSetOf()) { it.course.groupKey.ifBlank { it.course.name } }
+        schedule.courses.filter { week !in it.weeks && it.groupKey.ifBlank { it.name } !in present }
+            .distinctBy { it.groupKey.ifBlank { it.name } }
     }
 
     // 本周放假 / 调休补课的说明
@@ -269,18 +271,18 @@ fun WeekScreen(
                     modifier = Modifier.weight(1f),
                 )
                 CirclePagerButton(
-                    left = true, enabled = week > 1,
-                    onClick = { onChangeWeek((week - 1).coerceAtLeast(1)) },
+                    left = true, enabled = week > weekRange.first,
+                    onClick = { onChangeWeek((week - 1).coerceAtLeast(weekRange.first)) },
                 )
                 CirclePagerButton(
-                    left = false, enabled = week < schedule.maxWeek,
-                    onClick = { onChangeWeek((week + 1).coerceAtMost(schedule.maxWeek)) },
+                    left = false, enabled = week < weekRange.last,
+                    onClick = { onChangeWeek((week + 1).coerceAtMost(weekRange.last)) },
                 )
                 if (draft == null) {
                     Box(
                         Modifier.size(42.dp).clip(CircleShape).background(colors.accent)
                             .bouncyClick(pressedScale = 0.94f, role = Role.Button, onClick = onQuickAdd)
-                            .semantics { contentDescription = "手动加课" },
+                            .semantics { contentDescription = addLabel },
                         contentAlignment = Alignment.Center,
                     ) {
                         Canvas(Modifier.size(17.dp)) {
@@ -557,12 +559,12 @@ private fun DayHeaderStrip(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
-                    text = SHORT_DAYS[d],
+                    text = if (date == null) Schedule.DAY_NAMES[d] else SHORT_DAYS[d],
                     fontSize = 11.sp,
                     fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
                     color = if (isToday) colors.accent else colors.muted,
                 )
-                Box(
+                if (date != null) Box(
                     modifier = Modifier
                         .size(26.dp)
                         .clip(CircleShape)
@@ -570,7 +572,7 @@ private fun DayHeaderStrip(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = date?.dayOfMonth?.toString() ?: SHORT_DAYS[d],
+                        text = date.dayOfMonth.toString(),
                         fontSize = 13.sp,
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace,

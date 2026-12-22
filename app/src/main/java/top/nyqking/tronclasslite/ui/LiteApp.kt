@@ -913,6 +913,7 @@ private fun CampusContent(
                 reauth = false
                 afterSignIn = null
                 app.tab = requestedPage
+                if (requestedPage == LiteTab.Tools) campus.openSelection()
             }
             onPageHandled()
         }

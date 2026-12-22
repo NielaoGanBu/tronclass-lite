@@ -65,6 +65,10 @@ import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -594,17 +598,17 @@ private fun ColumnScope.FullEditor(
 
 /** 周次格子：点按切换；按住拖动时按第一下的方向（选上或取消）连续刷过去 */
 @Composable
-private fun WeekPainter(total: Int, selected: Set<Int>, nowWeek: Int?, onSet: (Int, Boolean) -> Unit) {
+internal fun WeekPainter(total: Int, selected: Set<Int>, nowWeek: Int?, first: Int = 1, onSet: (Int, Boolean) -> Unit) {
     val colors = LocalKbColors.current
     val haptic = LocalHapticFeedback.current
-    val bounds = remember { mutableStateMapOf<Int, Rect>() }
+    val bounds = remember(first, total) { mutableStateMapOf<Int, Rect>() }
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSet by rememberUpdatedState(onSet)
     val cols = 6
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
+            .pointerInput(first, total) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     fun weekAt(x: Float, y: Float) = bounds.entries.firstOrNull { it.value.contains(androidx.compose.ui.geometry.Offset(x, y)) }?.key
@@ -632,7 +636,7 @@ private fun WeekPainter(total: Int, selected: Set<Int>, nowWeek: Int?, onSet: (I
             },
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        (1..total).chunked(cols).forEach { rowWeeks ->
+        (first..total).chunked(cols).forEach { rowWeeks ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 rowWeeks.forEach { w ->
                     val on = w in selected
@@ -641,6 +645,11 @@ private fun WeekPainter(total: Int, selected: Set<Int>, nowWeek: Int?, onSet: (I
                         modifier = Modifier
                             .weight(1f)
                             .height(38.dp)
+                            .semantics {
+                                contentDescription = "第 $w 周"
+                                this.selected = on
+                                onClick { currentOnSet(w, !on); true }
+                            }
                             .onGloballyPositioned { coords ->
                                 // 相对整个格子区域的位置：行的偏移 + 格子在行里的偏移
                                 val rowTop = coords.parentCoordinates?.boundsInParent()?.top ?: 0f

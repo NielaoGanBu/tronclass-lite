@@ -100,6 +100,7 @@ class WidgetRefresher : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
+                SelectionStore.reconcile(app)
                 if (ScheduleStore.load(app) != null) {
                     KeepAlive.resyncAll(app)
                 } else if (WidgetUpdater.hasAnyWidget(app)) {

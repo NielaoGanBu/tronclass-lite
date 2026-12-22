@@ -55,6 +55,7 @@ object CampusSession {
         activeProfile = null
         academicName.value = null
         status.value = Status.Idle
+        if (context != null) SelectionStore.detach(context, clear = false)
     }
 
     /** 只处理本校的标准畅课站点。其他站点的登录、换站和退出都不能触发教务请求。 */
@@ -65,6 +66,7 @@ object CampusSession {
     @Synchronized
     fun clearBrowserSession(context: Context) {
         expireOnlineSession()
+        SelectionStore.detach(context, clear = true)
         DormNetworkStore.clear(context)
         ZhuliWallet.clear(context)
         WhxinnaSessionStore.clearAll(context)
@@ -110,6 +112,7 @@ object CampusSession {
             if (!valid()) return null
             if (activeProfile != null && activeProfile != key) expireOnlineSession(context)
             activeProfile = key
+            SelectionScope.fromProfile(key)?.let { SelectionStore.activate(context, it.profile) }
             store.edit { putBoolean(HAS_SESSION, true) }
         }
         val saved = withContext(Dispatchers.IO) { ScheduleStore.read(context) }
@@ -254,6 +257,24 @@ object CampusSession {
     internal suspend fun rooms(
         context: Context, username: String, week: Int, day: Int, sections: List<Int>, afterWebLogin: Boolean,
     ) = query(context, afterWebLogin) { it.rooms(username, week, day, sections) }
+
+    /** 复用教务互斥锁、账号代次和本站 Cookie。选课查询不跟随重定向或在后台静默恢复 SSO。 */
+    internal suspend fun <T> selectionRead(
+        context: Context, scope: SelectionScope, valid: () -> Boolean = { true },
+        bindCookies: Boolean = false,
+        action: (UsstPortal, String) -> T,
+    ): T = schoolRequest({ valid() && activeProfile == scope.profile }) { portal, guard ->
+        val student = ScheduleStore.read(context)?.username?.takeIf { it.isNotBlank() }
+            ?: throw WatchFailure(WatchBlock.SESSION)
+        if (scope.term != SelectionRound.TERM || verifiedDormOwner(context, scope.profile, student) == null)
+            throw WatchFailure(WatchBlock.SESSION)
+        // 核实当前教务 Cookie 所属学号，不能把本学期课表当作下一学期已选。
+        val same = if (bindCookies) portal.selectionGuard() else null
+        UsstAcademicApi(portal).studentName(student)
+        same?.invoke()
+        guard()
+        action(portal, student).also { guard() }
+    }
 
     /** 只有一次成功的教务同步能建立绑定。备份、演示、畅课的数字 ID 均不能建立绑定。 */
     private fun verifiedDormOwner(context: Context, profile: String, student: String): String? {

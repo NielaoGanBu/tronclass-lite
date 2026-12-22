@@ -7,6 +7,7 @@ import android.content.Intent
 object ScheduleNavigation {
     const val TODAY = "top.nyqking.tronclasslite.SHOW_TODAY"
     const val WEEK = "top.nyqking.tronclasslite.SHOW_WEEK"
+    const val SELECTION = "top.nyqking.tronclasslite.SHOW_SELECTION"
 
     fun intent(ctx: Context, week: Boolean = false): Intent =
         checkNotNull(ctx.packageManager.getLaunchIntentForPackage(ctx.packageName))

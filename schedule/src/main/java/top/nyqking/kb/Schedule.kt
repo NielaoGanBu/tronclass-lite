@@ -283,7 +283,8 @@ class Schedule(
         val displayCourses: List<Course> get() = items.map { if (it.displayCourse.day == it.column) it.displayCourse else it.displayCourse.copy(day = it.column) }
 
         fun itemFor(display: Course): WeekItem? = items.firstOrNull {
-            it.column == display.day && it.displayCourse.name == display.name && it.displayCourse.startSection == display.startSection &&
+            it.column == display.day && it.displayCourse.customId == display.customId &&
+                it.displayCourse.name == display.name && it.displayCourse.startSection == display.startSection &&
                 it.displayCourse.endSection == display.endSection && it.displayCourse.room == display.room
         }
     }

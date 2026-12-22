@@ -21,6 +21,7 @@ internal fun campusAction(action: String?): LiteTab? = when (action) {
     MainActivity.OPEN_ROLLCALL -> LiteTab.Rollcall
     ScheduleNavigation.TODAY -> LiteTab.Today
     ScheduleNavigation.WEEK -> LiteTab.Schedule
+    ScheduleNavigation.SELECTION -> LiteTab.Tools
     else -> null
 }
 

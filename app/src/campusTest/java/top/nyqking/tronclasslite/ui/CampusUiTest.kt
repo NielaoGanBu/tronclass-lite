@@ -521,7 +521,9 @@ class ScheduleCampusUiTest {
     private fun openTool(label: String) {
         loadDemo()
         ui.tab("校园").performClick()
-        ui.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
+        // 弹性位移中的卡片不能反复以自身位置作为 scrollTo 目标。按用户实际操作滑动后再断言。
+        ui.onRoot().performTouchInput { swipe(Offset(280f, 980f), Offset(280f, 440f), 340) }
+        ui.onNode(hasText(label) and hasClickAction()).assertIsDisplayed().performClick()
     }
 
     @Test
@@ -537,8 +539,40 @@ class ScheduleCampusUiTest {
         ui.onNodeWithText("宿舍电费").assertIsDisplayed()
         ui.capture("compact-dorm")
         ui.onRoot().performTouchInput { swipe(Offset(280f, 910f), Offset(280f, 180f), 300) }
+        ui.onNodeWithText("自主选课").assertIsDisplayed()
+        ui.capture("selection-campus-dark")
+        ui.onRoot().performTouchInput { swipe(Offset(280f, 910f), Offset(280f, 180f), 300) }
         ui.onNodeWithText("放假与调休").assertIsDisplayed()
         ui.capture("compact-tools")
+    }
+
+    @Test fun selectionWatchDemoIsReachableWithoutSchoolLogin() {
+        loadDemo(signedIn = false)
+        ui.tab("校园").performClick()
+        ui.onRoot().performTouchInput { swipe(Offset(280f, 980f), Offset(280f, 440f), 340) }
+        ui.onNode(hasText("自主选课") and hasClickAction()).assertIsDisplayed().performClick()
+        ui.onNodeWithText("余量监测").assertIsDisplayed().performClick()
+        ui.onNodeWithText("有余量时自动选课").assertIsDisplayed()
+        ui.onNodeWithText("官网选课").assertDoesNotExist()
+    }
+
+    @Test fun selectionLivesInsideCampusAndDoesNotReplaceTheWeekOrPager() {
+        openTool("自主选课")
+        ui.onNodeWithText("选课清单").assertIsDisplayed()
+        ui.onNodeWithText("官网选课").assertDoesNotExist()
+        ui.onNodeWithText("预排课表").performClick()
+        ui.onNodeWithContentDescription("添加预排").assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回校园").performClick()
+        ui.tab("校园").assertIsSelected()
+        ui.onNodeWithText("自主选课").assertIsDisplayed()
+        ui.capture("selection-campus")
+        ui.tab("课表").performClick()
+        ui.onNodeWithContentDescription("手动加课").assertIsDisplayed()
+        ui.runOnIdle { request.value = LiteTab.Tools }
+        ui.onNodeWithText("选课清单").assertIsDisplayed()
+        ui.runOnIdle { request.value = LiteTab.Today }
+        ui.onNodeWithText("选课清单").assertDoesNotExist()
+        ui.tab("今天").assertIsSelected()
     }
 
     @Test fun sharedPagerSupportsSwipesFourTabsAndPersistentRollcall() {
@@ -943,8 +977,10 @@ class ScheduleCampusUiTest {
         ui.onNodeWithText("12.00 元").assertIsDisplayed()
         ui.onNodeWithText("剩余 18.87 度").assertIsDisplayed()
         ui.onNodeWithText("考试安排").assertIsDisplayed()
+        ui.onNodeWithText("自主选课").assertIsDisplayed()
         ui.onNodeWithText("成绩与 GPA").assertIsDisplayed()
         ui.onNodeWithText("空教室").assertIsDisplayed()
+        ui.onRoot().performTouchInput { swipe(Offset(280f, 980f), Offset(280f, 440f), 340) }
         ui.onNode(hasText("个人待办") and hasClickAction()).assertIsDisplayed()
         ui.capture("tools")
         ui.tab("今天").performClick()

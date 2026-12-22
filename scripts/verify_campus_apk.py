@@ -132,13 +132,14 @@ def verify(apk, tools, unsigned_beta=False, *, isolated=False):
                     # 公开作者链接不同于个人中转配置。验收固定公开路径，不豁免同域的任意服务。
                     for expected in ("https://blog.nyqking.top/", "https://proj.knie.dev/", "nielaoganbu@163.com",
                                      "https://blog.nyqking.top/usst-notices/v1/", "public_announcements",
-                                     "消息中心"):
+                                     "usst_selection_open", "自主选课", "预排课表", "消息中心"):
                         require(any(expected.encode() in data for data in dex), "missing public feature: " + expected)
                     for token in (b"/notice-admin/", b"NOTICE_ADMIN_ORIGIN", b"/dorm-admin/", b"admin.auth",
-                                  b"NoticeLoopbackTest", b"console.example.invalid"):
+                                  b"SelectionCampusUiTest", b"NoticeLoopbackTest", b"console.example.invalid"):
                         require(not any(token in data for data in dex), "unexpected admin or fixture reference")
-                    require("top.nyqking.tronclasslite.data.NoticeJob" in manifest,
-                            "missing notice delivery component")
+                    require("top.nyqking.kb.SelectionReceiver" in manifest and
+                            "top.nyqking.tronclasslite.data.NoticeJob" in manifest,
+                            "missing selection or notice delivery component")
                 if int(version[2]) >= 315:
                     for expected in ("扫码洗浴", "确认开水", "结束用水", "核对用水订单", "查看并结束",
                                      "/webapi/v1/device/get_by_id", "/webapi/v1/device_chargerule/get",

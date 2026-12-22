@@ -37,7 +37,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.io.ByteArrayInputStream
 import java.net.URI
+import top.nyqking.kb.SelectionRound
 import top.nyqking.kb.UsstPortal
+
+internal enum class AcademicPage(val title: String, val hint: String) {
+    SELECTION("校方自主选课", "这是教务官网，请自行核对账号、学期和选课结果。"),
+    PLAN("校方教务首页", "信息查询 → 教学计划执行查看 → 勾选专业 → 课程信息 → 选择学年学期"),
+}
 
 /** 学校只在其自己的网页上接收凭证。客户端不注入脚本、不读取表单、不接受外站跳转。 */
 @SuppressLint("SetJavaScriptEnabled")
@@ -47,7 +53,9 @@ internal fun SchoolSignIn(
     onDismiss: () -> Unit,
     service: UsstPortal.Service = UsstPortal.Service.ACADEMIC,
     onPrivateDormReturn: ((String) -> Unit)? = null,
+    academicPage: AcademicPage? = null,
 ) {
+    require(academicPage == null || service == UsstPortal.Service.ACADEMIC)
     val colors = LocalKbColors.current
     val dorm = service == UsstPortal.Service.DORM
     val privateDorm = dorm && onPrivateDormReturn != null
@@ -58,6 +66,7 @@ internal fun SchoolSignIn(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var completing by remember { mutableStateOf(false) }
+    var openSelection by remember { mutableStateOf(academicPage == AcademicPage.SELECTION) }
 
     fun verify() {
         if (privateDorm || completing || web == null || error != null) return
@@ -88,9 +97,12 @@ internal fun SchoolSignIn(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) { Text("取消") }
-                Text("学校统一身份认证", color = colors.text, fontSize = 16.sp)
-                TextButton(onClick = { web?.loadUrl(entry) }) { Text("重试") }
+                TextButton(onClick = onDismiss) { Text(if (academicPage == null) "取消" else "关闭") }
+                Text(academicPage?.title ?: "学校统一身份认证", color = colors.text, fontSize = 16.sp)
+                TextButton(onClick = {
+                    openSelection = academicPage == AcademicPage.SELECTION
+                    web?.loadUrl(entry)
+                }) { Text("重试") }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             AndroidView(
@@ -104,7 +116,12 @@ internal fun SchoolSignIn(
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        if (dorm) {
+                        if (academicPage != null) {
+                            settings.setSupportZoom(true)
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                        }
+                        if (dorm || academicPage != null) {
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                             settings.cacheMode = WebSettings.LOAD_NO_CACHE
                             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -149,7 +166,7 @@ internal fun SchoolSignIn(
                                     }
                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
                                 }
-                                if (dorm && request.isForMainFrame && service.navigation(raw) == null) {
+                                if ((dorm || academicPage != null) && request.isForMainFrame && service.navigation(raw) == null) {
                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
                                 }
                                 return null
@@ -190,7 +207,14 @@ internal fun SchoolSignIn(
                                 if (web !== view || view.url != url) return
                                 showAuthentication(view, url)
                                 loading = false
-                                if (error == null && service.returned(url)) verify()
+                                if (error == null && service.returned(url)) {
+                                    if (academicPage == null) verify()
+                                    else if (openSelection) {
+                                        // 只从教务认证落地页导航一次。之后完全交由校方页面和用户操作。
+                                        openSelection = false
+                                        if (url != SelectionRound.ENTRY) view.loadUrl(SelectionRound.ENTRY)
+                                    }
+                                }
                             }
                         }
                         loadUrl(entry)
@@ -207,9 +231,13 @@ internal fun SchoolSignIn(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(error ?: if (privateDorm) "校方认证后自动通过私有接入返回宿舍系统" else "如已完成学校认证，可手动继续", color = colors.muted,
+                Text(error ?: academicPage?.hint ?: if (privateDorm) "校方认证后自动通过私有接入返回宿舍系统" else "如已完成学校认证，可手动继续", color = colors.muted,
                     fontSize = 13.sp, modifier = Modifier.weight(1f))
-                if (!privateDorm) TextButton(onClick = ::verify, enabled = !completing && error == null) { Text("我已登录") }
+                if (academicPage == AcademicPage.SELECTION) {
+                    TextButton(onClick = { openSelection = false; web?.loadUrl(SelectionRound.ENTRY) }) { Text("选课入口") }
+                } else if (!privateDorm && academicPage == null) {
+                    TextButton(onClick = ::verify, enabled = !completing && error == null) { Text("我已登录") }
+                }
             }
         }
     }

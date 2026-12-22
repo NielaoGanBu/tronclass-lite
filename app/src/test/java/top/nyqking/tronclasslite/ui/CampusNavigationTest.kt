@@ -38,6 +38,7 @@ class CampusNavigationTest {
         assertEquals(LiteTab.Rollcall, campusAction(MainActivity.OPEN_ROLLCALL))
         assertEquals(LiteTab.Today, campusAction(ScheduleNavigation.TODAY))
         assertEquals(LiteTab.Schedule, campusAction(ScheduleNavigation.WEEK))
+        assertEquals(LiteTab.Tools, campusAction(ScheduleNavigation.SELECTION))
         for (other in listOf(null, "0", "3", "android.intent.action.VIEW", "ssgl.usst.edu.cn", "SHOW_WEEK")) {
             assertNull(campusAction(other))
         }

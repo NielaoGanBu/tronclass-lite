@@ -13,6 +13,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 「不得翘课」闹钟级强提醒：前台服务响铃震动 + 锁屏全屏弹出 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- 可选的“常驻通知”后台守护（用户在 App 里手动打开才会启动） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- 后台运行体检里“允许后台运行”那一项：弹系统自带的确认框 -->
@@ -223,6 +224,11 @@
                 android:name="android.service.quicksettings.ACTIVE_TILE"
                 android:value="false" />
         </service>
+
+        <receiver android:name=".SelectionReceiver" android:exported="false" />
+        <service android:name=".SelectionWatchService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver android:name=".WatchControlReceiver" android:exported="false" />
 
         <!-- 开机、改时间、换时区、App 更新后重新排一次刷新 -->
         <receiver

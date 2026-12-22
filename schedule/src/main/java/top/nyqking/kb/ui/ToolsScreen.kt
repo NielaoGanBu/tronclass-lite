@@ -55,6 +55,7 @@ fun ToolsScreen(
     onOpenCompare: () -> Unit,
     onOpenShare: () -> Unit,
     onOpenHolidays: () -> Unit,
+    selection: @Composable () -> Unit = {},
 ) {
     val schoolDate = now.schoolTime().toLocalDate()
 
@@ -88,6 +89,7 @@ fun ToolsScreen(
                         glyph = MenuGlyph.EXAM, title = "考试安排", detail = exam.second,
                         status = exam.first, urgent = exam.third, onClick = onOpenExams,
                     )
+                    selection()
                 }
             }
             ElasticCard(index = 2, totalCount = 5) {
@@ -194,7 +196,7 @@ private fun ToolTile(
 }
 
 @Composable
-private fun ToolRow(
+internal fun ToolRow(
     glyph: MenuGlyph,
     title: String,
     detail: String,
