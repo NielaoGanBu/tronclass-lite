@@ -410,29 +410,30 @@ class WhxinnaApi(
             "page_index" to pageIndex,
             "page_size" to pageSize
         )
-        val data = requestProject("/webapi/v1/device/list_room_device_by_consume_type", params)
+        val data = requestProject("/webapi/v1/device/list_room_device_by_consume_type", params, water = true)
         val arr = extractArray(data, "rows", "list", "devices")
         return arr.mapNotNull { (it as? JsonObject)?.let(::parseDeviceInfo) }
     }
 
     suspend fun getDeviceById(deviceId: String): DeviceInfo {
-        val data = requestProject(
-            path = "/webapi/v1/device/get_by_id",
-            water = true,
-            params = mapOf("id" to deviceId)
-        )
-        val obj = data as? JsonObject ?: JsonObject(emptyMap())
-        return parseDeviceInfo(obj)
+        return scopedDevice("/webapi/v1/device/get_by_id", mapOf("id" to deviceId))
     }
 
     suspend fun getDeviceByMac(mac: String): DeviceInfo {
-        val data = requestProject(
-            path = "/webapi/v1/device/get_by_mac",
-            water = true,
-            params = mapOf("mac" to mac)
-        )
-        val obj = data as? JsonObject ?: JsonObject(emptyMap())
-        return parseDeviceInfo(obj)
+        return scopedDevice("/webapi/v1/device/get_by_mac", mapOf("mac" to mac))
+    }
+
+    /** Only for successful, strict project lookups. Never promote list/cache entries. */
+    private suspend fun scopedDevice(path: String, params: Map<String, String>): DeviceInfo {
+        val active = session
+        val obj = requestProject(path, params, water = true) as JsonObject
+        check(active != null && active === session)
+        val project = active.projectInfo
+        // requestProject sends pid/appid even when the device DTO omits them.
+        // checkBathScope has already compared every returned identifier.
+        val routed = project.serverAppid.isNotBlank() || project.serverId.isNotBlank()
+        val echoed = obj.str("project_id", "pid", "appid", "server_appid", "server_id").isNotBlank()
+        return parseDeviceInfo(obj).copy(projectConfirmed = routed || echoed)
     }
 
     /**
@@ -1190,6 +1191,9 @@ class WhxinnaApi(
 
     private fun parseDeviceInfo(obj: JsonObject): DeviceInfo = DeviceInfo(
         deviceId = obj.str("device_id", "id"),
+        buildingId = obj.str("building_id", "buildingid"),
+        floorId = obj.str("floor_id", "floorid"),
+        roomId = obj.str("room_id", "roomid"),
         deviceName = obj.str("device_name", "name"),
         deviceType = obj.int("device_type"),
         status = obj.int("status"),
@@ -1207,13 +1211,14 @@ class WhxinnaApi(
         waterSupplyTime = obj.str("water_supply_time"),
         groupId = obj.int("group_id"),
         consumeType = obj.str("consume_type", "type"),
-        projectConfirmed = obj.str("project_id", "pid", "appid").isNotBlank(),
         statusConfirmed = listOf("status", "consume_status", "repair_status", "appointment_status")
             .all { (obj[it] as? JsonPrimitive)?.intOrNull != null },
     )
 
     private fun parseChargeRule(obj: JsonObject, fallbackDeviceId: String): ChargeRuleInfo = ChargeRuleInfo(
         id = obj.str("id", "rule_id"),
+        consumeType = obj.str("consume_type"),
+        echoedDeviceId = obj.str("device_id") == fallbackDeviceId,
         deviceId = obj.str("device_id").ifBlank { fallbackDeviceId },
         ruleName = obj.str("rule_name", "name").ifBlank { "标准计费" },
         unitPriceFen = obj.ruleFen("unit_price_fen", "unit_price", "price"),

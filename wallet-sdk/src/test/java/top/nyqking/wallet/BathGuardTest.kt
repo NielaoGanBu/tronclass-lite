@@ -20,7 +20,10 @@ class BathGuardTest {
         for (bad in listOf(
             good.replace(deviceId, "other1"),
             good.replace("campus", "other"),
-            good.replace(""""project_id":"campus",""", ""),
+            good.replace(""""project_id":"campus"""", """"project_id":null"""),
+            good.replace(""""project_id":"campus"""", """"pid":"other""""),
+            good.replace(""""project_id":"campus"""", """"pid":"test-app","server_appid":"other""""),
+            good.replace(""""project_id":"campus"""", """"server_id":"unrelated""""),
             good.replace("bath", "washer"),
             good.replace(""""status":1""", """"status":3"""),
             good.replace(""""status":1""", """"status":6"""),
@@ -39,6 +42,82 @@ class BathGuardTest {
             blocked()
         }
         assertFalse("get" in calls)
+    }
+
+    @Test fun projectScopedLookupWithoutEchoCanStartOnlyAfterConfirmation() = bathTest {
+        device = device.replace(""""project_id":"campus",""", "")
+        saved = session.copy(projectInfo = session.projectInfo.copy(projectName = ""))
+        val controller = restored()
+        val preview = inspect(controller)
+        assertEquals(0, starts)
+        assertFalse("collect_gprs_device_status" in calls)
+        controller.start(preview) { true }
+        assertEquals(1, starts)
+        assertEquals(BathStage.ACTIVE, controller.state.value.use?.stage)
+        assertEquals(2, calls.count { it == "get_by_id" })
+    }
+
+    @Test fun noProjectRoutingOrEchoStillBlocksWater() = bathTest {
+        saved = session.copy(projectInfo = session.projectInfo.copy(serverAppid = "", projectId = ""))
+        device = device.replace(""""project_id":"campus",""", "")
+        val controller = restored()
+        controller.inspect(ref)
+        assertEquals(BathProblem.PROJECT, controller.state.value.preview?.block)
+        assertFalse("get" in calls)
+        assertEquals(0, starts)
+    }
+
+    @Test fun foreignProjectOnRecheckCancelsEvenWhenFirstResponseOmittedProject() = bathTest {
+        val original = device
+        device = original.replace(""""project_id":"campus",""", "")
+        val preview = inspect()
+        device = original.replace("campus", "other")
+        control.start(preview) { true }
+        assertEquals(0, starts)
+        assertFalse("collect_gprs_device_status" in calls)
+    }
+
+    @Test fun missingTypeNeedsSameDeviceExplicitBathRule() = bathTest {
+        device = device.replace(""""consume_type":"bath",""", "")
+        blocked()
+        val valid = price.replace("{", """{"consume_type":"bath",""")
+        price = valid.replace(""""device_id":"$deviceId",""", "")
+        blocked()
+        price = valid.replace("bath", "washer")
+        blocked()
+        price = valid
+        begin()
+        assertEquals(1, starts)
+    }
+
+    @Test fun missingDeviceTypeCanUseTheProjectRoomShowerList() = bathTest {
+        device = device.replace(""""project_id":"campus","consume_type":"bath"""",
+            """"building_id":"b","floor_id":"f","room_id":"r"""")
+        val row = """{"device_id":"$deviceId","room_id":"r"}"""
+        for (bad in listOf("[]", "[$row,$row]", "[$row]".replace(deviceId, "other1"),
+            """[{"device_id":"$deviceId","consume_type":"washer"}]""",
+            """{"devices":[{"device_id":"$deviceId","project_id":"other"}]}""",
+            """[{"device_id":"$deviceId","room_id":"other"}]""")) {
+            showers = bad
+            blocked()
+        }
+        showers = """{"devices":[$row]}"""
+        begin()
+        assertEquals(1, starts)
+        assertEquals(BathStage.ACTIVE, state.use?.stage)
+    }
+
+    @Test fun projectIdOnlyNeedsIndependentTariffDeviceMatch() = bathTest {
+        device = device.replace(""""project_id":"campus",""", "")
+        saved = session.copy(projectInfo = session.projectInfo.copy(serverAppid = ""))
+        val controller = restored()
+        val original = price
+        price = price.replace(""""device_id":"$deviceId",""", "")
+        controller.inspect(ref)
+        assertEquals(BathProblem.PROJECT, controller.state.value.preview?.block)
+        price = original
+        inspect(controller)
+        assertEquals(0, starts)
     }
 
     @Test fun unverifiableOrAmbiguousTariffsNeverBecomeFreeOrImplicit() = bathTest {

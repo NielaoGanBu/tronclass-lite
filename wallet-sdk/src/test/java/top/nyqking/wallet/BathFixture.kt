@@ -46,6 +46,7 @@ internal class BathFixture {
     val ends get() = calls.count { it == "remote_end_order" }
     var device = """{"device_id":"$deviceId","device_name":"模拟淋浴","project_id":"campus","consume_type":"bath","status":1,"net_type":1,"consume_status":1,"appointment_status":1,"repair_status":0}"""
     var online: String? = null
+    var showers = "[]"
     var price = """{"id":"rule","device_id":"$deviceId","unit_price_fen":6,"billing_unit":"元/升","pre_deduct_fen":300,"min_balance_fen":200}"""
     var methods = """{"pay_methods":[{"name":"balance","consume_mode":0,"extensions":{"balance":6.25,"is_hidden":false}},{"name":"alipay_withhold","consume_mode":5}]}"""
     var active = "[]"
@@ -90,7 +91,16 @@ internal class BathFixture {
         val body = when (path.removePrefix("/webapi/v1/")) {
             "device/get_by_id" -> {
                 assertEquals(deviceId, q["id"])
+                assertEquals(saved?.projectInfo?.serverAppid?.ifBlank { null }, q["pid"])
+                assertEquals(saved?.projectInfo?.serverId?.ifBlank { null }, q["appid"])
                 device
+            }
+            "device/list_room_device_by_consume_type" -> {
+                assertEquals("bath", q["type"])
+                assertEquals("b", q["building_id"])
+                assertEquals("f", q["floor_id"])
+                assertEquals("r", q["room_id"])
+                showers
             }
             "device_chargerule/get" -> {
                 assertEquals(deviceId, q["device_id"])

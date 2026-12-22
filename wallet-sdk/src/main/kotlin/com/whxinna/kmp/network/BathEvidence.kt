@@ -44,6 +44,8 @@ internal fun JsonElement.checkBathScope(session: WhxinnaSession) {
             matches("project_id", session.projectInfo.projectId)
             matches("pid", session.projectInfo.serverAppid)
             matches("appid", session.projectInfo.serverId)
+            matches("server_appid", session.projectInfo.serverAppid)
+            matches("server_id", session.projectInfo.serverId)
             matches("user_id", session.userInfo.id)
             matches("staff_id", session.userInfo.effectiveStaffId)
             if ("order_id" in this || "bill_id" in this) {
@@ -54,7 +56,7 @@ internal fun JsonElement.checkBathScope(session: WhxinnaSession) {
                     check(numericBalance == (valueOf("pay_channel_name") == "balance"))
                 }
             }
-            for (name in listOf("rows", "list", "orders", "records", "methods", "pay_methods")) {
+            for (name in listOf("rows", "list", "devices", "orders", "records", "methods", "pay_methods")) {
                 get(name)?.checkBathScope(session)
             }
         }

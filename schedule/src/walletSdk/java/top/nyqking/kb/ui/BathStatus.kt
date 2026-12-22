@@ -21,7 +21,7 @@ internal fun BathProblem.hint() = when (this) {
     BathProblem.IDENTITY -> "登录状态已变化，请返回原住理账号和项目核对用水。"
     BathProblem.STORAGE -> "无法安全保存或读取用水记录，已暂停下单。请在官方住理生活核对。"
     BathProblem.DEVICE -> "无法核实设备编号。请核对校区、设备和二维码。"
-    BathProblem.PROJECT -> "未能确认设备属于当前项目。$FALLBACK"
+    BathProblem.PROJECT -> "住理项目或设备归属信息不完整。请核对住理账号绑定的学校，重新登录后再扫码。"
     BathProblem.UNSUPPORTED -> "未确认此设备支持联网洗浴。蓝牙专用设备需使用官方方式。$FALLBACK"
     BathProblem.UNAVAILABLE -> "设备忙碌、离线或状态未确认，请现场核对后重查。"
     BathProblem.PRICE -> "无法确认完整计费规则。$FALLBACK"

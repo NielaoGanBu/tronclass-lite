@@ -138,6 +138,9 @@ data class DeviceInfo(
     @SerialName("consume_type") val consumeType: String = "",
     // UI defaults for missing status or network fields are never evidence for a purchase.
     @kotlinx.serialization.Transient val projectConfirmed: Boolean = false,
+    @kotlinx.serialization.Transient val buildingId: String = "",
+    @kotlinx.serialization.Transient val floorId: String = "",
+    @kotlinx.serialization.Transient val roomId: String = "",
     @kotlinx.serialization.Transient val statusConfirmed: Boolean = false,
 ) {
     val isBusy: Boolean get() = consumeStatus == 2
@@ -219,7 +222,9 @@ data class ChargeRuleInfo(
     @SerialName("pre_deduct_fen") val preDeductFen: Int = 0,
     @SerialName("min_balance_fen") val minBalanceFen: Int = 0,
     @SerialName("billing_unit") val billingUnit: String = "元/升",
-    @SerialName("description") val description: String = ""
+    @SerialName("description") val description: String = "",
+    @kotlinx.serialization.Transient val consumeType: String = "",
+    @kotlinx.serialization.Transient val echoedDeviceId: Boolean = false,
 )
 
 @Serializable
