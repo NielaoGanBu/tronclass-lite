@@ -144,16 +144,23 @@ class DormTunnelTest {
         @Volatile var schoolSni = ""
         @Volatile var hasDeviceIdentity = false
 
+        val campusDone: java.util.concurrent.Future<*>
+
         init {
-            pool.submit {
+            campusDone = pool.submit {
                 runCatching {
                     (campusListener.accept() as SSLSocket).use { socket ->
                         socket.soTimeout = 7000
                         socket.startHandshake()
                         schoolSni = socket.sni()
                         val lines = socket.inputStream.bufferedReader(Charsets.US_ASCII)
-                        seenBySchool = generateSequence { lines.readLine() }.takeWhile { it.isNotEmpty() }.joinToString("\n")
+                        // A rejected hostname can finish TLS and then close without HTTP.
+                        // Count even one application byte, but never count EOF as a request.
+                        lines.mark(1)
+                        if (lines.read() == -1) return@use
                         hits.incrementAndGet()
+                        lines.reset()
+                        seenBySchool = generateSequence { lines.readLine() }.takeWhile { it.isNotEmpty() }.joinToString("\n")
                         val bytes = body.toByteArray()
                         val header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" +
                             "Content-Length: ${bytes.size}\r\nConnection: close\r\nSet-Cookie: local=example; Secure\r\n\r\n"
@@ -477,6 +484,7 @@ class DormTunnelTest {
     @Test fun conscryptClientAlsoSupportsNestedTlsAndRejectsBothWrongNames() {
         PairOfServers().use { pair ->
             assertEquals(RESULT, pair.request(conscrypt = true).body)
+            assertEquals(1, pair.hits.get())
             assertEquals(relayId.name, pair.relaySni)
             assertEquals(schoolId.name, pair.schoolSni)
             assertTrue(pair.hasDeviceIdentity)
@@ -487,6 +495,7 @@ class DormTunnelTest {
         }
         PairOfServers(school = badId).use { pair ->
             assertThrows(DormAccessFailure::class.java) { pair.request(conscrypt = true) }
+            pair.campusDone.get(10, TimeUnit.SECONDS)
             assertEquals(0, pair.hits.get())
         }
     }
