@@ -2,7 +2,7 @@
 
 上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载 v3.0.8 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.0.8/TronClass-Lite-3.0.8.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
+**[下载 v3.0.9 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.0.9/TronClass-Lite-3.0.9.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
 Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
@@ -30,16 +30,17 @@ Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
 公开 APK 不附带私人中转地址和设备私钥。没有配置文件或授权时，请使用可直连宿舍系统的校园网。校外通道只服务于宿舍用电查询，住理钱包使用独立账号。离线时请留意「上次读数」的时间，缺失读数不按零处理。
 
-## 四个页面能做什么
+## 底部导航
 
 | 页面 | 常用操作 |
 | --- | --- |
 | 今天 | 查看下一节课、教室、签到、考试倒计时和近期作业。把常用信息放到桌面小组件。 |
 | 课表 | 按周切换，手动加课、调课、标记停课、做笔记、设置课前提醒。已同步的课表可以离线查看。 |
+| 扫码 | 点底栏中间的「扫码」识别签到码、洗浴设备码、网址或文本。双指缩放，轻点倍率可快速放大或还原。 |
 | 学习 | 按截止时间找作业，浏览课件、测试、讨论、问卷、公告和点名记录。在「课程管理 → 卡片排序」调整六张卡片。 |
 | 校园 | 查电费、使用住理钱包、看考试安排、查成绩与空教室、试算绩点、管理待办，或和同学对比空闲时间。 |
 
-## 本地选课内测（未发布）
+## 自主选课（v3.0.6 起）
 
 - 「校园 → 自主选课」提供按年级计算的第一轮开放时段、一次性提醒、手动教学班清单、收藏和预排课表。**预排不会提交选课。** 请在校方官网核对已选、余量及最终结果。[选课说明](docs/usst/3.0.2-beta.1/SELECTION.md)
 - [v3.0.5 余量监测与自动加选](docs/usst/3.0.5-watch/AUTOMATIC_ADDITION.md)复用已有教务会话。默认只提醒，符合条件的通识综合素养普通单班可由本人逐班授权一次。**正常账号下点「确认授权并开始自动加选」后，满足条件时会向教务系统实际提交。** 本次开发只使用合成数据和本机回环，未联调真实账号或操作个人选课记录。

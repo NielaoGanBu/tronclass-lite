@@ -134,6 +134,7 @@ internal fun UnifiedScanPage(
                     ImmersiveBars()
                     ScanViewfinder(
                         frames, foreground, "扫一扫",
+                        parentHandlesTouch = true,
                         hint = if (previous == null) "对准二维码，自动识别签到、洗浴或网址\n签到将直接提交，洗浴需确认后开水"
                             else "请移开上一个二维码，或对准新码",
                         onClose = { leave(null) },

@@ -10,6 +10,27 @@ import top.nyqking.tronclasslite.data.QrRollcallPayload
 import top.nyqking.tronclasslite.data.SessionExpiredException
 
 class UnifiedScanTest {
+    @Test fun zoomUsesLensLimitAndAccumulatesBeforeCameraAcknowledgement() {
+        val values = mutableListOf<Float>()
+        val zoom = ScanZoom()
+        zoom.applyRatio = { values.add(it) }
+        zoom.scale(2f)
+        zoom.sync(1f, .5f, 3f)
+        zoom.scale(Float.NaN)
+        zoom.scale(0f)
+        zoom.scale(1.5f)
+        zoom.scale(1.5f)
+        zoom.sync(1.5f, .5f, 3f)
+        zoom.scale(2f)
+        zoom.scale(2f)
+        zoom.scale(.01f)
+        assertEquals(listOf(1.5f, 2.25f, 3f, 1f), values)
+        zoom.finish()
+        zoom.sync(1f, 1f, 1.4f)
+        zoom.toggle()
+        assertEquals(1.4f, values.last(), .01f)
+    }
+
     @Test fun onlyAButtonCanReachScanAndStudyRemembersItsLeaf() {
         val dock = DockPage.dock(true)
         assertEquals(listOf("今天", "课表", "扫码", "学习", "校园"), dock.map { it.label })

@@ -56,10 +56,14 @@ class UnifiedScanCampusUiTest {
     private lateinit var deliver: (Any, String?) -> Unit
     private val water = FakeWater()
     private val display = "  http://zhuli.whxinna.com/#0000042"
-    private val camera: QrPreview = { gate, _, callback, fail ->
+    private lateinit var zoom: ScanZoom
+    private val camera: QrPreview = { gate, _, scale, callback, fail ->
         DisposableEffect(gate) {
             bindings++
-            onDispose { releases++ }
+            zoom = scale
+            scale.sync(1f, .5f, 4f)
+            scale.applyRatio = { scale.sync(it, .5f, 4f) }
+            onDispose { scale.applyRatio = null; releases++ }
         }
         SideEffect { frames = gate; deliver = callback }
         if (cameraFailure) LaunchedEffect(Unit) { fail("相机不可用") }
@@ -196,6 +200,50 @@ class UnifiedScanCampusUiTest {
         assertEquals(3, releases)
         assertEquals(Route.Home, app.currentRoute)
         assertNull(shadowOf(ui.activity).nextStartedActivity)
+    }
+
+    @Test fun pinchDoesNotNavigateEvenWhenOneFingerContinuesDragging() {
+        home()
+        tab("扫码").performClick()
+        val old = ui.runOnIdle { checkNotNull(frames.capture()) }
+        ui.onRoot().performTouchInput {
+            down(0, Offset(350f, 550f))
+            down(1, Offset(450f, 550f))
+            moveTo(0, Offset(170f, 550f))
+            moveTo(1, Offset(630f, 550f))
+        }
+        ui.runOnIdle {
+            assertNull(frames.capture())
+            assertEquals(4f, zoom.ratio, .01f)
+        }
+        ui.onRoot().performTouchInput {
+            up(1)
+            moveTo(0, Offset(680f, 550f))
+            up(0)
+        }
+        tab("扫码").assertIsSelected()
+        ui.runOnIdle {
+            assertNotNull(frames.capture())
+            assertNotSame(old, frames.capture())
+        }
+        capture("zoom")
+        ui.onNodeWithText("点按还原", substring = true).performClick()
+        ui.runOnIdle { assertEquals(1f, zoom.ratio, .01f) }
+        ui.onNodeWithText("双指缩放", substring = true).performClick()
+        ui.runOnIdle { assertEquals(2f, zoom.ratio, .01f) }
+        ui.onRoot().performTouchInput {
+            down(0, Offset(150f, 550f))
+            down(1, Offset(650f, 550f))
+            moveTo(0, Offset(370f, 550f))
+            moveTo(1, Offset(430f, 550f))
+            up(0)
+            up(1)
+        }
+        ui.runOnIdle { assertEquals(1f, zoom.ratio, .01f) }
+        assertEquals(1, bindings)
+        ui.onRoot().performTouchInput { swipeRight() }
+        tab("课表").assertIsSelected()
+        assertEquals(1, releases)
     }
 
     @Test fun foregroundAndTouchInvalidateStaleFramesAndEveryExitReleases() {

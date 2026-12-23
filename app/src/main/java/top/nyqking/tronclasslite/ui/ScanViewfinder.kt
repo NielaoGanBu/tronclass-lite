@@ -5,15 +5,23 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.util.Size as CameraSize
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ZoomState
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -50,11 +58,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import java.util.Locale
 
 /** 取景区和 Dock 共用。按下即作废在途帧，不等到横向拖动达到阈值。 */
 internal fun Modifier.pauseScanOnTouch(frames: ScanFrames) = pointerInput(frames) {
@@ -71,18 +81,57 @@ internal fun Modifier.pauseScanOnTouch(frames: ScanFrames) = pointerInput(frames
     }
 }
 
+internal class ScanZoom {
+    var ratio by mutableFloatStateOf(1f)
+        private set
+    var maximum by mutableFloatStateOf(1f)
+        private set
+    private var minimum = 1f
+    private var requested = 1f
+    private var changing = false
+    var applyRatio: ((Float) -> Unit)? = null
+
+    fun sync(current: Float, min: Float, max: Float) {
+        if (!min.isFinite() || !max.isFinite() || min <= 0f || max < min || !current.isFinite()) return
+        minimum = 1f.coerceIn(min, max)
+        maximum = max
+        ratio = current
+        if (!changing) requested = current
+    }
+
+    fun scale(factor: Float) {
+        if (maximum <= minimum || !factor.isFinite() || factor <= 0f) return
+        // CameraX 回报倍率可能落后数帧，连续手势按上次请求累乘。
+        val next = (requested * factor).coerceIn(minimum, maximum)
+        changing = true
+        if (next != requested) {
+            requested = next
+            applyRatio?.invoke(next)
+        }
+    }
+
+    fun finish() {
+        changing = false
+        requested = ratio
+    }
+
+    fun toggle() {
+        applyRatio?.invoke((if (ratio > 1.01f) 1f else 2f).coerceIn(minimum, maximum))
+    }
+}
+
 internal typealias QrPreview = @Composable (
-    frames: ScanFrames, torch: Boolean, deliver: (Any, String?) -> Unit, failure: (String) -> Unit,
+    frames: ScanFrames, torch: Boolean, zoom: ScanZoom, deliver: (Any, String?) -> Unit, failure: (String) -> Unit,
 ) -> Unit
 
-internal val LocalQrPreview = staticCompositionLocalOf<QrPreview> { { frames, torch, deliver, failure ->
-    CameraPreview(frames, torch, deliver, failure)
+internal val LocalQrPreview = staticCompositionLocalOf<QrPreview> { { frames, torch, zoom, deliver, failure ->
+    CameraPreview(frames, torch, zoom, deliver, failure)
 } }
 
 @androidx.annotation.OptIn(markerClass = [androidx.camera.core.ExperimentalGetImage::class])
 @Composable
 private fun CameraPreview(
-    frames: ScanFrames, torch: Boolean, deliver: (Any, String?) -> Unit, failure: (String) -> Unit,
+    frames: ScanFrames, torch: Boolean, zoom: ScanZoom, deliver: (Any, String?) -> Unit, failure: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -96,9 +145,12 @@ private fun CameraPreview(
         }
     }
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
-    DisposableEffect(owner, view, frames) {
+    DisposableEffect(owner, view, frames, zoom) {
         var disposed = false
         var controller: LifecycleCameraController? = null
+        val zoomObserver = Observer<ZoomState> { state ->
+            if (!disposed && state != null) zoom.sync(state.zoomRatio, state.minZoomRatio, state.maxZoomRatio)
+        }
         var scanner: com.google.mlkit.vision.barcode.BarcodeScanner? = null
         fun fail() {
             if (!disposed) onFailure("无法启动相机或识别二维码，请检查相机后重试")
@@ -110,6 +162,15 @@ private fun CameraPreview(
             val camera = LifecycleCameraController(context)
             controller = camera
             camera.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
+            camera.isPinchToZoomEnabled = false // Compose handles the overlay; do not double-scale.
+            camera.setImageAnalysisBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            camera.setImageAnalysisResolutionSelector(ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(ResolutionStrategy(
+                    CameraSize(1920, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                )).build())
+            camera.zoomState.observe(owner, zoomObserver)
+            zoom.applyRatio = { value -> if (!disposed) camera.setZoomRatio(value) }
             camera.setImageAnalysisAnalyzer(executor) { proxy: ImageProxy ->
                 val ticket = frames.capture()
                 if (disposed || ticket == null) {
@@ -145,6 +206,8 @@ private fun CameraPreview(
         } catch (_: Exception) { fail() }
         onDispose {
             disposed = true
+            zoom.applyRatio = null
+            controller?.zoomState?.removeObserver(zoomObserver)
             runCatching { controller?.enableTorch(false) }
             runCatching { controller?.clearImageAnalysisAnalyzer() }
             runCatching { view.controller = null }
@@ -159,6 +222,7 @@ private fun CameraPreview(
 internal fun ScanViewfinder(
     frames: ScanFrames, active: Boolean, title: String, hint: String,
     manual: Boolean = false, error: String? = null, onClose: () -> Unit,
+    parentHandlesTouch: Boolean = false,
     onEmpty: () -> Unit = {}, onRead: (String) -> Boolean,
 ) {
     val context = LocalContext.current
@@ -182,6 +246,7 @@ internal fun ScanViewfinder(
         if (active && resumed && !granted && !requested) requestPermission()
     }
     val showPreview = active && resumed && granted && failure == null
+    val zoom = remember(showPreview, owner, frames) { ScanZoom() }
     val enabled by rememberUpdatedState(active)
     val read by rememberUpdatedState(onRead)
     val empty by rememberUpdatedState(onEmpty)
@@ -215,9 +280,10 @@ internal fun ScanViewfinder(
         if (showPreview) frames.resume() else frames.pause()
         onDispose { frames.pause() }
     }
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0C111C))) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0C111C))
+        .then(if (parentHandlesTouch) Modifier else Modifier.pauseScanOnTouch(frames))) {
         if (showPreview) {
-            preview(frames, torch, { ticket, raw ->
+            preview(frames, torch, zoom, { ticket, raw ->
                 if (isLive() && ticket === frames.capture()) {
                     if (raw == null) empty()
                     else if (frames.accept(ticket) && !read(raw)) frames.resume()
@@ -240,9 +306,24 @@ internal fun ScanViewfinder(
             label = "scan_sweep",
         )
 
-        // 命中取景框这一层，让外层页面处理横滑，避免 PreviewView 抢先消费手势。
-        if (showPreview) Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
-            awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
+        // 单指仍交给外层横滑。第二根手指按下后，整轮手势（包括剩余单指）只用于变焦。
+        if (showPreview) Canvas(Modifier.fillMaxSize().pointerInput(zoom) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var pinching = false
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) {
+                            pinching = true
+                            zoom.scale(event.calculateZoom())
+                        }
+                        if (pinching) event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    if (pinching) zoom.finish()
+                }
+            }
         }) {
             val edge = size.minDimension * .66f
             val x = (size.width - edge) / 2
@@ -296,12 +377,25 @@ internal fun ScanViewfinder(
                 }) { Text("前往设置", color = Color(0xFFAFCBFF)) }
             }
         }
-        if (showPreview && error == null) Text(
-            hint, modifier = Modifier.align(Alignment.BottomCenter)
-                .navigationBarsPadding().padding(horizontal = 20.dp, vertical = 56.dp),
-            color = Color.White.copy(alpha = .9f), style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-        )
+        if (showPreview && error == null) Column(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(horizontal = 20.dp).padding(bottom = if (manual) 62.dp else 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (zoom.maximum > 1f) {
+                val enlarged = zoom.ratio > 1.01f
+                val label = if (enlarged) "点按还原" else "双指缩放"
+                val ratio = String.format(Locale.ROOT, "%.1f×", zoom.ratio)
+                Box(Modifier.heightIn(min = 44.dp).clip(CircleShape).background(Color(0xB3111827))
+                    .clickable(onClickLabel = if (enlarged) "还原倍率" else "放大二维码", onClick = zoom::toggle)
+                    .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                    Text("$ratio  ·  $label", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            Text(hint, color = Color.White.copy(alpha = .9f), style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center)
+        }
 
         Row(
             modifier = Modifier
