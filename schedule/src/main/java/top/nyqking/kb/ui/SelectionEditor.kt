@@ -74,7 +74,7 @@ internal fun SelectionEditor(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(18.dp)).padding(14.dp),
+        Column(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             EntryField("课程名称", draft.name, "name", 100) { draft = draft.copy(name = it) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -109,7 +109,7 @@ internal fun SelectionEditor(
                     draft.part == value, Modifier.weight(1f)) { draft = draft.switchPart(value) }
             }
         }
-        Column(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(18.dp)).padding(14.dp),
+        Column(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("上课时间", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)

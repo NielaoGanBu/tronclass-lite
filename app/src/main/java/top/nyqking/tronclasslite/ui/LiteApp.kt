@@ -1168,7 +1168,8 @@ private fun CampusContent(
                                                         onClick = campus.reminders,
                                                     )
                                                 }
-                                                if (!offline && !shownTab.academic) {
+                                                // The campus dock already has a scan button on every page.
+                                                if (!offline && !usst && !shownTab.academic) {
                                                     GlassIconButton(icon = LiteIcon.Scan, onClick = { app.openScan(ScanTarget.Smart) })
                                                 }
                                                 if (!offline && !campus.editing) {

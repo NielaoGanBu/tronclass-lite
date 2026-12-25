@@ -398,7 +398,7 @@ internal fun CourseDetailSheet(
                                     .bouncyClick(pressedScale = 0.9f) { onPickColor(null) }
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) {
-                                Text("自动", fontSize = 11.sp, color = if (picked == null) colors.accent else colors.muted)
+                                Text("自动", fontSize = 12.sp, color = if (picked == null) colors.accent else colors.muted)
                             }
                             colors.courseTints.forEachIndexed { idx, tint ->
                                 val isOn = picked == idx
@@ -463,7 +463,7 @@ private fun CourseNoteCard(
                 if (progress.totalWeeks > 0) {
                     Text(
                         "本学期已上 ${progress.completedWeeks} / ${progress.totalWeeks} 周 · 剩余 ${progress.remainingWeeks} 周",
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         color = colors.muted,
                         style = TabNumStyle,
                     )
@@ -598,7 +598,7 @@ private fun MustAttendSection(
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = "开启后流光转警示红，并触发课前强提醒",
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 color = colors.muted,
                             )
                         }
@@ -676,7 +676,7 @@ private fun MustAttendSection(
                                     } else {
                                         "开启课前强提醒"
                                     },
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = if (reminderSettings.enabled) colors.mustInk else colors.muted,
                                 )

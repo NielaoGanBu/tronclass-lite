@@ -343,7 +343,7 @@ fun PrecisionDayRuler(
                 if (idx > 0) Spacer(Modifier.weight(1f))
                 Text(
                     text = clockLabel(LocalTime.of(min / 60, min % 60)),
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     lineHeight = 13.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Medium,

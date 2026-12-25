@@ -66,7 +66,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -328,7 +327,7 @@ fun WeekScreen(
                         .flatMap(::layoutDayLanes)
                         .maxOfOrNull { it.laneCount } ?: 1
                 }
-                val minColW = maxOf(54f, maxLanes * 48f)
+                val minColW = maxOf(52f, maxLanes * 48f)
                 val availPerDay = (maxWidth.value - railWidthDp) / days.size
                 val needsHScroll = availPerDay < minColW
                 val colWidthDp = if (needsHScroll) minColW else availPerDay
@@ -446,16 +445,15 @@ fun WeekScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(colors.surface.copy(alpha = 0.78f))
-                                            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                                            .background(colors.surface)
                                             .padding(horizontal = 13.dp, vertical = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(3.dp),
                                     ) {
                                         if (holidayNote.isNotEmpty()) {
                                             Text(
                                                 text = holidayNote,
-                                                fontSize = 11.5.sp,
-                                                lineHeight = 16.5.sp,
+                                                fontSize = 12.5.sp,
+                                                lineHeight = 18.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = colors.must,
                                             )
@@ -463,8 +461,8 @@ fun WeekScreen(
                                         if (plannerNote.isNotEmpty()) {
                                             Text(
                                                 text = plannerNote,
-                                                fontSize = 11.5.sp,
-                                                lineHeight = 16.5.sp,
+                                                fontSize = 12.5.sp,
+                                                lineHeight = 18.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = colors.accent,
                                             )
@@ -477,16 +475,16 @@ fun WeekScreen(
                                             }
                                             Text(
                                                 text = "本周不上：$text",
-                                                fontSize = 11.5.sp,
-                                                lineHeight = 16.5.sp,
+                                                fontSize = 12.5.sp,
+                                                lineHeight = 18.sp,
                                                 color = colors.muted,
                                             )
                                         }
                                         if (schedule.extra.isNotEmpty()) {
                                             Text(
                                                 text = "无固定时间：${schedule.extra.joinToString(" · ")}",
-                                                fontSize = 11.5.sp,
-                                                lineHeight = 16.5.sp,
+                                                fontSize = 12.5.sp,
+                                                lineHeight = 18.sp,
                                                 color = colors.muted,
                                             )
                                         }
@@ -497,8 +495,8 @@ fun WeekScreen(
                             Spacer(Modifier.height(12.dp))
                             Text(
                                 text = "点空白处加课 · 长按后上下拖动可以选多节",
-                                fontSize = 11.5.sp,
-                                color = colors.muted.copy(alpha = 0.8f),
+                                fontSize = 12.sp,
+                                color = colors.muted,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center,
                             )
@@ -521,7 +519,6 @@ private fun CirclePagerButton(left: Boolean, enabled: Boolean, onClick: () -> Un
             .size(42.dp)
             .clip(CircleShape)
             .background(colors.surface)
-            .border(1.dp, colors.border, CircleShape)
             .alpha(if (enabled) 1f else 0.34f)
             .bouncyClick(enabled = enabled, role = Role.Button, pressedScale = 0.94f, onClick = onClick)
             .semantics { contentDescription = if (left) "上一周" else "下一周" },
@@ -560,7 +557,7 @@ private fun DayHeaderStrip(
             ) {
                 Text(
                     text = if (date == null) Schedule.DAY_NAMES[d] else SHORT_DAYS[d],
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
                     color = if (isToday) colors.accent else colors.muted,
                 )
@@ -573,9 +570,8 @@ private fun DayHeaderStrip(
                 ) {
                     Text(
                         text = date.dayOfMonth.toString(),
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
                         color = if (isToday) colors.onAccent else colors.text,
                         style = TabNumStyle,
                     )
@@ -589,8 +585,8 @@ private fun DayHeaderStrip(
                             makeup != null -> "补${SHORT_DAYS[makeup.dayOfWeek.value]}"
                             else -> " "
                         },
-                        fontSize = 9.5.sp,
-                        lineHeight = 11.sp,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (off) colors.must else colors.accent,
                     )
@@ -628,9 +624,9 @@ private fun SessionGridCard(
     val minSec = periodNums.first()
     val maxSec = periodNums.last()
     val rowHeightDp = 46f
-    val topBarHeightDp = 24f
+    val topBarHeightDp = 28f
     val gridH = segment.periods.size * rowHeightDp
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(KbShape.card)
 
     val rowIndexOf = remember(segment) {
         segment.periods.mapIndexed { idx, (num, _) -> num to idx }.toMap()
@@ -652,8 +648,7 @@ private fun SessionGridCard(
         modifier = Modifier
             .width(totalWidthDp.dp)
             .clip(cardShape)
-            .background(colors.surface)
-            .border(1.dp, colors.border, cardShape),
+            .background(colors.surface),
     ) {
         // 极轻盈时段微标头（如：上午 · 08:00），替代密密麻麻的 13 个时间标签
         Row(
@@ -667,23 +662,22 @@ private fun SessionGridCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = segment.title,
-                    fontSize = 10.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.muted,
+                    color = colors.text,
                 )
                 Text(
                     text = segment.startHint,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = colors.muted.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
+                    color = colors.muted,
                     style = TabNumStyle,
                 )
             }
             if (segCourses.isEmpty()) {
                 Text(
                     text = "无课",
-                    fontSize = 10.sp,
-                    color = colors.muted.copy(alpha = 0.55f),
+                    fontSize = 12.sp,
+                    color = colors.muted,
                 )
             }
         }
@@ -767,11 +761,12 @@ private fun SessionGridCard(
                 }
 
                 // 顶部极淡分隔线
-                val hairline = colors.divider.copy(alpha = if (colors.dark) 0.55f else 0.75f)
+                // The host divider is already translucent. Setting its alpha outright turned these into dark rules.
+                val hairline = colors.divider
                 drawLine(hairline, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 0.6.dp.toPx())
 
                 // 仅保留极轻盈水平节次导引线（去掉密密麻麻的竖线格子，视野瞬间清爽！）
-                val softLine = colors.divider.copy(alpha = if (colors.dark) 0.35f else 0.5f)
+                val softLine = colors.divider.copy(alpha = colors.divider.alpha * 0.8f)
                 for (i in 1 until segment.periods.size) {
                     val y = i * rowPx
                     drawLine(softLine, Offset(railPx, y), Offset(size.width, y), strokeWidth = 0.5.dp.toPx())
@@ -789,10 +784,9 @@ private fun SessionGridCard(
                 ) {
                     Text(
                         text = num.toString(),
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = colors.muted.copy(alpha = 0.65f),
+                        color = colors.muted,
                         style = TabNumStyle,
                     )
                 }
@@ -929,7 +923,7 @@ private fun AiryWeekCourseTile(
         }
     }
     val tint = colors.tintForCourse(course.name, colorOverrides)
-    val shape = RoundedCornerShape(11.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     val bg = when {
         isLive -> colors.accent
@@ -953,8 +947,9 @@ private fun AiryWeekCourseTile(
     }
     val roomColor = when {
         isLive -> colors.onAccent.copy(alpha = 0.84f)
-        cancelled || isDone -> colors.muted.copy(alpha = 0.72f)
-        else -> tint.ink.copy(alpha = 0.68f)
+        isNext -> if (isMust) colors.mustInk else colors.accent
+        cancelled || isDone -> colors.muted
+        else -> tint.ink.copy(alpha = 0.86f)
     }
 
     val displayName = compactWeekName(course.name)
@@ -1009,10 +1004,10 @@ private fun AiryWeekCourseTile(
                 .padding(
                     start = if (showLeftMustBar) 8.dp else 6.dp,
                     end = 5.dp,
-                    top = 5.dp,
-                    bottom = 5.dp,
+                    top = 4.dp,
+                    bottom = 3.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (cancelled || makeup || (isNext && spanCount >= 2)) {
                 Text(
@@ -1021,8 +1016,8 @@ private fun AiryWeekCourseTile(
                         makeup -> "调休补课"
                         else -> "下一节"
                     },
-                    fontSize = 8.5.sp,
-                    lineHeight = 10.sp,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (cancelled) colors.must else colors.accent,
                     maxLines = 1,
@@ -1030,8 +1025,8 @@ private fun AiryWeekCourseTile(
             }
             Text(
                 text = displayName,
-                fontSize = 11.sp,
-                lineHeight = 13.5.sp,
+                fontSize = 12.sp,
+                lineHeight = 14.5.sp,
                 fontWeight = if (isDone || cancelled) FontWeight.Normal else FontWeight.SemiBold,
                 textDecoration = if (cancelled) TextDecoration.LineThrough else null,
                 color = titleColor,
@@ -1041,8 +1036,8 @@ private fun AiryWeekCourseTile(
             if (showRoom) {
                 Text(
                     text = compactWeekRoom(course.room),
-                    fontSize = 10.sp,
-                    lineHeight = 11.5.sp,
+                    fontSize = 10.5.sp,
+                    lineHeight = 12.5.sp,
                     color = roomColor,
                     maxLines = if (spanCount >= 2) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1163,12 +1158,12 @@ private fun GhostTile(ghost: GhostSlot, modifier: Modifier = Modifier) {
                 scaleY = appear.value
                 alpha = if (ghost.faint) 0.5f else 1f
             }
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (ghost.bad) colors.mustSoft else colors.accentSoft)
             .drawBehind {
                 drawRoundRect(
                     color = ink,
-                    cornerRadius = CornerRadius(11.dp.toPx()),
+                    cornerRadius = CornerRadius(12.dp.toPx()),
                     style = Stroke(
                         width = 1.5.dp.toPx(),
                         pathEffect = if (ghost.active) null else PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
@@ -1179,7 +1174,7 @@ private fun GhostTile(ghost: GhostSlot, modifier: Modifier = Modifier) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(ghost.label, fontSize = 11.sp, lineHeight = 13.5.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(ghost.time, fontSize = 9.5.sp, lineHeight = 11.5.sp, color = ink.copy(alpha = 0.8f), maxLines = 1, style = TabNumStyle)
+            Text(ghost.time, fontSize = 10.5.sp, lineHeight = 12.5.sp, color = ink, maxLines = 1, style = TabNumStyle)
         }
     }
 }

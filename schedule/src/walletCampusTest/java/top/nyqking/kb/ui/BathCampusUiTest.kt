@@ -39,6 +39,7 @@ class BathCampusUiTest {
     private var resume by mutableIntStateOf(0)
     private var scanned: String? = "  http://zhuli.whxinna.com/#$id"
     private var block: BathProblem? = null
+    private var failure: BathState? = null
     private var starts = 0
     private var stops = 0
     private var looks = 0
@@ -66,6 +67,7 @@ class BathCampusUiTest {
         override suspend fun inspect(reference: BathReference) {
             assertEquals(id, reference.value)
             looks++
+            failure?.let { state.value = it; return }
             state.value = BathState(preview = BathPreview(BathDevice(id, "模拟淋浴", "", "正常"),
                 if (block == null) BathTerms(6, "升", 300, 200, 625) else null, block))
         }
@@ -233,6 +235,41 @@ class BathCampusUiTest {
         assertEquals(1, starts)
         assertEquals(1, stops)
         assertNull(saved)
+    }
+
+    /** The page must say which request failed and what the service answered, not only "check your network". */
+    @Test fun failedCheckNamesTheReasonAndTheRequestThatFailed() {
+        failure = BathState(problem = BathProblem.REJECTED, fault = BathFault("RULE-REFUSED", "该设备未配置计费规则"))
+        render()
+        click("扫码洗浴")
+        await("住理未接受请求")
+        ui.onNodeWithText("住理回复：该设备未配置计费规则").assertIsDisplayed()
+        ui.onNodeWithText("检查网络", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("确认开水").assertDoesNotExist()
+        capture("refused")
+        click("诊断码 RULE-REFUSED")
+        ui.onNodeWithText("已复制").assertExists()
+        val clip = ui.activity.getSystemService(android.content.ClipboardManager::class.java)!!.primaryClip!!
+        assertEquals("洗浴诊断码 RULE-REFUSED\n该设备未配置计费规则", clip.getItemAt(0).text.toString())
+        failure = null
+        click("重新核对设备")
+        await("确认开水")
+        assertEquals(0, starts)
+    }
+
+    @Test fun refusedStopSaysWaterIsStillRunningAndKeepsTheStopButton() {
+        service.state.value = BathState(use = nextStart, problem = BathProblem.REJECTED, fault = BathFault("STOP-REFUSED"))
+        render()
+        click("核对用水")
+        await("停水未成功")
+        ui.onNodeWithText("仍在用水和计费", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("未下单", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("结束用水").assertIsDisplayed().assertIsEnabled()
+        capture("stop-refused")
+        // The same refusal on a plain status check proves nothing about the valve.
+        ui.runOnIdle { service.state.value = BathState(use = nextStart, problem = BathProblem.REJECTED, fault = BathFault("ORDERS-REFUSED")) }
+        await("用水状态待核对")
+        ui.onNodeWithText("未下单", substring = true).assertDoesNotExist()
     }
 
     @Test fun returningToWalletAndResumingOnlyReadsExistingOrder() {

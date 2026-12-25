@@ -4,11 +4,16 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
@@ -88,10 +93,11 @@ fun ScannedBath(
         ::live, ::finish, inline = true)
     if (state.use == null && !state.busy) {
         if (state.preview?.ready != true) {
-            OutlinedButton(
+            Button(
                 onClick = { scope.launch { if (live() && !water.state.value.busy) water.inspect(reference) } },
-                enabled = inFront, modifier = Modifier.fillMaxWidth(),
-            ) { Text("重新核对设备") }
+                enabled = inFront, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                shape = RoundedCornerShape(KbShape.card),
+            ) { Text("重新核对设备", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
         }
         TextButton(::finish, modifier = Modifier.fillMaxWidth()) { Text("继续扫码") }
     }

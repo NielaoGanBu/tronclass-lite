@@ -177,7 +177,7 @@ internal fun DormNetworkSheet(
                     Text(
                         label, color = if (selected) c.onAccent else c.text,
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                             .then(if (selected) Modifier.background(c.accent) else Modifier)
                             .selectable(selected, enabled = !busy, role = Role.Tab) { selectedMode = label; feedback = null }
                             .padding(vertical = 12.dp),

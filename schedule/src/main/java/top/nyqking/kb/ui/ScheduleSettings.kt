@@ -7,16 +7,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +74,7 @@ private fun Option(row: SettingRow) {
             ) {
                 Text(
                     row.trailing,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (row.trailingAccent) colors.accent else colors.muted,
                     style = TabNumStyle,
@@ -132,7 +133,7 @@ internal fun ScheduleSettings(
 internal fun ScheduleStatus(syncing: Boolean, error: String?, refresh: () -> Unit) {
     val colors = LocalKbColors.current
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -146,6 +147,6 @@ internal fun ScheduleStatus(syncing: Boolean, error: String?, refresh: () -> Uni
             if (syncing) "可先查看签到、作业和课程" else error ?: "使用当前学校会话获取本学期课表、考试与成绩",
             color = colors.muted, style = MaterialTheme.typography.bodyMedium,
         )
-        if (!syncing) TextButton(onClick = refresh) { Text("重新同步") }
+        if (!syncing) FilledTonalButton(onClick = refresh, Modifier.heightIn(min = 48.dp)) { Text("重新同步") }
     }
 }

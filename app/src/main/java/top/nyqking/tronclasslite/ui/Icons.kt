@@ -294,7 +294,19 @@ private fun DrawScope.drawLiteIcon(
 
         LiteIcon.Settings -> {
             drawCircle(tint, radius = 2.6f * u, center = Offset(10f * u, 10f * u), style = stroke)
-            drawCircle(tint, radius = 6.5f * u, center = Offset(10f * u, 10f * u), style = stroke)
+            // Eight teeth. A plain ring would read as the attendance target next to it.
+            val gear = Path().apply {
+                for (tooth in 0 until 8) {
+                    for ((offset, radius) in listOf(-15f to 5.9f, -9f to 7.9f, 9f to 7.9f, 15f to 5.9f)) {
+                        val angle = Math.toRadians(tooth * 45.0 + offset)
+                        val x = (10f + radius * kotlin.math.cos(angle).toFloat()) * u
+                        val y = (10f + radius * kotlin.math.sin(angle).toFloat()) * u
+                        if (isEmpty) moveTo(x, y) else lineTo(x, y)
+                    }
+                }
+                close()
+            }
+            drawPath(gear, tint, style = stroke)
         }
 
         LiteIcon.Download -> {

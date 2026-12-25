@@ -35,6 +35,14 @@ import top.nyqking.kb.ThemeMode
 @Immutable
 data class CourseTint(val bg: Color, val ink: Color)
 
+/** Four corner roles for the embedded pages. They match the host's LiteSize. */
+internal object KbShape {
+    val well = 10.dp
+    val inner = 14.dp
+    val card = 16.dp
+    val hero = 20.dp
+}
+
 @Immutable
 data class KbColors(
     val dark: Boolean,
@@ -53,6 +61,11 @@ data class KbColors(
     val mustSoft: Color,
     val mustInk: Color,
     val mustBorder: Color,
+    val onMust: Color,
+    val hero: Color,
+    val heroEnd: Color,
+    val onHero: Color,
+    val onHeroMuted: Color,
     val glowMain: Color,
     val glowHi: Color,
     val glowSoft: Color,
@@ -86,6 +99,11 @@ private val LightKbColors = KbColors(
     mustSoft = Color(0xFFFEF2F2),
     mustInk = Color(0xFF9F1239),
     mustBorder = Color(0xFFFECDD3),
+    onMust = Color(0xFFFFFFFF),
+    hero = Color(0xFF1F3B6E),
+    heroEnd = Color(0xFF2B5196),
+    onHero = Color(0xFFFFFFFF),
+    onHeroMuted = Color(0xFFD3DEF2),
     glowMain = Color(0xFF2556D8),
     glowHi = Color(0xFF8EB3FF),
     glowSoft = Color(0x472556D8),
@@ -126,6 +144,11 @@ private val DarkKbColors = KbColors(
     mustSoft = Color(0x29F43F5E),
     mustInk = Color(0xFFFDA4AF),
     mustBorder = Color(0x52F43F5E),
+    onMust = Color(0xFFFFFFFF),
+    hero = Color(0xFF1D2C49),
+    heroEnd = Color(0xFF263C66),
+    onHero = Color(0xFFF1F5FC),
+    onHeroMuted = Color(0xFFB4C4E2),
     glowMain = Color(0xFF4C82FB),
     glowHi = Color(0xFFA8CBFF),
     glowSoft = Color(0x594C82FB),
@@ -212,6 +235,8 @@ internal fun CampusPalette(
         text = host.onSurface, muted = host.onSurfaceVariant, accent = host.primary,
         accentSoft = host.primaryContainer, onAccent = host.onPrimary, courseTints = tints,
         dockActiveBg = host.primary, dockActiveInk = host.onPrimary,
+        must = host.tertiary, onMust = host.onTertiary, mustSoft = host.tertiaryContainer,
+        mustInk = host.onTertiaryContainer, mustBorder = host.tertiary.copy(alpha = 0.3f),
     )
     CompositionLocalProvider(LocalKbColors provides colors, LocalCourseColorOverrides provides appearance.courseColors) {
         content()

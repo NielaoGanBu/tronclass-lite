@@ -60,7 +60,7 @@ internal fun SelectionSummary(plan: SelectionPlan, pairs: Int, modifier: Modifie
     if (onDetails != null) {
         // 周视图优先保留网格高度，点摘要可直达已预排条目和冲突明细。
         Column(
-            modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(if (alert) c.mustSoft else c.surface)
+            modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (alert) c.mustSoft else c.surface)
                 .bouncyClick(role = Role.Button, onClick = onDetails).padding(horizontal = 12.dp, vertical = 7.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -187,7 +187,7 @@ private fun CandidateCard(
     val course = item.course
     val tint = c.tintForCourse(course.name, LocalCourseColorOverrides.current)
     Column(
-        Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(18.dp))
+        Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp))
             .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

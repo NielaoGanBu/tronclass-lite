@@ -200,6 +200,9 @@ internal fun TronClassLiteTheme(
         surfaceContainerHighest = palette.cardAlt, surfaceTint = Color.Transparent,
         surfaceVariant = palette.cardAlt, onSurfaceVariant = palette.ink2,
         outline = palette.lineStrong, outlineVariant = palette.line,
+        // The embedded timetable reads its alert colour from here, so both halves warn in the same red.
+        tertiary = palette.signal, onTertiary = palette.onSignal,
+        tertiaryContainer = palette.signalSoft, onTertiaryContainer = palette.signal,
         error = palette.amber, errorContainer = palette.amberSoft, scrim = palette.scrim,
     )
 

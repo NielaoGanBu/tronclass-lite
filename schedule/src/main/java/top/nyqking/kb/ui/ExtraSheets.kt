@@ -232,7 +232,7 @@ fun CalendarExportSheet(onShowToast: (String) -> Unit, onDismiss: () -> Unit) {
             )
             Text(
                 "放进单独的「上理助手」日历，不动你自己的日程；手表、日历小组件都能看到。",
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 lineHeight = 16.sp,
                 color = colors.muted,
             )
@@ -303,7 +303,7 @@ internal fun SettingSwitchRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, fontSize = 11.5.sp, lineHeight = 16.sp, color = colors.muted)
+            Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted)
         }
         Spacer(Modifier.width(10.dp))
         androidx.compose.material3.Switch(
@@ -331,6 +331,6 @@ internal fun HintChip(text: String, color: Color, onClick: () -> Unit) {
             .bouncyClick(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = color)
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = color)
     }
 }

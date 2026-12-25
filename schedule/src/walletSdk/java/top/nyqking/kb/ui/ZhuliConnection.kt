@@ -346,7 +346,7 @@ internal fun rememberZhuliPanel(profile: String?, foreground: Boolean, resumeCou
                                 }, color = colors.muted, fontSize = 13.sp, lineHeight = 19.sp)
                             }
                             Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(15.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                                 enabled = foreground && !working, onClick = {
                                 when (current) {

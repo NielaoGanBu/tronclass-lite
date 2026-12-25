@@ -201,9 +201,9 @@ fun HolidaySheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(colors.surfaceSubtle)
-                        .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+                        .border(1.dp, colors.border, RoundedCornerShape(16.dp))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -224,7 +224,7 @@ fun HolidaySheet(
                                 val names = schedule.plannedSlots(src).map { shortCourseName(it.course.name) }.distinct()
                                 if (names.isEmpty()) "${src.label()} 原本没有课，这天会是空的。" else "这天会上：${names.joinToString("、")}"
                             },
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             lineHeight = 16.sp,
                             color = colors.muted,
                         )
@@ -351,7 +351,7 @@ private fun HolidayRangeRow(group: List<SchoolCalendar.Entry>, past: Boolean, on
                         .background(if (mine) colors.accentSoft else colors.surface)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {
-                    Text(if (mine) "我设的" else "学校", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (mine) colors.accent else colors.muted)
+                    Text(if (mine) "我设的" else "学校", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (mine) colors.accent else colors.muted)
                 }
             }
             Spacer(Modifier.height(2.dp))
@@ -432,7 +432,7 @@ private fun HolidayRow(
                         .background(if (tagMine) colors.accentSoft else colors.surface)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {
-                    Text(if (tagMine) "我设的" else "学校", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (tagMine) colors.accent else colors.muted)
+                    Text(if (tagMine) "我设的" else "学校", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (tagMine) colors.accent else colors.muted)
                 }
             }
             Spacer(Modifier.height(2.dp))

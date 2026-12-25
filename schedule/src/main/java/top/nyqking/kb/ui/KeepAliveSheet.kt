@@ -134,9 +134,9 @@ fun KeepAliveSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(colors.surfaceSubtle)
-                    .border(1.dp, colors.border, RoundedCornerShape(18.dp)),
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp)),
             ) {
                 CheckRow(
                     ok = status.notifications,
@@ -197,7 +197,7 @@ fun KeepAliveSheet(
 
             Text(
                 "上课提醒和桌面组件共用定时检查，约每 30 分钟运行一次。",
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 lineHeight = 16.sp,
                 color = colors.muted,
             )
@@ -230,7 +230,7 @@ private fun ScoreBadge(score: Int, total: Int) {
     Box(
         modifier = Modifier
             .size(42.dp)
-            .clip(RoundedCornerShape(13.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (done) colors.accentSoft else colors.mustSoft),
         contentAlignment = Alignment.Center,
     ) {
@@ -281,7 +281,7 @@ private fun CheckRow(
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, fontSize = 11.5.sp, lineHeight = 16.sp, color = colors.muted)
+            Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = colors.muted)
         }
         Spacer(Modifier.width(10.dp))
         Box(

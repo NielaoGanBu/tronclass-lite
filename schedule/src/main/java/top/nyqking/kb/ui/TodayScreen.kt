@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -50,8 +52,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -146,16 +151,21 @@ fun TodayScreen(
                 ElasticCard(index = 2, totalCount = 4) {
                     Column {
                         classroomSummary()
-                        TimelineHeading(day, now)
-                        if (day.slots.isEmpty()) {
-                            val off = schedule.dayInfo(day.date)?.takeIf { it.off && now.offset == SCHOOL_ZONE }
+                        val off = schedule.dayInfo(day.date)?.takeIf { it.off && now.offset == SCHOOL_ZONE }
+                        val events = rows.any { it is Event }
+                        // On a free day the lead card already says "今天没课" and shows the next lesson.
+                        val covered = isToday && focus != null && off == null && day.slots.isEmpty()
+                        if (events || !covered) TimelineHeading(day, now)
+                        if (day.slots.isEmpty() && !covered) {
                             val label = if (isToday) "今天" else Schedule.DAY_NAMES[day.date.dayOfWeek.value]
                             EmptyDayCard(
                                 if (off != null) "${off.name.ifBlank { "放假" }}，${label}停课，好好休息。"
                                 else "${label}没有安排课程。"
                             )
                         }
-                        Timeline(rows, now, schedule, onOpenSlot, onOpenExams, onOpenAgenda, onToggleDone)
+                        if (events) {
+                            Timeline(rows, now, schedule, onOpenSlot, onOpenExams, onOpenAgenda, onToggleDone)
+                        }
                     }
                 }
                 ElasticCard(index = 3, totalCount = 4) {
@@ -165,7 +175,7 @@ fun TodayScreen(
                             Text(
                                 if (saved.username.isBlank()) "演示课表 · 仅使用本机示例数据"
                                 else "课表更新于 ${savedAt.toLocalDate().md()} ${savedAt.toLocalTime().hm()} · 已离线缓存",
-                                fontSize = 11.5.sp, color = colors.muted, style = TabNumStyle,
+                                fontSize = 12.sp, color = colors.muted, style = TabNumStyle,
                                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 18.dp),
                             )
                         }
@@ -205,7 +215,7 @@ private fun WeekStrip(week: List<TodayDay>, selectedDate: LocalDate, today: Loca
                 if (day.exams.isNotEmpty()) append("，${day.exams.size} 门考试")
             }
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
+                Modifier.weight(1f).clip(RoundedCornerShape(KbShape.inner))
                     .background(if (active) colors.accent else Color.Transparent)
                     .bouncyClick(role = Role.Tab) { onSelect(day.date) }
                     .clearAndSetSemantics {
@@ -215,8 +225,8 @@ private fun WeekStrip(week: List<TodayDay>, selectedDate: LocalDate, today: Loca
                     .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(Schedule.DAY_NAMES[day.date.dayOfWeek.value].last().toString(), fontSize = 11.sp,
-                    lineHeight = 15.sp, color = if (active) colors.onAccent else colors.muted)
+                Text(Schedule.DAY_NAMES[day.date.dayOfWeek.value].last().toString(), fontSize = 12.sp,
+                    lineHeight = 16.sp, color = if (active) colors.onAccent else colors.muted)
                 Text(day.date.dayOfMonth.toString(), style = TabNumStyle, fontSize = 18.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold, color = when {
                         active -> colors.onAccent
@@ -267,67 +277,95 @@ private fun FocusCard(
     val state = FocusState(slot, day, now)
     val course = slot.course
     val room = hasValidRoom(course.room)
-    val shape = RoundedCornerShape(17.dp)
-    val ink = if (state.countdown) colors.accent else colors.muted
+    val shape = RoundedCornerShape(KbShape.hero)
+    // Only a lesson that still matters today gets the brand surface. Previews stay quiet.
+    val strong = state.countdown
+    val ink = if (strong) colors.onHero else colors.text
+    val soft = if (strong) colors.onHeroMuted else colors.muted
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(colors.surface)
-            .border(1.dp, if (reason != null) colors.mustBorder else colors.border, shape)
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (strong) Brush.linearGradient(listOf(colors.hero, colors.heroEnd)) else SolidColor(colors.surface))
             .bouncyClick(pressedScale = 0.98f, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp).padding(top = 12.dp),
+            .padding(horizontal = 18.dp).padding(top = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(6.dp).background(ink, CircleShape))
-            Text(state.label, Modifier.padding(start = 6.dp), color = ink, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            Text(state.label, color = soft, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp)
             if (reason != null) {
-                Text("不得翘课", color = colors.must, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 8.dp).background(colors.mustSoft, CircleShape)
-                        .padding(horizontal = 7.dp, vertical = 2.dp))
+                Text("不得翘课", color = colors.onMust, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 8.dp).background(colors.must, CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 2.dp))
             }
             Spacer(Modifier.weight(1f))
-            Text(state.caption, color = ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(state.caption, color = soft, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            val primary = if (room) course.room else course.name
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                primary, modifier = Modifier.weight(1f).padding(end = 10.dp), color = colors.text,
-                fontSize = if (primary.length <= 8) 31.sp else 22.sp, lineHeight = 35.sp,
-                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                course.name, Modifier.weight(1f).padding(end = 12.dp), color = ink, fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp, lineHeight = 23.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            if (state.countdown) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        if (state.minutes < 1) "<1" else state.minutes.toString(), color = colors.accent,
-                        fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold, style = TabNumStyle,
-                    )
-                    Text("分钟", Modifier.padding(start = 3.dp, bottom = 5.dp), fontSize = 12.sp, color = colors.accent)
-                }
-            } else {
-                Text(state.start.toLocalTime().hm(), color = colors.accent, fontSize = 29.sp,
-                    fontWeight = FontWeight.Bold, style = TabNumStyle)
-            }
+            FocusClock(state, ink, soft)
         }
-        val time = clockRange(slot.startInstant, slot.endInstant, now.zone)
-        val meta = listOf(course.sectionsText(), shortTeachers(course.teacher)).filter { it.isNotBlank() }
         Text(
-            if (room) course.name else course.room.ifBlank { "未排地点" },
-            color = colors.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp,
+            if (room) course.room else course.room.ifBlank { "未排地点" }, Modifier.padding(top = 2.dp),
+            color = if (room) ink else soft, fontWeight = FontWeight.Bold,
+            fontSize = if (room && course.room.length <= 10) 28.sp else 20.sp,
+            lineHeight = if (room && course.room.length <= 10) 36.sp else 28.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
-        Text((listOf(time) + meta).joinToString(" · "), color = colors.muted, style = TabNumStyle,
-            fontSize = 12.sp, lineHeight = 17.sp)
+        val time = clockRange(slot.startInstant, slot.endInstant, now.zone)
+        val meta = listOf(course.sectionsText(), shortTeachers(course.teacher)).filter { it.isNotBlank() }
+        Text((listOf(time) + meta).joinToString(" · "), Modifier.padding(top = 4.dp), color = soft, style = TabNumStyle,
+            fontSize = 13.sp, lineHeight = 19.sp)
         if (!reason.isNullOrBlank()) {
-            Text(reason, Modifier.padding(top = 4.dp), color = colors.mustInk, fontSize = 12.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(reason, Modifier.padding(top = 4.dp), color = if (strong) ink else colors.mustInk, fontSize = 13.sp,
+                lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         if (state.live && !state.preview) {
             val elapsed = Duration.between(slot.startInstant, now.toInstant()).toMillis()
             val length = Duration.between(slot.startInstant, slot.endInstant).toMillis().coerceAtLeast(1)
-            Box(Modifier.fillMaxWidth().height(3.dp).background(colors.accentSoft)) {
-                Box(Modifier.fillMaxWidth((elapsed.toFloat() / length).coerceIn(0f, 1f)).height(3.dp).background(colors.accent))
+            Box(Modifier.fillMaxWidth().padding(bottom = 16.dp).height(4.dp).clip(CircleShape)
+                .background(ink.copy(alpha = 0.22f))) {
+                Box(Modifier.fillMaxWidth((elapsed.toFloat() / length).coerceIn(0f, 1f)).height(4.dp)
+                    .background(ink, CircleShape))
             }
         }
     }
+}
+
+/** Minutes only while they can be felt. "430 分钟" needs mental arithmetic, "7 小时 10 分" does not. */
+@Composable
+private fun FocusClock(state: FocusState, ink: Color, soft: Color) {
+    if (!state.countdown) {
+        Text(state.start.toLocalTime().hm(), color = ink, fontSize = 28.sp, lineHeight = 34.sp,
+            fontWeight = FontWeight.Bold, style = TabNumStyle)
+        return
+    }
+    val hours = state.minutes / 60
+    val large = SpanStyle(fontSize = if (hours > 0) 28.sp else 38.sp, fontWeight = FontWeight.Bold, color = ink)
+    val small = SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = soft)
+    Text(
+        buildAnnotatedString {
+            fun part(value: String, unit: String) {
+                withStyle(large) { append(value) }
+                withStyle(small) { append("\u2009$unit") }
+            }
+            when {
+                state.minutes < 1 -> part("<1", "分钟")
+                hours == 0L -> part(state.minutes.toString(), "分钟")
+                else -> {
+                    part(hours.toString(), "小时")
+                    val rest = state.minutes % 60
+                    if (rest > 0) {
+                        append("\u2009")
+                        part(rest.toString(), "分")
+                    }
+                }
+            }
+        },
+        style = TabNumStyle, lineHeight = if (hours > 0) 34.sp else 44.sp, maxLines = 1,
+    )
 }
 
 @Composable
@@ -340,7 +378,7 @@ private fun MiniFloatNextCard(
 ) {
     val colors = LocalKbColors.current
     val state = FocusState(slot, day, now)
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(KbShape.inner)
     val detail = when {
         state.countdown -> "${state.caption} ${formatDuration(state.minutes)}"
         state.preview -> state.start.toLocalTime().hm()
@@ -372,11 +410,11 @@ private fun MiniFloatNextCard(
 @Composable
 private fun EmptyDayCard(message: String) {
     val colors = LocalKbColors.current
-    val shape = RoundedCornerShape(13.dp)
+    val shape = RoundedCornerShape(KbShape.card)
     Text(
-        message, color = colors.muted, fontSize = 13.sp,
-        modifier = Modifier.fillMaxWidth().background(colors.surface, shape).border(1.dp, colors.border, shape)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+        message, color = colors.muted, fontSize = 14.sp, lineHeight = 20.sp,
+        modifier = Modifier.fillMaxWidth().background(colors.surface, shape)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
     )
 }
 
@@ -385,12 +423,12 @@ private fun TimelineHeading(day: TodayDay, now: ZonedDateTime) {
     val colors = LocalKbColors.current
     val today = now.toLocalDate() == day.date
     val done = day.slots.count { it.endInstant <= now.toInstant() }
-    Row(Modifier.fillMaxWidth().padding(top = 17.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (today) "今日日程" else day.date.withWeekday(), Modifier.weight(1f),
-            color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = TabNumStyle)
+            color = colors.text, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, style = TabNumStyle)
         if (day.slots.isNotEmpty()) {
             Text(if (today) "已完成 $done/${day.slots.size} 门课" else "${day.slots.size} 门课",
-                fontSize = 12.sp, color = colors.muted, style = TabNumStyle)
+                fontSize = 13.sp, color = colors.muted, style = TabNumStyle)
         }
     }
 }
@@ -424,8 +462,8 @@ private fun Timeline(
                     Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(Modifier.width(gutter), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        Text("现在 ", color = colors.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        Text(now.toLocalTime().hm(), color = colors.accent, fontSize = 11.sp,
+                        Text(now.toLocalTime().hm(), Modifier.semantics { contentDescription = "现在 ${now.toLocalTime().hm()}" },
+                            color = colors.accent, fontSize = 14.sp, lineHeight = 18.sp,
                             fontWeight = FontWeight.Bold, style = TabNumStyle)
                     }
                     Spacer(Modifier.width(8.dp))
@@ -437,7 +475,7 @@ private fun Timeline(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("空档 ${row.label}  ·  ${clockRange(row.start, row.end, now.zone)}",
-                        color = colors.muted, fontSize = 11.5.sp, style = TabNumStyle)
+                        color = colors.muted, fontSize = 12.sp, style = TabNumStyle)
                     Spacer(Modifier.weight(1f).padding(start = 10.dp).height(1.dp).drawBehind {
                         drawLine(colors.tickMinor, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx(),
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
@@ -505,12 +543,12 @@ private fun TimelineEvent(
         alert -> colors.must
         else -> colors.tickMajor
     }
-    val shape = RoundedCornerShape(13.dp)
+    val shape = RoundedCornerShape(KbShape.card)
     val border = when {
         ended -> Color.Transparent
         live -> colors.accent.copy(alpha = 0.28f)
         alert -> colors.mustBorder
-        else -> colors.border
+        else -> Color.Transparent
     }
     val background = when {
         ended -> Color.Transparent
@@ -521,7 +559,7 @@ private fun TimelineEvent(
     val end = event.end.atZone(now.zone)
     val extendedRange = start.toLocalDate() != end.toLocalDate() || start.offset != end.offset
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Column(Modifier.width(gutter).padding(top = 7.dp), horizontalAlignment = Alignment.End) {
+        Column(Modifier.width(gutter).padding(top = 8.dp), horizontalAlignment = Alignment.End) {
             Text(start.toLocalTime().hm(), style = TabNumStyle, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                 lineHeight = 18.sp, color = if (live) colors.accent else if (ended) colors.muted else colors.text)
             if (event.end > event.start) {
@@ -538,25 +576,25 @@ private fun TimelineEvent(
         Row(
             Modifier.weight(1f).alpha(if (ended) 0.68f else 1f).clip(shape).background(background)
                 .border(1.dp, border, shape).bouncyClick(pressedScale = 0.98f, role = Role.Button, onClick = click)
-                .padding(start = 12.dp, end = if (task != null) 1.dp else 12.dp),
+                .padding(start = 14.dp, end = if (task != null) 2.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+            Column(Modifier.weight(1f).padding(vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
                     color = if (live) colors.accent else if (ended) colors.muted else colors.text,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(details, fontSize = 12.sp, lineHeight = 18.sp, style = TabNumStyle,
+                Text(details, fontSize = 13.sp, lineHeight = 19.sp, style = TabNumStyle,
                     color = when {
                         alert && must == null -> colors.mustInk
                         live -> colors.accent
                         else -> colors.muted
                     }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (extendedRange) {
-                    Text(clockRange(event.start, event.end, now.zone), color = colors.muted, style = TabNumStyle, fontSize = 11.sp)
+                    Text(clockRange(event.start, event.end, now.zone), color = colors.muted, style = TabNumStyle, fontSize = 12.sp)
                 }
                 if (must != null) {
                     Text(if (must.isBlank()) "不得翘课" else "不得翘课 · $must", fontWeight = FontWeight.SemiBold,
-                        color = colors.must, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = colors.must, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (task != null) {
@@ -584,34 +622,34 @@ private fun PlannerSummary(
     val unpublished = schedule.unpublishedExams.size
     val tasks = Agenda.openTasks(agenda, now.toLocalDate().plusDays(7).atTime(LocalTime.MAX))
         .filter { it.date != day.date }
-    val shape = RoundedCornerShape(13.dp)
-    Column(Modifier.padding(top = 10.dp).fillMaxWidth().background(colors.surface, shape).border(1.dp, colors.border, shape)) {
+    Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(KbShape.card)).background(colors.surface)) {
         if (exam != null || unpublished > 0) {
             val start = exam?.startInstant?.atZone(now.zone)
             Row(
                 Modifier.fillMaxWidth().bouncyClick(role = Role.Button, onClick = onOpenExams)
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("考试", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.must)
+                Text("考试", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.must)
                 Text(
                     if (start != null) "${start.toLocalDate().md()} ${start.toLocalTime().hm()} · ${exam.name}"
                     else "${unpublished} 门待公布时间",
                     modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                    fontSize = 12.sp, color = colors.text, style = TabNumStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp, color = colors.text, style = TabNumStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (start != null && unpublished > 0) {
-                    Text("${unpublished} 门待公布", color = colors.muted, fontSize = 11.sp)
+                    Text("${unpublished} 门待公布", Modifier.padding(end = 6.dp), color = colors.muted, fontSize = 12.sp)
                 }
                 IconChevron(left = false, color = colors.tickMajor)
             }
-            Spacer(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(colors.divider))
+            Spacer(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(colors.divider))
         }
         Row(
-            Modifier.fillMaxWidth().bouncyClick(role = Role.Button) { onOpenAgenda(null) }.padding(12.dp),
+            Modifier.fillMaxWidth().bouncyClick(role = Role.Button) { onOpenAgenda(null) }.heightIn(min = 50.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("个人待办", color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("个人待办", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             val overdue = tasks.count { it.dueAt.atZone(now.zone).toInstant() < now.toInstant() }
             val summary = when {
                 overdue > 0 -> "$overdue 项已逾期"
@@ -619,8 +657,8 @@ private fun PlannerSummary(
                 else -> ""
             }
             Text(summary, Modifier.weight(1f).padding(horizontal = 10.dp), color = if (overdue > 0) colors.must else colors.muted,
-                fontSize = 12.sp)
-            Text("＋ 添加", fontSize = 12.sp, color = colors.accent, fontWeight = FontWeight.SemiBold)
+                fontSize = 13.sp)
+            Text("＋ 添加", fontSize = 13.sp, color = colors.accent, fontWeight = FontWeight.SemiBold)
         }
     }
 }

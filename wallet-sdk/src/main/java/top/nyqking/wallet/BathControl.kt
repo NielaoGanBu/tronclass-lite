@@ -39,6 +39,7 @@ enum class BathProblem {
     NETWORK, IDENTITY, STORAGE, DEVICE, PROJECT, UNSUPPORTED, UNAVAILABLE, PRICE, PAYMENT,
     BUSY, RESERVED, OFFLINE, MAINTENANCE, REPAIR, INCOMPLETE_STATUS,
     INSUFFICIENT, PENDING_PAY, CHANGED, OTHER_ORDER, UNCONFIRMED,
+    TIMEOUT, SERVICE, REJECTED,
 }
 
 enum class BathStage {
@@ -62,6 +63,7 @@ data class BathState(
     val use: BathUse? = null,
     val work: BathWork? = null,
     val problem: BathProblem? = null,
+    val fault: BathFault? = null,
 ) {
     val busy get() = work != null
     val unresolved get() = use?.terminal == false

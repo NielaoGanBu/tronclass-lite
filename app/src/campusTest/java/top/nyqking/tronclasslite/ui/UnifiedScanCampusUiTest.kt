@@ -52,6 +52,7 @@ class UnifiedScanCampusUiTest {
     private var refreshes = 0
     private var failSign = false
     private var cameraFailure = false
+    private var left: DockPage? = null
     private lateinit var frames: ScanFrames
     private lateinit var deliver: (Any, String?) -> Unit
     private val water = FakeWater()
@@ -114,7 +115,7 @@ class UnifiedScanCampusUiTest {
                             classroomSummary = {}, classroomCourse = { null },
                         ) {
                             if (app.currentRoute is Route.ScanPage) UnifiedScanPage(
-                                app, front, onLeave = { app.pop() }, actions = actions,
+                                app, front, onLeave = { left = it; app.pop() }, actions = actions,
                             ) { leave ->
                                 LiquidGlassDock(DockItem.Scan, 0, 0, { if (it is DockPage) leave(it) },
                                     Modifier.align(Alignment.BottomCenter), 2f, DockPage.dock(true))
@@ -355,6 +356,9 @@ class UnifiedScanCampusUiTest {
         click("继续扫码")
         emit(display)
         ui.onNodeWithText("请先在校园页登录住理生活", substring = true).assertIsDisplayed()
+        capture("login")
+        click("去校园页登录")
+        assertEquals(DockPage.Campus, left)
         assertNull(shadowOf(ui.activity).nextStartedActivity)
         assertEquals(0, water.looks)
         assertEquals(0, water.starts)

@@ -183,7 +183,7 @@ fun GradesSheet(
                             val sign = if (delta >= 0) "+" else ""
                             Text(
                                 "试算中 ($sign${String.format(Locale.US, "%.3f", delta)})",
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (delta >= 0) Color(0xFF6EE7B7) else Color(0xFFFDA4AF),
                                 style = TabNumStyle,
@@ -318,7 +318,7 @@ fun GradesSheet(
                                             .background(colors.accentSoft)
                                             .padding(horizontal = 6.dp, vertical = 1.dp),
                                     ) {
-                                        Text("新出分", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                                        Text("新出分", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.accent)
                                     }
                                 }
                             }
@@ -329,7 +329,7 @@ fun GradesSheet(
                                     g.nature.takeIf { it.isNotBlank() },
                                     if (selectedTerm == "ALL") g.termLabel else null,
                                 ).joinToString(" · "),
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 color = colors.muted,
                                 style = TabNumStyle,
                             )
@@ -344,7 +344,7 @@ fun GradesSheet(
                                 style = TabNumStyle,
                             )
                             g.gpa?.let {
-                                Text("绩点 $it", fontSize = 11.sp, color = colors.muted, style = TabNumStyle)
+                                Text("绩点 $it", fontSize = 12.sp, color = colors.muted, style = TabNumStyle)
                             }
                         }
                     }
@@ -492,7 +492,7 @@ fun FreeRoomsSheet(
                             Text(room.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.text)
                             Text(
                                 listOfNotNull(room.building, room.type.takeIf { it.isNotBlank() }).joinToString(" · "),
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 color = colors.muted,
                             )
                         }

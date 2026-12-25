@@ -76,7 +76,7 @@ internal fun PasswordLoginSheet(access: PasswordLoginAccess, foreground: Boolean
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val valid = phone.matches(Regex("1[0-9]{10}"))
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(16.dp)
     val enabled = foreground && !busy
     suspend fun loadImage() {
         required = true

@@ -85,7 +85,7 @@ fun SessionOverrideSheet(
         ) {
             Column(Modifier.weight(1f)) {
                 Text("本节临时停课", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = if (cancelled) colors.must else colors.text)
-                Text("开启后当天不再提醒，周课表显示划掉标记", fontSize = 11.5.sp, color = colors.muted)
+                Text("开启后当天不再提醒，周课表显示划掉标记", fontSize = 12.sp, color = colors.muted)
             }
             Switch(
                 checked = cancelled,
@@ -217,7 +217,7 @@ fun AppearanceSheet(
                             fontWeight = FontWeight.SemiBold,
                             color = if (active) colors.accent else colors.text,
                         )
-                        Text(pal.desc, fontSize = 11.5.sp, color = colors.muted)
+                        Text(pal.desc, fontSize = 12.sp, color = colors.muted)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         previewSwatches.forEach { sw ->
@@ -405,7 +405,7 @@ private fun StepperTile(
             .border(1.dp, colors.border, RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
-        Text(label, fontSize = 11.sp, color = colors.muted)
+        Text(label, fontSize = 12.sp, color = colors.muted)
         Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),

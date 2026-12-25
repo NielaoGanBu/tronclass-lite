@@ -53,7 +53,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.ConnectionPool
 
 class WhxinnaApi(
     private val httpClient: HttpClient = defaultHttpClient(),
@@ -426,7 +428,8 @@ class WhxinnaApi(
     /** Only for successful, strict project lookups. Never promote list/cache entries. */
     private suspend fun scopedDevice(path: String, params: Map<String, String>): DeviceInfo {
         val active = session
-        val obj = requestProject(path, params, water = true) as JsonObject
+        // A successful reply without a record means the project does not know this device.
+        val obj = requireNotNull(requestProject(path, params, water = true) as? JsonObject)
         check(active != null && active === session)
         val project = active.projectInfo
         // requestProject sends pid/appid even when the device DTO omits them.
@@ -1581,27 +1584,68 @@ class WhxinnaApi(
             coerceInputValues = true
         }
 
+        /**
+         * Pure lookups. Everything else may move water or money, and the service uses GET for
+         * those too, so an endpoint that is not listed here is always treated as a command.
+         */
+        private val REPEATABLE = setOf(
+            "/webapi/projects/list",
+            "/webapi/users/history_projects",
+            "/webapi/v1/building/list_onlybuilding",
+            "/webapi/v1/building/list_floors",
+            "/webapi/v1/building/list_rooms",
+            "/webapi/v1/device/get_by_id",
+            "/webapi/v1/device/get_by_mac",
+            "/webapi/v1/device/list_room_device_by_consume_type",
+            "/webapi/v1/device/refresh_device_status",
+            "/webapi/v1/device_chargerule/get",
+            "/webapi/v1/consume/get_staff_consumeing",
+            "/webapi/v1/consume/list_record_by_staffid",
+            "/webapi/v1/recharge/get_order_by_out_trade_no",
+            "/webapi/v1/recharge/list_recharge_quota",
+            "/webapi/v1/staff/card/list",
+            "/webapi/v1/staff/get_bill_detail_by_id",
+            "/webapi/v1/staff/get_user_related_details",
+            "/webapi/v1/staff/query_pay_method",
+            "/webapi/v1/staff/query_pending_order",
+            "/webapi/v1/staff/wallet",
+            "/webapi/v1/staff/withhold_status",
+        )
+
+        /** Shorter than the 120 s after which the service was seen to drop an idle connection. */
+        private const val IDLE_SECONDS = 30L
+        private const val CONNECT_SECONDS = 6L
+        /** A shower controller answers through its own radio link and may need a while. */
+        private const val READ_SECONDS = 25L
+
         fun defaultHttpClient(): HttpClient = HttpClient(OkHttp) {
             followRedirects = false
             engine {
+                val pool = ConnectionPool(5, IDLE_SECONDS, TimeUnit.SECONDS)
                 config {
-                    retryOnConnectionFailure(false)
+                    connectionPool(pool)
+                    connectTimeout(CONNECT_SECONDS, TimeUnit.SECONDS)
+                    readTimeout(READ_SECONDS, TimeUnit.SECONDS)
+                    // Needed to replace a connection that the service has already closed, and to try
+                    // the next address of a host. Turning it off made the first request after a
+                    // pause fail on a healthy network. Commands are protected separately below.
+                    retryOnConnectionFailure(true)
                     followRedirects(false)
                     followSslRedirects(false)
-                    // The service uses GET even for state changes. Guard at the network layer
-                    // as OkHttp may follow up a 503 with Retry-After: 0 on a repeatable GET.
                     addInterceptor { chain ->
                         val request = chain.request()
-                        val guarded = request.newBuilder()
-                            .tag(AtomicBoolean::class.java, AtomicBoolean()).build()
-                        chain.proceed(guarded)
+                        if (request.url.encodedPath in REPEATABLE) return@addInterceptor chain.proceed(request)
+                        // A command starts on a new connection, so a stale one cannot swallow it.
+                        pool.evictAll()
+                        chain.proceed(request.newBuilder()
+                            .tag(AtomicBoolean::class.java, AtomicBoolean()).build())
                     }
+                    // Guard at the network layer: once a command has gone out it is never sent again,
+                    // neither after a lost answer nor after a 503 with Retry-After: 0.
                     addNetworkInterceptor { chain ->
-                        val request = chain.request()
-                        if (request.tag(AtomicBoolean::class.java)?.compareAndSet(false, true) != true) {
-                            throw IOException("请求结果待核对")
-                        }
-                        chain.proceed(request)
+                        val sent = chain.request().tag(AtomicBoolean::class.java)
+                        if (sent != null && !sent.compareAndSet(false, true)) throw IOException("请求结果待核对")
+                        chain.proceed(chain.request())
                     }
                 }
             }

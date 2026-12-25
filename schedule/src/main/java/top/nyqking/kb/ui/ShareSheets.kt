@@ -137,7 +137,7 @@ fun ShareSheet(
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("第 $week 周", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.text, style = TabNumStyle)
                         val first = schedule.dateOf(week, 1)
-                        if (first != null) Text("${first.md()} 起 · 北京时间", fontSize = 11.5.sp, color = colors.muted, style = TabNumStyle)
+                        if (first != null) Text("${first.md()} 起 · 北京时间", fontSize = 12.sp, color = colors.muted, style = TabNumStyle)
                     }
                     CircleStep("›", enabled = week < schedule.maxWeek) { week++ }
                 }
@@ -375,7 +375,7 @@ fun ImportShareSheet(
                                 )
                                 Column {
                                     Text(it.name, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
-                                    if (it.room.isNotBlank()) Text(it.room, fontSize = 11.5.sp, color = colors.muted)
+                                    if (it.room.isNotBlank()) Text(it.room, fontSize = 12.sp, color = colors.muted)
                                 }
                             }
                         }
@@ -477,7 +477,7 @@ fun CompareSheet(
             CircleStep("‹", enabled = week > 1) { week-- }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("第 $week 周", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.text, style = TabNumStyle)
-                schedule.dateOf(week, 1)?.let { Text("${it.md()} 起", fontSize = 11.5.sp, color = colors.muted, style = TabNumStyle) }
+                schedule.dateOf(week, 1)?.let { Text("${it.md()} 起", fontSize = 12.sp, color = colors.muted, style = TabNumStyle) }
             }
             CircleStep("›", enabled = week < schedule.maxWeek) { week++ }
         }
@@ -506,7 +506,7 @@ fun CompareSheet(
                 dates.forEach { d ->
                     Text(
                         "${Schedule.DAY_NAMES[d.dayOfWeek.value].takeLast(1)}\n${d.dayOfMonth}",
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         lineHeight = 12.sp,
                         color = colors.muted,
                         textAlign = TextAlign.Center,
@@ -517,7 +517,7 @@ fun CompareSheet(
             }
             periods.forEachIndexed { pi, (n, _) ->
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("$n", fontSize = 10.sp, color = colors.muted, modifier = Modifier.width(22.dp), textAlign = TextAlign.Center, style = TabNumStyle)
+                    Text("$n", fontSize = 11.sp, color = colors.muted, modifier = Modifier.width(22.dp), textAlign = TextAlign.Center, style = TabNumStyle)
                     grid.forEach { col ->
                         val busy = col[pi]
                         Box(
@@ -534,14 +534,14 @@ fun CompareSheet(
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (busy in 1 until people.size) Text("$busy", fontSize = 10.sp, color = colors.muted)
+                            if (busy in 1 until people.size) Text("$busy", fontSize = 11.sp, color = colors.muted)
                         }
                     }
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text("绿色：大家都没课　数字：有几个人在上课　灰色：所有人都有课", fontSize = 11.sp, color = colors.muted)
+        Text("绿色：大家都没课　数字：有几个人在上课　灰色：所有人都有课", fontSize = 12.sp, color = colors.muted)
         Spacer(Modifier.height(12.dp))
 
         val blocks = remember(people, week) { dates.flatMap { FreeTime.commonFree(people, periods, it) }.filter { it.lastSection - it.firstSection >= 1 } }

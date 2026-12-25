@@ -236,8 +236,10 @@ internal fun BathDeviceButton(
             if (info.isNotEmpty()) Text(info, color = c.text)
             val ref = reference ?: BathReference.parse(manual)
             if (!busy && ref != null && (device == null || preview?.block != null)) {
-                OutlinedButton({ lookup(ref) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (reference == null) "查询设备" else "重新核对设备")
+                Button({ lookup(ref) }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                    shape = RoundedCornerShape(KbShape.card)) {
+                    Text(if (reference == null) "查询设备" else "重新核对设备", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
             }
             if (!busy && device == null) saved?.let { id ->
@@ -275,12 +277,16 @@ internal fun BathDetails(
     val scope = rememberCoroutineScope()
     val allowed by rememberUpdatedState(enabled)
     val preview = state.preview
+    val reason = state.problem ?: preview?.block
     val heading = when {
         water == null -> "关联水控设备"
         state.work == BathWork.ENDING -> "正在请求结束用水"
+        state.stopRefused -> "停水未成功"
         use != null && state.problem != null && use.canEnd -> "用水状态待核对"
         use != null -> use.title()
         state.work == BathWork.STARTING -> "正在核对开水请求"
+        reason != null -> reason.title()
+        busy -> "正在核对设备"
         device != null -> "确认洗浴设备"
         else -> "水控洗浴"
     }
@@ -300,22 +306,22 @@ internal fun BathDetails(
         Text("正在核对设备、价格和订单。请勿重复操作，关闭页面不会结束用水。", color = c.mustInk)
         return
     }
-    state.problem?.let { Text(it.hint(), color = c.mustInk, fontSize = 14.sp) }
+    state.problem?.let { BathProblemNote(it.hint(), state.fault) }
     if (device != null) {
         BathDeviceInfo(device, preview)
         if (preview?.ready == true && water != null) {
             Text("请核对设备编号和位置。确认后先查询实时状态，设备可用才会开水，并按以上规则从住理余额扣费。", color = c.muted,
                 fontSize = 14.sp, lineHeight = 20.sp)
             Button(
-                enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                enabled = enabled && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(KbShape.card),
                 onClick = {
                     scope.launch {
                         if (live() && water.state.value.preview === preview) water.start(preview) { live() && allowed }
                     }
                 },
-            ) { Text("确认开水", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+            ) { Text("确认开水", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
         }
     }
 }

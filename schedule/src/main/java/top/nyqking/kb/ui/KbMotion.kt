@@ -391,7 +391,7 @@ fun JellySegmentedControl(
     val frac = abs(pos.value - pos.value.roundToInt())
     val stretchX = 1f + sin(frac * Math.PI).toFloat() * 0.14f
     val squishY = 1f - sin(frac * Math.PI).toFloat() * 0.08f
-    val outerShape = RoundedCornerShape(13.dp)
+    val outerShape = RoundedCornerShape(14.dp)
     val innerShape = RoundedCornerShape(10.dp)
     val pad = 3.dp
 
@@ -566,7 +566,7 @@ fun SpringConfirmDialog(
                         text = confirmText,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isDestructive) Color.White else colors.dockActiveInk,
+                        color = if (isDestructive) colors.onMust else colors.dockActiveInk,
                     )
                 }
             }

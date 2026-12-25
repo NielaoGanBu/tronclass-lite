@@ -5,7 +5,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -115,9 +114,9 @@ internal fun ZhuliWalletCard(
         ZhuliWallet.write(context, owner, next)
         entries = next
     }
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(KbShape.card)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.border, shape)
+        Modifier.fillMaxWidth().clip(shape).background(c.surface)
             .padding(horizontal = 16.dp).padding(top = 4.dp),
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -295,7 +294,7 @@ private fun OfficialRecharge(
     Text("当前未连接住理充值服务。请在所选应用内核对账号、金额和到账情况。照明和空调电费另计。",
         color = c.muted, fontSize = 14.sp, lineHeight = 21.sp)
     Column(
-        Modifier.fillMaxWidth().background(c.surfaceSubtle, RoundedCornerShape(15.dp)).padding(14.dp),
+        Modifier.fillMaxWidth().background(c.surfaceSubtle, RoundedCornerShape(16.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(

@@ -465,7 +465,7 @@ private fun ColumnScope.FullEditor(
                         startHour < 17 -> "下午"
                         else -> "晚上"
                     },
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = colors.muted,
                     modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
                 )

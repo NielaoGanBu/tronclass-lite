@@ -1,7 +1,6 @@
 package top.nyqking.kb.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -247,9 +246,9 @@ private val dormTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.CH
 @Composable
 internal fun DormElectricityCard(panel: DormPanel, onSignIn: () -> Unit) {
     val colors = LocalKbColors.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(KbShape.card)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.border, shape)
+        Modifier.fillMaxWidth().clip(shape).background(colors.surface)
             .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 10.dp),
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

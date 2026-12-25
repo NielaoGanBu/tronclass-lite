@@ -160,8 +160,16 @@ internal fun UnifiedScanPage(
                                             if (login == null || login !== connection) {
                                                 ResultHeading(LiteIcon.Tools, "住理洗浴设备")
                                                 Text("设备编号  " + code.reference.value, color = p.ink)
-                                                Text("请先在校园页登录住理生活，再重新扫码。", color = p.ink2)
-                                                ContinueScan(::resume)
+                                                Text(if (connection == null) "请先在校园页登录住理生活，登录后再扫一次即可核对价格并开水。"
+                                                    else "住理登录状态已变化，请重新扫码。", color = p.ink2,
+                                                    style = MaterialTheme.typography.bodyLarge)
+                                                if (connection == null) {
+                                                    Button({ leave(DockPage.Campus) }, shape = RoundedCornerShape(LiteSize.card),
+                                                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+                                                        Text("去校园页登录", fontWeight = FontWeight.Bold)
+                                                    }
+                                                    TextButton(::resume, Modifier.fillMaxWidth()) { Text("继续扫码") }
+                                                } else ContinueScan(::resume)
                                             } else ScannedBath(login, code.reference, foreground, ::live, ::resume)
                                         }
                                         is ScanCode.Attendance -> {
@@ -235,7 +243,7 @@ private fun CopyableText(value: String) {
 
 @Composable
 private fun ContinueScan(onClick: () -> Unit) {
-    Button(onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp)) {
+    Button(onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(LiteSize.card)) {
         Text("继续扫码", fontWeight = FontWeight.Bold)
     }
 }

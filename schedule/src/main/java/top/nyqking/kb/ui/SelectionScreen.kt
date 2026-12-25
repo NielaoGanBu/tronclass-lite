@@ -184,7 +184,7 @@ internal fun SelectionScreen(
                     Text(SelectionRound.TITLE, fontSize = 12.sp, lineHeight = 17.sp, color = c.muted)
                 }
                 if (online) {
-                    Text("官网选课", Modifier.clip(RoundedCornerShape(13.dp)).background(c.accent)
+                    Text("官网选课", Modifier.clip(RoundedCornerShape(14.dp)).background(c.accent)
                         .bouncyClick(role = Role.Button) { manualSelection() }
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                         color = c.onAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)

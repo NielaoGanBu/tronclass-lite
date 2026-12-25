@@ -1,13 +1,15 @@
 package top.nyqking.kb.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -93,15 +95,15 @@ fun ToolsScreen(
                 }
             }
             ElasticCard(index = 2, totalCount = 5) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ToolTile(
-                        glyph = MenuGlyph.GRADES, title = "成绩与 GPA", modifier = Modifier.weight(1f),
+                        glyph = MenuGlyph.GRADES, title = "成绩与 GPA", modifier = Modifier.weight(1f).fillMaxHeight(),
                         detail = gpa?.let { String.format(Locale.CHINA, "绩点 %.2f · %s 学分", it.weightedGpa, trimCredits(it.passedCredits)) }
                             ?: "查成绩与绩点试算",
                         onClick = onOpenGrades,
                     )
                     ToolTile(
-                        glyph = MenuGlyph.FREE_ROOM, title = "空教室", modifier = Modifier.weight(1f),
+                        glyph = MenuGlyph.FREE_ROOM, title = "空教室", modifier = Modifier.weight(1f).fillMaxHeight(),
                         detail = "按日期和节次查询", onClick = onOpenFreeRooms,
                     )
                 }
@@ -110,16 +112,16 @@ fun ToolsScreen(
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!compact) Text("日程与分享", modifier = Modifier.padding(top = 10.dp), color = colors.text,
                         fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ToolTile(
-                            glyph = MenuGlyph.TASK, title = "个人待办", modifier = Modifier.weight(1f),
+                            glyph = MenuGlyph.TASK, title = "个人待办", modifier = Modifier.weight(1f).fillMaxHeight(),
                             detail = openTasks.firstOrNull()?.let {
                                 "${openTasks.size} 项 · ${countdownLabel(now.toLocalDateTime(), it.dueAt)}"
                             } ?: "记录日程和截止时间",
                             onClick = onOpenAgenda,
                         )
                         ToolTile(
-                            glyph = MenuGlyph.COMPARE, title = "和同学对比", modifier = Modifier.weight(1f),
+                            glyph = MenuGlyph.COMPARE, title = "和同学对比", modifier = Modifier.weight(1f).fillMaxHeight(),
                             detail = if (state.friendCount > 0) "已导入 ${state.friendCount} 位同学" else "找共同空闲时间",
                             onClick = onOpenCompare,
                         )
@@ -178,9 +180,9 @@ private fun ToolTile(
     onClick: () -> Unit,
 ) {
     val c = LocalKbColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(KbShape.card)
     Column(
-        modifier.heightIn(min = 74.dp).clip(shape).background(c.surface).border(1.dp, c.border, shape)
+        modifier.heightIn(min = 76.dp).clip(shape).background(c.surface)
             .bouncyClick(pressedScale = .97f, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -189,9 +191,9 @@ private fun ToolTile(
             Box(Modifier.size(30.dp).background(c.accentSoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                 MenuIcon(glyph, c.accent)
             }
-            Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp)
+            Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp)
         }
-        Text(detail, color = c.muted, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -223,7 +225,7 @@ internal fun ToolRow(
                 Text(title, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
                 if (status != null) Text(status, color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp, style = TabNumStyle)
             }
-            Text(detail, color = c.muted, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         IconChevron(left = false, color = c.muted, size = 12.dp)
     }

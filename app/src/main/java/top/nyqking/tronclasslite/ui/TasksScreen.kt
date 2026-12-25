@@ -212,11 +212,10 @@ private fun NextDeadlineSpotCard(todo: TodoItem, now: Long, onClick: () -> Unit)
         Column(Modifier.padding(20.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text(if (rem?.overdue == true) "最近逾期" else "下一个截止", color = p.ink2, style = MaterialTheme.typography.labelMedium)
-                if (rem != null) DeadlineBadge(rem)
-                else GlassBadge(Fmt.activityTypeLabel(todo.type), p.ink2, p.cardAlt)
+                GlassBadge(Fmt.activityTypeLabel(todo.type), if (urgent) p.signal else p.ink2, if (urgent) p.signalSoft else p.cardAlt)
             }
             if (rem != null) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 val large = MaterialTheme.typography.displayMedium.toSpanStyle()
                 val small = MaterialTheme.typography.titleSmall.toSpanStyle()
                 AnimatedContent(rem.text, transitionSpec = {

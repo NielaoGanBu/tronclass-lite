@@ -122,7 +122,8 @@ class CampusUiTest {
                 CompositionLocalProvider(LocalDensity provides Density(2f, 1.3f)) { ClassroomContent(state) }
             }
             ui.tab("课表").assertIsDisplayed()
-            ui.onNodeWithContentDescription("扫一扫").assertIsDisplayed()
+            ui.onNodeWithContentDescription("扫一扫").assertDoesNotExist()
+            ui.tab("扫码").assertIsDisplayed()
             ui.onNodeWithContentDescription("签到，1 项进行中").assertIsDisplayed()
             ui.tab("作业").assertIsDisplayed()
             ui.tab("课程").assertIsSelected()

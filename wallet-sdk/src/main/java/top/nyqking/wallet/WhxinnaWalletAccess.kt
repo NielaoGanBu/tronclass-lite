@@ -40,6 +40,7 @@ class WhxinnaWalletAccess internal constructor(
     private val systemVersion: String = "14",
     private val now: () -> Long = System::currentTimeMillis,
     private val requestTimeoutMs: Long = REQUEST_TIMEOUT_MS,
+    private val deviceTimeoutMs: Long = DEVICE_TIMEOUT_MS,
 ) : WalletAccess, PhoneBindingAccess, PasswordLoginAccess, BathWaterAccess {
     private var water: WhxinnaBathControl? = null
     private var apiInstance: WhxinnaApi? = null
@@ -64,7 +65,7 @@ class WhxinnaWalletAccess internal constructor(
         systemVersion: String = "14",
         now: () -> Long = System::currentTimeMillis,
         requestTimeoutMs: Long = REQUEST_TIMEOUT_MS,
-    ) : this(profile, { api }, store, authorize, deviceModel, systemVersion, now, requestTimeoutMs)
+    ) : this(profile, { api }, store, authorize, deviceModel, systemVersion, now, requestTimeoutMs, requestTimeoutMs)
 
     private val _login = MutableStateFlow<WalletLogin>(WalletLogin.SignedOut)
     override val login: StateFlow<WalletLogin> = _login.asStateFlow()
@@ -221,17 +222,25 @@ class WhxinnaWalletAccess internal constructor(
     internal fun connectedTo(login: WalletLogin.Connected): Boolean =
         _login.value === login && apiInstance != null && currentOwner() == login.owner
 
-    internal suspend fun <T> waterCall(login: WalletLogin.Connected, request: suspend WhxinnaApi.() -> T): T {
+    /** The stage of the latest water request. The controller serializes its requests. */
+    @Volatile internal var waterStep: BathStep? = null
+
+    internal suspend fun <T> waterCall(
+        login: WalletLogin.Connected, step: BathStep, request: suspend WhxinnaApi.() -> T,
+    ): T {
         currentCoroutineContext().ensureActive()
         if (!connectedTo(login)) throw WalletOwnerMismatch()
-        val result = call(request)
+        waterStep = step
+        // These three wait for the shower controller itself, not just for the service.
+        val device = step == BathStep.PROBE || step == BathStep.CREATE || step == BathStep.END
+        val result = call(if (device) deviceTimeoutMs else requestTimeoutMs, request)
         currentCoroutineContext().ensureActive()
         if (!connectedTo(login)) throw WalletOwnerMismatch()
         return result
     }
 
     internal suspend fun lookupWaterDevice(login: WalletLogin.Connected, reference: BathReference): DeviceInfo {
-        val device = waterCall(login) {
+        val device = waterCall(login, BathStep.DEVICE) {
             if (reference.mac) getDeviceByMac(reference.value) else getDeviceById(reference.value)
         }
         require(device.deviceId.matches(Regex("[A-Za-z0-9_-]{1,64}")))
@@ -479,10 +488,12 @@ class WhxinnaWalletAccess internal constructor(
         if (currentOwner() != owner) throw WalletOwnerMismatch()
     }
 
-    private suspend fun <T> call(block: suspend WhxinnaApi.() -> T): T {
+    private suspend fun <T> call(block: suspend WhxinnaApi.() -> T): T = call(requestTimeoutMs, block)
+
+    private suspend fun <T> call(timeoutMs: Long, block: suspend WhxinnaApi.() -> T): T {
         val active = api.currentSession()
         try {
-            return withTimeout(requestTimeoutMs) { api.block() }
+            return withTimeout(timeoutMs) { api.block() }
         } catch (e: WhxinnaApiException) {
             if (e.requiresLogout && apiInstance?.currentSession() === active) invalidate()
             throw e
@@ -527,6 +538,7 @@ class WhxinnaWalletAccess internal constructor(
 
     private companion object {
         private const val REQUEST_TIMEOUT_MS = 15_000L
+        private const val DEVICE_TIMEOUT_MS = 30_000L
         const val FALLBACK_PROJECT = "住理生活"
     }
 }

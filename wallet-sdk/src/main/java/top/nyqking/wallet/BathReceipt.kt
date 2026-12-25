@@ -31,7 +31,7 @@ internal suspend fun WhxinnaWalletAccess.relatedReceipt(
     val start = Instant.ofEpochMilli(mark.requestedAt)
     val from = billTime.format(start)
     val to = billTime.format(start.plusSeconds(30))
-    val rows = waterCall(login) { listConsumeRecords(start = from, end = to) }
+    val rows = waterCall(login, BathStep.BILL) { listConsumeRecords(start = from, end = to) }
     val row = rows.singleOrNull() ?: return null
     if (!row.recognized() || row.deviceId != mark.device || row.netType != mark.network ||
         row.reportedChannel !in setOf("1", "balance") || row.status != "finished") return null
@@ -39,7 +39,7 @@ internal suspend fun WhxinnaWalletAccess.relatedReceipt(
     if (recorded !in from..to || recorded.length != from.length ||
         runCatching { billTime.parse(recorded) }.isFailure) return null
     val amount = row.reportedPayFen ?: return null
-    val confirmed = waterCall(login) { getConsumeRecordById(row.orderId) }
+    val confirmed = waterCall(login, BathStep.BILL) { getConsumeRecordById(row.orderId) }
     if (!confirmed.matches(mark.copy(order = row.orderId)) || confirmed.status != "finished" ||
         confirmed.reportedChannel !in setOf("1", "balance") || confirmed.effectiveCreateAt != recorded ||
         confirmed.reportedPayFen != amount) return null

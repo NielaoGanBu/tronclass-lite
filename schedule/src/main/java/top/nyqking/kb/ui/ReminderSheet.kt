@@ -205,9 +205,9 @@ fun ReminderSettingsSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(colors.surfaceSubtle)
-                        .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+                        .border(1.dp, colors.border, RoundedCornerShape(16.dp))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Row(
@@ -267,7 +267,7 @@ fun ReminderSettingsSheet(
                         ) {
                             Text(
                                 text = "系统通知权限未开启 · 点此前往设置",
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.accent,
                             )
@@ -295,7 +295,7 @@ fun ReminderSettingsSheet(
                             )
                             Text(
                                 text = "课程和考试按东八区时间，日程和作业按手机时区。",
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 color = colors.muted,
                             )
                             Spacer(Modifier.height(8.dp))
@@ -318,9 +318,9 @@ fun ReminderSettingsSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(colors.mustSoft)
-                                .border(1.dp, colors.mustBorder, RoundedCornerShape(18.dp))
+                                .border(1.dp, colors.mustBorder, RoundedCornerShape(16.dp))
                                 .padding(horizontal = 16.dp, vertical = 13.dp),
                         ) {
                             Row(
@@ -411,7 +411,7 @@ fun ReminderSettingsSheet(
                                             )
                                             Text(
                                                 text = "防止睡过头或忘带实验/点名用品",
-                                                fontSize = 11.5.sp,
+                                                fontSize = 12.sp,
                                                 color = colors.mustInk.copy(alpha = 0.78f),
                                             )
                                         }
@@ -480,7 +480,7 @@ fun ReminderSettingsSheet(
                                     text = "测试不得翘课提醒",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
+                                    color = colors.onMust,
                                 )
                             }
                         }
@@ -489,7 +489,7 @@ fun ReminderSettingsSheet(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = "提示：若手机系统限制后台导致提醒延迟，可在系统「应用信息 → 电池/自启动」里放行上理助手。",
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         lineHeight = 16.5.sp,
                         color = colors.muted,
                         modifier = Modifier
@@ -516,9 +516,9 @@ fun ReminderSettingsSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(colors.surfaceSubtle)
-                            .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+                            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
                             .padding(horizontal = 16.dp, vertical = 13.dp),
                     ) {
                         Text("上课期间", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = colors.text)

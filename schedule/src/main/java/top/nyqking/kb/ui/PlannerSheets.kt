@@ -210,9 +210,9 @@ private fun ExamEmptyState(title: String, body: String, actionText: String?, onA
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(colors.surfaceSubtle)
-            .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp, vertical = 15.dp),
     ) {
         Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.text)
@@ -266,7 +266,7 @@ private fun ExamRow(e: Schedule.Exam, now: ZonedDateTime, past: Boolean) {
                 color = colors.muted,
                 style = TabNumStyle,
             )
-            if (e.title.isNotBlank()) Text(e.title, fontSize = 11.sp, color = colors.muted.copy(alpha = 0.8f))
+            if (e.title.isNotBlank()) Text(e.title, fontSize = 12.sp, color = colors.muted.copy(alpha = 0.8f))
         }
         if (start != null && !past) {
             Spacer(Modifier.width(8.dp))
@@ -283,7 +283,7 @@ private fun Pill(text: String, fg: Color, bg: Color) {
             .background(bg)
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = fg, style = TabNumStyle)
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg, style = TabNumStyle)
     }
 }
 
@@ -446,9 +446,9 @@ fun AgendaSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(colors.surfaceSubtle)
-                    .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -556,7 +556,7 @@ fun AgendaSheet(
                     }
                 }
                 if (remind >= 0 && !ClassReminders.readSettings(app).enabled) {
-                    Text("提示：上课提醒总开关还没开，开了才会按时提醒。", fontSize = 11.5.sp, color = colors.must)
+                    Text("提示：上课提醒总开关还没开，开了才会按时提醒。", fontSize = 12.sp, color = colors.must)
                 }
             }
         }

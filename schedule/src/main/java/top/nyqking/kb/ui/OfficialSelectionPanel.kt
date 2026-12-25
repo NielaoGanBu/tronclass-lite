@@ -328,7 +328,7 @@ internal fun OfficialSelectionPanel(
 }
 
 @Composable private fun ReadCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(LocalKbColors.current.surface, RoundedCornerShape(18.dp)).padding(15.dp),
+    Column(Modifier.fillMaxWidth().background(LocalKbColors.current.surface, RoundedCornerShape(16.dp)).padding(15.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
 }
 
@@ -340,7 +340,7 @@ internal fun OfficialSelectionPanel(
 
 @Composable private fun ReadAction(label: String, enabled: Boolean = true, click: () -> Unit) {
     val c = LocalKbColors.current
-    Button(click, modifier = Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(13.dp),
+    Button(click, modifier = Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent,
             disabledContainerColor = c.surfaceSubtle, disabledContentColor = c.muted)) { Text(label) }
 }

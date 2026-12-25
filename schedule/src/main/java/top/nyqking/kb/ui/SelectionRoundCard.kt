@@ -76,7 +76,7 @@ internal fun SelectionEntry(scope: SelectionScope?, now: Instant, opened: Boolea
 internal fun SelectionChip(label: String, checked: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalKbColors.current
     Box(
-        modifier.clip(RoundedCornerShape(11.dp)).background(if (checked) c.accentSoft else c.surfaceSubtle)
+        modifier.clip(RoundedCornerShape(12.dp)).background(if (checked) c.accentSoft else c.surfaceSubtle)
             .bouncyClick(role = Role.Button, onClick = onClick).semantics { selected = checked }
             .heightIn(min = 37.dp).padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,

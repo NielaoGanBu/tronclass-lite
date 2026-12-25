@@ -26,16 +26,23 @@ internal fun DeviceInfo.waterProblem(): BathProblem? = when {
 }
 
 internal fun DeviceInfo.liveProblem(id: String, channel: Int): BathProblem? {
+    // A bare acknowledgement names neither a device nor a state. It permits the same single
+    // read as a partial reply, and is still not evidence that the shower is available.
+    if (deviceId.isBlank() && !statusMalformed && status == 0 && consumeStatus == 0 &&
+        consumeType.isBlank() && waterNetworkUnreported) return BathProblem.INCOMPLETE_STATUS
     if (deviceId != id) return BathProblem.DEVICE
     if (consumeType !in setOf("", "bath")) return BathProblem.UNSUPPORTED
     val problem = waterProblem()
     if (problem != null && problem != BathProblem.INCOMPLETE_STATUS) return problem
     // Status-only replies can omit radio metadata. Never accept a different channel.
-    if (netType != 0 || primaryConsumeNetType != 0 || netModule.isNotBlank()) {
+    if (!waterNetworkUnreported) {
         if (waterNetwork() != channel) return BathProblem.UNSUPPORTED
     }
     return problem
 }
+
+private val DeviceInfo.waterNetworkUnreported: Boolean
+    get() = netType == 0 && primaryConsumeNetType == 0 && netModule.isBlank()
 
 /** No implicit "network 1" fallback and no BLE, local commands or alternate transport retry. */
 internal fun DeviceInfo.waterNetwork(): Int? {
@@ -53,7 +60,7 @@ private suspend fun WhxinnaWalletAccess.listedAsBath(
     login: WalletLogin.Connected, info: DeviceInfo,
 ): Boolean {
     if (listOf(info.buildingId, info.floorId, info.roomId).any { it.isBlank() || it == "0" }) return false
-    val match = waterCall(login) {
+    val match = waterCall(login, BathStep.LISTING) {
         listRoomDevices(info.buildingId, info.floorId, info.roomId, type = "bath")
     }.singleOrNull { it.deviceId == info.deviceId } ?: return false
     return match.consumeType in setOf("", "bath") &&
@@ -70,7 +77,7 @@ internal suspend fun WhxinnaWalletAccess.quote(
     fun blocked(problem: BathProblem) = BathQuote(BathPreview(device, block = problem))
     // A project name is a display label. The authenticated lookup above is scoped
     // by requestProject, which also rejects contradictory IDs before parsing.
-    if (!info.projectConfirmed && waterCall(login) { currentSession()?.projectInfo?.projectId.isNullOrBlank() }) {
+    if (!info.projectConfirmed && waterCall(login, BathStep.DEVICE) { currentSession()?.projectInfo?.projectId.isNullOrBlank() }) {
         return blocked(BathProblem.PROJECT)
     }
     if (info.consumeType.isNotBlank() && info.consumeType != "bath") return blocked(BathProblem.UNSUPPORTED)
@@ -82,7 +89,7 @@ internal suspend fun WhxinnaWalletAccess.quote(
         else -> return blocked(cached)
     }
 
-    val rule = waterCall(login) {
+    val rule = waterCall(login, BathStep.RULE) {
         getDeviceChargeRule(device.id, checkNotNull(currentSession()).userInfo.staffGroupId)
     }
     // A project with only a project ID and its own HTTPS endpoint must
@@ -105,14 +112,14 @@ internal suspend fun WhxinnaWalletAccess.quote(
     if (rule.unitPriceFen <= 0 || rule.preDeductFen < 0 ||
         rule.minBalanceFen < 0) return blocked(BathProblem.PRICE)
 
-    val methods = waterCall(login) { queryPayMethods(device.id, "bath") }
+    val methods = waterCall(login, BathStep.PAYMENT) { queryPayMethods(device.id, "bath") }
     val method = methods.singleOrNull { it.effectivePayChannel == "balance" }
         ?.takeIf { it.enabled && it.cardNo.isBlank() && it.consumeMode == 0 }
         ?: return blocked(BathProblem.PAYMENT)
     val terms = BathTerms(rule.unitPriceFen, unit, rule.preDeductFen, rule.minBalanceFen, method.balanceFen)
     val block = if (terms.balanceFen < maxOf(terms.minimumFen, terms.preDeductFen, 1)) {
         BathProblem.INSUFFICIENT
-    } else if (waterCall(login) { queryPendingOrders() }.isNotEmpty()) {
+    } else if (waterCall(login, BathStep.PENDING) { queryPendingOrders() }.isNotEmpty()) {
         BathProblem.PENDING_PAY
     } else null
     return BathQuote(BathPreview(device, terms, block), network, rule.id)
