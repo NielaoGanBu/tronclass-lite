@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.AtomicFile
 import android.webkit.CookieManager
 import androidx.core.content.edit
 import java.security.KeyStore
@@ -12,7 +13,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
 /**
- * 本地轻量存储：学校域名、加密账号绑定与主题偏好。
+ * 本地轻量存储：学校域名、加密的账号绑定与上次首页内容、主题偏好。
  * 全程不保存学校密码，也不连接任何第三方中转服务器。
  */
 class Store(context: Context) {
@@ -78,6 +79,22 @@ class Store(context: Context) {
         }.getOrNull()
     }
 
+    private val homeFile = AtomicFile(java.io.File(application.filesDir, "home_v1"))
+
+    /** 上次同步的首页内容。解不开或格式不对都当作没有，等联网后重新同步。 */
+    internal suspend fun readHome(id: Long): CachedHome? = sessionEpoch.io {
+        runCatching { HomeCache.decode(binding.openText(baseUrl, id, homeFile.readFully().decodeToString())) }.getOrNull()
+    }
+
+    internal suspend fun saveHome(value: CachedHome) = sessionEpoch.io { ticket ->
+        val sealed = runCatching { binding.sealText(baseUrl, userId, HomeCache.encode(value)) }.getOrNull() ?: return@io
+        sessionEpoch.write(ticket) {
+            val out = runCatching { homeFile.startWrite() }.getOrNull() ?: return@write
+            runCatching { out.write(sealed.toByteArray()) }
+                .onSuccess { homeFile.finishWrite(out) }.onFailure { homeFile.failWrite(out) }
+        }
+    }
+
     internal fun activate(ticket: Long, id: Long, sealed: String? = null) = synchronized(sessionEpoch) {
         sessionEpoch.requireCurrent(ticket)
         sessionEpoch.advance {
@@ -135,6 +152,7 @@ class Store(context: Context) {
 
     internal fun clearSession(site: String = baseUrl) = sessionEpoch.advance {
         userId = 0
+        homeFile.delete()
         prefs.edit { forgetLegacy().remove(KEY_BINDING).putString(KEY_BASE_URL, site) }
     }
 

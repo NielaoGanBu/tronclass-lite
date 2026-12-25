@@ -25,6 +25,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
+import top.nyqking.kb.CampusSession
 
 internal fun standardHeaders(
     site: String,
@@ -92,6 +93,9 @@ class TronClassApi(private val store: Store) {
         private const val COURSE_FIELDS =
             "id,name,display_name,course_code,department(id,name),instructors(id,name),semester_id"
 
+        // 前台页面和防漏签服务各有一个实例，但共用同一份学校会话。
+        private val renewal = SchoolRenewal()
+
         private val bitmapCache = object : LruCache<String, Bitmap>(24 * 1024) {
             override fun sizeOf(key: String, value: Bitmap): Int =
                 (value.allocationByteCount / 1024).coerceAtLeast(1)
@@ -154,11 +158,33 @@ class TronClassApi(private val store: Store) {
         return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
     }
 
+    /** 会话过期时在后台续登一次再重试。过期的请求在学校那边没有执行，重试不会重复提交。 */
+    private suspend fun <T> renewing(block: suspend () -> T): T {
+        val epoch = store.sessionEpoch.capture()
+        val mark = renewal.mark
+        try {
+            return block()
+        } catch (e: SessionExpiredException) {
+            if (!CampusSession.isUsst(store.baseUrl)) throw e
+            val renewed = renewal.renew(mark, epoch) {
+                CampusSession.renewClassroom { epoch == store.sessionEpoch.capture() } && verifySession().id > 0
+            }
+            store.sessionEpoch.requireCurrent(epoch)
+            if (!renewed) throw e
+        }
+        return block()
+    }
+
+    /** 打开应用时核实上次的账号，会话过期先尝试后台续登。 */
+    internal suspend fun restoreSession(expected: Long): UserInfo = renewing { verifySession(expected) }
+
     private suspend fun apiJson(
         path: String,
         method: String = "GET",
         jsonBody: String? = null,
-    ): JsonElement = store.sessionEpoch.io { ticket ->
+    ): JsonElement = renewing { requestJson(path, method, jsonBody) }
+
+    private suspend fun requestJson(path: String, method: String, jsonBody: String?): JsonElement = store.sessionEpoch.io { ticket ->
         val url = "${store.baseUrl}$path"
         val conn = open(ticket, url, method = method, jsonBody = jsonBody, followRedirects = false)
         try {
@@ -189,6 +215,9 @@ class TronClassApi(private val store: Store) {
     }
 
     private suspend fun putExpectResult(path: String, jsonBody: String): Pair<Int, JsonObject?> =
+        renewing { requestResult(path, jsonBody) }
+
+    private suspend fun requestResult(path: String, jsonBody: String): Pair<Int, JsonObject?> =
         store.sessionEpoch.io { ticket ->
             val url = "${store.baseUrl}$path"
             val conn = open(ticket, url, method = "PUT", jsonBody = jsonBody, followRedirects = false)
@@ -1175,7 +1204,7 @@ class TronClassApi(private val store: Store) {
     suspend fun fetchBitmap(urlOrDataUri: String): Bitmap = store.sessionEpoch.io { ticket ->
         val cacheKey = "$ticket:$urlOrDataUri"
         bitmapCache.get(cacheKey)?.let { return@io it }
-        val bitmap = loadInlineImage(ticket, urlOrDataUri, maxEdge = 2048).bitmap
+        val bitmap = renewing { loadInlineImage(ticket, urlOrDataUri, maxEdge = 2048) }.bitmap
         store.sessionEpoch.write(ticket) { bitmapCache.put(cacheKey, bitmap) }
         bitmap
     }
@@ -1188,7 +1217,7 @@ class TronClassApi(private val store: Store) {
         suggestedName: String,
     ): SavedImage = store.sessionEpoch.io { ticket ->
         // Verify a sampled decode, but export the original bytes at full resolution.
-        val image = loadInlineImage(ticket, urlOrDataUri, maxEdge = 256)
+        val image = renewing { loadInlineImage(ticket, urlOrDataUri, maxEdge = 256) }
         image.bitmap.recycle()
         val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(image.mime)
             ?: image.mime.substringAfter('/')
@@ -1200,6 +1229,15 @@ class TronClassApi(private val store: Store) {
     }
 
     private suspend fun downloadToCacheFile(
+        urlStr: String,
+        destFile: File,
+        followRedirects: Boolean,
+        onProgress: (Float) -> Unit,
+        name: String,
+        converted: Boolean,
+    ): File = renewing { fetchToFile(urlStr, destFile, followRedirects, onProgress, name, converted) }
+
+    private suspend fun fetchToFile(
         urlStr: String,
         destFile: File,
         followRedirects: Boolean,

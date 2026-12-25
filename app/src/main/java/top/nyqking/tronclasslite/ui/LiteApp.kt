@@ -1,5 +1,6 @@
 package top.nyqking.tronclasslite.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
@@ -72,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -119,6 +121,7 @@ import top.nyqking.tronclasslite.data.SchoolSession
 import top.nyqking.tronclasslite.data.AppUpdater
 import top.nyqking.tronclasslite.data.BulletinHistory
 import top.nyqking.tronclasslite.data.BulletinItem
+import top.nyqking.tronclasslite.data.CachedHome
 import top.nyqking.tronclasslite.data.Course
 import top.nyqking.tronclasslite.data.CourseDisplay
 import top.nyqking.tronclasslite.data.CourseTonePreferences
@@ -139,6 +142,9 @@ import top.nyqking.tronclasslite.data.UserInfo
 import top.nyqking.tronclasslite.data.accountKey
 import top.nyqking.tronclasslite.data.refreshError
 import top.nyqking.wallet.WhxinnaWalletAccess
+
+/** 回到前台时，作业和课程超过这个时间没更新就在后台同步一次。 */
+private const val REFRESH_AFTER = 5 * 60_000L
 
 /** Re-evaluate the latest notification after session verification or update dismissal. */
 internal class RollcallNavigation {
@@ -252,6 +258,15 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     }
 
     var booting by mutableStateOf(true)
+    /** 正在读取本机缓存。只有几十毫秒，期间不显示离线首页，避免闪一下。 */
+    internal var opening by mutableStateOf(false)
+        private set
+    /** 正在显示缓存，账号还没有联网核实过。 */
+    private var unverified = false
+    private var verifyJob: Job? = null
+    private var savedHome: CachedHome? = null
+    private var saveJob: Job? = null
+    private var syncedAt = 0L
     var user by mutableStateOf<UserInfo?>(null)
     var sessionExpired by mutableStateOf(false)
     var restoreFailed by mutableStateOf(false)
@@ -300,7 +315,10 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         semesters = api::semesters,
         courses = api::courses,
         todos = api::todos,
-        onState = { home = it },
+        onState = {
+            home = it
+            keepHome(it)
+        },
         onCoursesReady = { changed, manual ->
             watch?.courses = courses
             tonePreferences?.let { courseTones = it.assign(courseTones, courses.map(Course::id)) }
@@ -334,6 +352,7 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         val ticket = store.sessionEpoch.capture()
         scope.launch {
             booting = true
+            opening = true
             restoreFailed = false
             offlineProfile = null
             var expectedProfile: String? = null
@@ -341,7 +360,14 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
                 val expected = store.expectedUser() ?: return@launch
                 store.sessionEpoch.requireCurrent(ticket)
                 if (CampusSession.isUsst(store.baseUrl)) expectedProfile = accountKey(store.baseUrl, expected)
-                val verified = api.verifySession(expected)
+                val cached = store.readHome(expected)
+                store.sessionEpoch.requireCurrent(ticket)
+                if (cached != null && compatibleProfile(UserInfo(expected, cached.name))) {
+                    showCached(ticket, UserInfo(expected, cached.name), cached)
+                    return@launch
+                }
+                opening = false
+                val verified = api.restoreSession(expected)
                 activateAccount(ticket, verified, null)
                 refreshAll()
                 linkSchedule(fresh = false)
@@ -358,8 +384,55 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
                 }
             } finally {
                 booting = false
+                opening = false
             }
         }
+    }
+
+    /** 立即进入首页显示上次内容，核实和同步都在后台进行。 */
+    private fun showCached(ticket: Long, info: UserInfo, cached: CachedHome) {
+        activateAccount(ticket, info, null)
+        savedHome = cached
+        unverified = true
+        homeRefresh.restore(cached.home)
+        watch?.courses = courses
+        tonePreferences?.let { courseTones = it.assign(courseTones, courses.map(Course::id)) }
+        verifyCached()
+    }
+
+    private fun verifyCached() {
+        if (verifyJob?.isActive == true) return
+        val ticket = store.sessionEpoch.capture()
+        val expected = store.userId
+        verifyJob = scope.launch {
+            try {
+                val info = api.restoreSession(expected)
+                store.sessionEpoch.requireCurrent(ticket)
+                unverified = false
+                if (info.name != "同学") user = info
+                refreshAll()
+                linkSchedule(fresh = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SessionExpiredException) {
+                if (ticket == store.sessionEpoch.capture()) handleExpired()
+            } catch (_: Exception) {
+                // 断网或学校维护不影响查看上次内容。回到前台或手动刷新时再试。
+                if (ticket == store.sessionEpoch.capture()) showNotice("暂时连不上学校服务，先显示上次同步的内容")
+            }
+        }
+    }
+
+    /** 同步完成且内容有变化时，加密保存一份供下次打开。 */
+    private fun keepHome(next: HomeSnapshot) {
+        val name = user?.name ?: return
+        if (unverified || next.loadingCourses || next.loadingTodos) return
+        if (next.courseError == null && next.todoError == null) syncedAt = SystemClock.elapsedRealtime()
+        val value = CachedHome(name, HomeSnapshot(next.semesters, next.selectedSemesterId, next.courses, next.todos))
+        if (next.semesters.isEmpty() || value == savedHome) return
+        savedHome = value
+        saveJob?.cancel()
+        saveJob = scope.launch { store.saveHome(value) }
     }
 
     internal fun compatibleProfile(info: UserInfo): Boolean =
@@ -415,6 +488,9 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
         RollcallWatch.clear(store.application)
         watch?.onExpired = null
         watch = null
+        verifyJob?.cancel()
+        unverified = false
+        savedHome = null
         homeRefresh.clear()
         resetRollcalls()
         if (expired) CampusSession.expireOnlineSession(store.application) else CampusSession.clearBrowserSession(store.application)
@@ -572,11 +648,13 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
      * 启动、登录等非主动场景保持静默刷新语义。
      */
     fun refreshAll(userInitiated: Boolean = false) {
-        if (user != null) homeRefresh.refresh(userInitiated)
+        if (user == null) return
+        // 缓存还没核实过时，刷新也先核实账号，通过后会接着同步。
+        if (unverified) verifyCached() else homeRefresh.refresh(userInitiated)
     }
 
     fun switchSemester(semId: Long) {
-        if (user != null) homeRefresh.switchSemester(semId)
+        if (user != null && !unverified) homeRefresh.switchSemester(semId)
     }
 
     /**
@@ -617,6 +695,8 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
                 }
                 if (gen == rollcallGeneration) {
                     applyRollcalls(next, baselineOnly)
+                    // 点名轮询先发现网络恢复了，接着把账号和首页也同步好。
+                    if (unverified) verifyCached()
                 }
             } catch (_: SessionExpiredException) {
                 if (gen == rollcallGeneration) handleExpired()
@@ -656,10 +736,18 @@ class AppState internal constructor(val store: Store, initialHome: HomeSnapshot 
     /** App 回到前台：立即静默刷新一次点名。 */
     fun onForeground() {
         resumeCount++
-        if (user != null) loadRollcalls(quiet = true)
+        if (user == null) return
+        if (unverified) return verifyCached()
+        loadRollcalls(quiet = true)
+        // 离开一阵子再回来，作业和课程也在后台更新，不用手动刷新。
+        if (!loadingCore && SystemClock.elapsedRealtime() - syncedAt > REFRESH_AFTER) refreshAll()
     }
 
-    fun handleExpired() = clearAccount(expired = true)
+    fun handleExpired() {
+        val known = user != null
+        clearAccount(expired = true)
+        if (known) showNotice("学校登录已失效，请重新登录")
+    }
 
     fun setVisible(visible: Boolean) {
         foreground = visible
@@ -945,16 +1033,21 @@ private fun CampusContent(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         when {
-            (app.booting && !offline) || (!campus.ready && app.user == null) -> {
+            app.opening || (app.booting && !offline) || (!campus.ready && app.user == null) -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CampusMark(64.dp)
                         Spacer(Modifier.height(16.dp))
                         Text(stringResource(R.string.app_name), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.ink)
                         Spacer(Modifier.height(6.dp))
-                        Text("正在校验学校会话…", style = MaterialTheme.typography.bodyMedium, color = p.ink3)
-                        Spacer(Modifier.height(18.dp))
-                        LinearProgressIndicator(Modifier.width(64.dp).height(3.dp), color = p.primary, trackColor = p.cardAlt)
+                        // 有缓存时这一页只停留一瞬，文字和进度条等确实要等了再出现。
+                        var waiting by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { delay(600); waiting = true }
+                        Column(Modifier.alpha(if (waiting) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("正在连接学校…", style = MaterialTheme.typography.bodyMedium, color = p.ink3)
+                            Spacer(Modifier.height(18.dp))
+                            LinearProgressIndicator(Modifier.width(64.dp).height(3.dp), color = p.primary, trackColor = p.cardAlt)
+                        }
                     }
                 }
             }

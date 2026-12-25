@@ -8,7 +8,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * WebView 是唯一的 Cookie 仓库（含域、路径和到期时间）。持久化的只是预期账号，
+ * WebView 是唯一的 Cookie 仓库（含域、路径和到期时间）。持久化的只是预期账号和上次的首页内容，
  * 不是登录凭据。站点为 GCM 关联数据，不能把绑定搬到另一个学校或另一次安装。
  */
 internal class SchoolBinding(private val key: (create: Boolean) -> SecretKey) {
@@ -32,6 +32,25 @@ internal class SchoolBinding(private val key: (create: Boolean) -> SecretKey) {
         return Base64.getEncoder().encodeToString(
             cipher.iv + cipher.doFinal(ByteBuffer.allocate(8).putLong(uid).array()),
         )
+    }
+
+    /** 首页缓存同时绑定站点和账号，换站、换号或换机后都解不开。 */
+    fun sealText(site: String, uid: Long, text: String): String {
+        require(uid > 0 && SchoolSession.validSite(site))
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key(false))
+        cipher.updateAAD("home/v1:$uid:$site".toByteArray())
+        check(cipher.iv.size == 12)
+        return Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(text.toByteArray()))
+    }
+
+    fun openText(site: String, uid: Long, value: String): String {
+        val data = Base64.getDecoder().decode(value)
+        require(data.size > 28)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, data, 0, 12))
+        cipher.updateAAD("home/v1:$uid:$site".toByteArray())
+        return String(cipher.doFinal(data, 12, data.size - 12))
     }
 
     fun read(site: String, value: String): Long {

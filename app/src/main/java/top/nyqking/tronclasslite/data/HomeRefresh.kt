@@ -74,8 +74,17 @@ internal class HomeRefresh(
     private var pendingSemesterId: Long? = null
     private var courseGeneration = 0L
     private var todoGeneration = 0L
+    // 缓存里的学期只用来先显示。首次同步仍按学校当前学期选，否则换学期后会一直停在旧学期。
+    private var restored = false
+
+    /** 显示上次的内容，不触发请求和就绪回调。 */
+    fun restore(saved: HomeSnapshot) {
+        restored = true
+        state = HomeSnapshot(saved.semesters, saved.selectedSemesterId, saved.courses, saved.todos)
+    }
 
     fun clear() {
+        restored = false
         courseGeneration++
         todoGeneration++
         courseJob?.cancel()
@@ -87,7 +96,7 @@ internal class HomeRefresh(
     fun refresh(userInitiated: Boolean) {
         val gen = ++todoGeneration
         todoJob?.cancel()
-        loadCourses(pendingSemesterId ?: state.selectedSemesterId, reloadSemesters = true, userInitiated)
+        loadCourses(pendingSemesterId ?: state.selectedSemesterId.takeUnless { restored }, reloadSemesters = true, userInitiated)
         // Main.immediate 下课程请求也可能同步过期并触发 clear()。
         if (gen != todoGeneration) return
         state = state.copy(loadingTodos = true)
@@ -113,6 +122,7 @@ internal class HomeRefresh(
 
     fun switchSemester(id: Long) {
         if (id == (pendingSemesterId ?: state.selectedSemesterId)) return
+        restored = false
         loadCourses(id, reloadSemesters = false, userInitiated = false)
     }
 
@@ -130,6 +140,7 @@ internal class HomeRefresh(
                 val items = courses(selected)
                 if (!isActive || gen != courseGeneration) return@launch
                 val changed = state.selectedSemesterId != selected
+                restored = false
                 // 标签和列表一次提交；切换失败时保留原学期，允许重试同一目标。
                 state = state.copy(
                     semesters = terms, selectedSemesterId = selected, courses = items, courseError = null,

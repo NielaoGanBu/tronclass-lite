@@ -25,6 +25,7 @@ object CampusSession {
     // 这是宿主已有的站点与用户联合标识，只用于阻止不同账号混用离线课表，不随分享或备份导出。
     private const val PROFILE = "classroom_profile"
     private const val DORM_OWNER = "verified_dorm_owner"
+    private val STALE = java.time.Duration.ofHours(12)
     private const val DORM_READING = "last_dorm_reading"
     @Volatile private var activeProfile: String? = null
     // In-memory only. Never take a name from an imported schedule, wallet, or previous session.
@@ -101,6 +102,20 @@ object CampusSession {
         }
     }
 
+    /**
+     * 畅课会话过期后，只经学校统一认证的跳转续一次，不接触密码。学校要求重新输入密码时返回 false，
+     * 断网和服务故障照常抛出。调用方仍须重新核实账号，统一认证里可能已换成别人。
+     */
+    suspend fun renewClassroom(valid: () -> Boolean): Boolean = try {
+        schoolRequest(valid) { portal, _ ->
+            portal.resume(UsstPortal.Service.CLASSROOM)
+            portal.flushCookies()
+        }
+        true
+    } catch (_: UsstPortal.SignInRequired) {
+        false
+    }
+
     /** 首次认证后同步课表、考试、成绩。恢复旧绑定时补全缺失的课表或教务身份。 */
     suspend fun linkClassroom(
         context: Context, key: String, fresh: Boolean, missingName: Boolean = false, valid: () -> Boolean,
@@ -135,6 +150,14 @@ object CampusSession {
                 throw e
             } catch (_: Exception) {
                 // The classroom remains usable with the generic salutation.
+            }
+            // 课表、考试和成绩超过半天没更新时在后台同步。失败不提示，本机内容照常可用。
+            if (saved.savedAt?.isBefore(java.time.Instant.now().minus(STALE)) == true) try {
+                sync(context, saved.username, valid = valid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (status.value is Status.Failed) status.value = Status.Idle
             }
             return null
         }

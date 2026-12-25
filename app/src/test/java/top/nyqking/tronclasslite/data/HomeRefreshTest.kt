@@ -64,6 +64,29 @@ class HomeRefreshTest {
     }
 
     @Test
+    fun cachedHomeShowsAtOnceThenFollowsTheCurrentSemester() = runTest {
+        val f = Fixture(this)
+        f.home.restore(HomeSnapshot(listOf(Semester(2)), 2, listOf(Course(20)), listOf(TodoItem(5)), loadingCourses = true))
+        assertEquals(20L, f.current.courses.single().id)
+        assertFalse(f.current.loadingCourses)
+        assertTrue(f.ready.isEmpty())
+        f.getTerms = { throw SocketTimeoutException() }
+        f.home.refresh(false)
+        runCurrent()
+        assertEquals("断网时保留上次内容", 20L, f.current.courses.single().id)
+        f.getTerms = { f.terms }
+        f.home.refresh(false)
+        runCurrent()
+        assertEquals("换学期后跟随学校当前学期", 1L, f.current.selectedSemesterId)
+        assertEquals(9L, f.current.todos.single().id)
+        f.home.switchSemester(3)
+        runCurrent()
+        f.home.refresh(false)
+        runCurrent()
+        assertEquals("手动选的学期不被刷新改掉", 3L, f.current.selectedSemesterId)
+    }
+
+    @Test
     fun semesterFailureDoesNotDiscardNewTodosAndNeverRunsTheCourseCallback() = runTest {
         val f = Fixture(this)
         f.getTerms = { throw ApiException("bad response") }

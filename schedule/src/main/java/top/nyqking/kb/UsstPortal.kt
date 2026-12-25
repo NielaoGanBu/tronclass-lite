@@ -164,7 +164,8 @@ internal class UsstPortal(
                 return visited.any { URI(it).host == "ids6.usst.edu.cn" }
             }
             if (reply.status !in redirects || reply.location.isNullOrBlank()) throw SignInRequired()
-            if (service == Service.DORM && URI(url).host == service.host && url != service.entry && reply.setCookies.isNotEmpty()) {
+            if (service != Service.ACADEMIC && URI(url).host == service.host && URI(url).port != 8600 &&
+                url != service.entry && reply.setCookies.isNotEmpty()) {
                 allowHomeReturn = true
             }
             url = runCatching { URI(url).resolve(reply.location).toASCIIString() }.getOrNull() ?: throw SignInRequired()

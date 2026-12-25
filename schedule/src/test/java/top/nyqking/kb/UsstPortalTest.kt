@@ -143,6 +143,22 @@ class UsstPortalTest {
         assertTrue(mock.trace.all { it.first.startsWith("https://") })
     }
 
+    @Test fun classroomTicketMayReturnToItsOwnLoginEntryOnce() {
+        var signedIn = false
+        val mock = FakeSchool { url, _ ->
+            when {
+                url == "$tc/login" -> if (signedIn) redirect("/user/index") else redirect("$cas/authserver/login")
+                url.startsWith(cas) -> redirect("$tc/login?ticket=ST")
+                "ticket=ST" in url -> { signedIn = true; redirect("/login", "test-classroom") }
+                else -> ok("<html>课堂</html>")
+            }
+        }
+        UsstPortal(mock).resume(UsstPortal.Service.CLASSROOM)
+        assertEquals("$tc/user/index", mock.trace.last().first)
+        val loop = FakeSchool { _, _ -> redirect("$tc/login") }
+        assertThrows(UsstPortal.SignInRequired::class.java) { UsstPortal(loop).resume(UsstPortal.Service.CLASSROOM) }
+    }
+
     @Test fun restrictsSchoolRedirectsAndUpgradesAdvertisedHttpWithoutSendingPlaintext() {
         val suffix = "/amp-auth-adapter/login?service=https%3A%2F%2F1906.usst.edu.cn%2Flogin%3Fa%3D1%26b%3D2"
         assertEquals(adapter + suffix, CampusSession.loginDestination("http://ehall.usst.edu.cn" + suffix))
