@@ -2,7 +2,7 @@
 
 上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载 v3.1.0 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.1.0/TronClass-Lite-3.1.0.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
+**[下载 v3.1.1 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.1.1/TronClass-Lite-3.1.1.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
 Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
@@ -63,7 +63,7 @@ Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
 ## 隐私与反馈
 
-学校登录由校方认证页处理。启用校外查询时，设备单独申请访问证书，手机仍会验证校方 HTTPS 连接。住理登录和充值使用住理与支付宝服务。本项目不代表学校、畅课或住理生活。
+学校登录由校方认证页处理，应用不读取也不保存学校密码。登录会一直保留到你退出：再次打开时先显示上次同步的内容，账号核实和更新在后台进行。畅课会话过期会自动经学校统一认证续登，学校要求重新输入密码时才会提示登录。上次的课程和作业加密保存在本机，退出登录即删除。启用校外查询时，设备单独申请访问证书，手机仍会验证校方 HTTPS 连接。住理登录和充值使用住理与支付宝服务。本项目不代表学校、畅课或住理生活。
 
 反馈问题时请附应用版本、Android 版本、所在页面、网络类型和错误码。请遮盖学号、宿舍位置、登录票据、支付订单、二维码和设备指纹，不要上传私有配置文件或完整日志。
 
