@@ -6,7 +6,7 @@ const vm = require("node:vm")
 const code = fs.readFileSync(path.join(__dirname, "../schedule/src/main/assets/kb_selection_read.js"), "utf8")
 const root = "https://jwgl.usst.edu.cn/jwglxt/xsxk/zzxkyzb_"
 const index = root + "cxZzxkYzbIndex.html?gnmkdm=N253512&layout=default"
-const detail = root + "cxJxbWithKchZzxkYzb.html?gnmkdm=N253512"
+const detail = root.replace("zzxkyzb_", "zzxkyzbjk_") + "cxJxbWithKchZzxkYzb.html?gnmkdm=N253512"
 const course = root + "cxZzxkYzbPartDisplay.html?gnmkdm=N253512"
 const chosen = root + "cxZzxkYzbChoosedDisplay.html?gnmkdm=N253512"
 
@@ -73,6 +73,13 @@ for (const [status,reason] of [[429,"limit"],[901,"login"],[401,"login"],[500,"d
     assert.equal(page.__kbReadPage().error, reason)
     assert.throws(() => page.complete(detail, []), /Read-only/)
 }
+const plain = render()
+plain.complete(course, { tmpList: [{ kch_id: "C1" }], sfxsjc: "0" })
+plain.complete(course, { flag: "0", msg: "discard" })
+plain.complete(chosen, null)
+assert.deepEqual(JSON.parse(JSON.stringify(plain.__kbReadPage().records.map(r => r.data))), [{ tmpList: [{ kch_id: "C1" }] }, []])
+plain.complete(course, 0)
+assert.equal(plain.__kbReadPage().error, "data")
 const challenge = render()
 const redacted = render()
 redacted.complete(detail, [{kch_id:'C1',jxb_id:'J1',jxbzls:1,do_jxb_id:'discard'}], 'kch_id=C1&csrftoken=discard')

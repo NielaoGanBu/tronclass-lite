@@ -2,10 +2,11 @@
 (() => {
   'use strict';
   const base = '/jwglxt/xsxk/zzxkyzb_cx';
+  // 学校页面展开教学班时用的是 zzxkyzbjk_ 前缀，其余查询是 zzxkyzb_。
+  const detail = '/jwglxt/xsxk/zzxkyzbjk_cxJxbWithKchZzxkYzb.html';
   const entry = base + 'ZzxkYzbIndex.html';
   const pages = [entry, base + 'ZzxkYzbDisplay.html', base + 'ZzxkYzbChoosed.html'];
-  const endpoints = ['ZzxkYzbPartDisplay', 'JxbWithKchZzxkYzb', 'ZzxkYzbChoosedDisplay']
-    .map(name => base + name + '.html');
+  const endpoints = [base + 'ZzxkYzbPartDisplay.html', detail, base + 'ZzxkYzbChoosedDisplay.html'];
   if (location.origin !== 'https://jwgl.usst.edu.cn' || !pages.includes(location.pathname) ||
       top.location.pathname !== entry || new URL(top.location.href).searchParams.get('gnmkdm') !== 'N253512') return;
 
@@ -79,8 +80,13 @@
             return;
           }
           const data = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
-          if (info.path === endpoints[0]) item.data = {flag: data.flag, tmpList: data.tmpList.map(pick)};
-          else item.data = data.map(pick);
+          // 校方用 0 表示拒绝访问，用 flag 为 0 表示本次查询未通过，页面会自行提示原因。
+          if (data === 0 || data === '0') { state.error = 'data'; return; }
+          if (info.path === endpoints[0]) {
+            if (data && String(data.flag) === '0') return;
+            item.data = {tmpList: (data.tmpList || []).map(pick)};
+            if (data.flag != null) item.data.flag = data.flag;
+          } else item.data = (data || []).map(pick);
           state.records.push(item);
         } catch (_) { state.error = 'challenge'; }
       }, {once:true});

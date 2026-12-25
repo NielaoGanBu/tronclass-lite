@@ -115,7 +115,7 @@ internal fun SelectionList(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (!favorites) item("round") { round() }
+        if (!favorites) item("round") { Column { round() } }
         if (editable) {
             item("summary") { SelectionSummary(plan, pairs) }
             item("toolbar") {

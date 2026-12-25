@@ -46,6 +46,18 @@ internal object SelectionControls {
         return result
     }
 
+    /** 仅供只读查询使用。遇到重复或无关字段时取第一个，不据此判断能否提交。 */
+    fun hidden(html: String): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        for (tag in input.findAll(html.replace(nonMarkup, ""))) {
+            val values = attr.findAll(tag.value).associate { it.groupValues[1].lowercase() to it.groupValues.drop(2).joinToString("") }
+            val key = values["id"] ?: values["name"] ?: continue
+            val value = values["value"] ?: continue
+            if (!values["type"].equals("password", true) && value.length <= 1024) result.putIfAbsent(key, value)
+        }
+        return result
+    }
+
     fun token(html: String) = page(html).getValue("csrftoken").also { require(protectedValue.matches(it)) }
 
     fun verifiedPage(raw: UsstPortal.Response, grade: SelectionRound.Grade, student: String): Map<String, String> {

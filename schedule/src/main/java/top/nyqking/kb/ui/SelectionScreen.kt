@@ -1,13 +1,16 @@
 package top.nyqking.kb.ui
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -18,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,9 +45,14 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.net.toUri
 import java.time.Clock
 import java.time.LocalDateTime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import top.nyqking.kb.CampusSession
 import top.nyqking.kb.Candidate
 import top.nyqking.kb.CoursePart
+import top.nyqking.kb.OfficialRoster
 import top.nyqking.kb.SelectionCategory
 import top.nyqking.kb.SelectionPlan
 import top.nyqking.kb.SelectionRound
@@ -83,6 +92,7 @@ internal fun SelectionScreen(
     clock: Clock = Clock.systemUTC(),
     editor: MutableState<SelectionDraft?> = remember { mutableStateOf(null) },
     allowWatchDemo: Boolean = true,
+    readRoster: suspend (Context, SelectionScope) -> OfficialRoster = CampusSession::officialRoster,
     onDismiss: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -97,6 +107,21 @@ internal fun SelectionScreen(
         mutableIntStateOf(if (simulation?.hasRun == true || online && WatchJobs.display.value?.owner == scope) 3 else 0)
     }
     var web by remember { mutableStateOf<AcademicPage?>(null) }
+    var official by remember(scope, online) { mutableStateOf(RosterState()) }
+    var officialReads by remember(scope, online) { mutableIntStateOf(0) }
+    LaunchedEffect(scope, online, officialReads) {
+        if (scope == null || !online) return@LaunchedEffect
+        official = official.copy(loading = true, failure = null)
+        official = try {
+            RosterState(readRoster(ctx.applicationContext, scope), loading = false)
+        } catch (e: OfficialRoster.Failure) {
+            official.copy(failure = e, loading = false)
+        } catch (e: CancellationException) {
+            // 账号在读取途中变化时，请求会被取消而本页可能仍在。
+            if (currentCoroutineContext().isActive) official = official.copy(loading = false)
+            throw e
+        }
+    }
     var error by remember { mutableStateOf<String?>(null) }
     var replace by remember { mutableStateOf<Candidate?>(null) }
     var remove by remember { mutableStateOf<Candidate?>(null) }
@@ -257,6 +282,10 @@ internal fun SelectionScreen(
                     onAdd = { editor.value = SelectionDraft(favorite = page == 1, category = category ?: SelectionCategory.OTHER) },
                     onChange = { put(it) }, onEdit = { editor.value = SelectionDraft.edit(it) },
                 ) {
+                    if (online) {
+                        OfficialRosterCard(official, onRefresh = { officialReads++ }, onLogin = ::manualSelection)
+                        Spacer(Modifier.height(10.dp))
+                    }
                     SelectionRoundCard(
                         plan.grade, scope.takeIf { editable && !demo }, clock, foreground, resumeCount,
                         onGrade = { grade -> if (editable) save(plan.copy(grade = grade)) else plan = plan.copy(grade = grade) },
@@ -286,6 +315,10 @@ internal fun SelectionScreen(
         SpringConfirmDialog("操作未完成", it, "知道了", onConfirm = { error = null }, onDismiss = { error = null })
     }
     web?.takeIf { online }?.let { page ->
-        SchoolSignIn(academicPage = page, onAuthenticated = {}, onDismiss = { web = null })
+        SchoolSignIn(academicPage = page, onAuthenticated = {}, onDismiss = {
+            web = null
+            // 可能刚重新登录或改过选课，关闭官网后重新读取。
+            officialReads++
+        })
     }
 }

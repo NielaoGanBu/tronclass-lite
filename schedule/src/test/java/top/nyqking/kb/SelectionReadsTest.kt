@@ -49,7 +49,7 @@ class SelectionReadsTest {
         override fun setCookie(url: String, value: String) = error("unexpected cookie mutation")
         override fun send(url: String, body: String?, cookies: String): UsstPortal.Response {
             assertEquals("synthetic", cookies)
-            assertTrue(url.startsWith(UsstPortal.JWGL + "/jwglxt/xsxk/zzxkyzb_cx"))
+            assertTrue(url.startsWith(UsstPortal.JWGL + "/jwglxt/xsxk/zzxkyzb"))
             assertTrue(url.endsWith("?gnmkdm=N253512"))
             calls.add(url)
             val data = when {
@@ -114,6 +114,7 @@ class SelectionReadsTest {
 
     @Test fun allowsOnlyTrustedResourcesAndExactReadPaths() {
         val path = UsstPortal.JWGL + SelectionRead.CLASSES.path
+        assertEquals(UsstPortal.JWGL + "/jwglxt/xsxk/zzxkyzbjk_cxJxbWithKchZzxkYzb.html", path)
         assertTrue(SelectionRead.allowedResource(path, "POST"))
         assertTrue(SelectionRead.allowedResource(SelectionRound.ENTRY, "GET"))
         assertTrue(SelectionRead.allowedResource(UsstPortal.JWGL + "/jwglxt/js/common.js", "GET"))

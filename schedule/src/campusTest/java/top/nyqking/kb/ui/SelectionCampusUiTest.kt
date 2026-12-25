@@ -41,9 +41,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import top.nyqking.kb.Candidate
+import top.nyqking.kb.ChosenSection
 import top.nyqking.kb.CoursePart
 import top.nyqking.kb.CourseSlot
 import top.nyqking.kb.Meeting
+import top.nyqking.kb.OfficialRoster
 import top.nyqking.kb.SelectionCategory
 import top.nyqking.kb.SelectionPlan
 import top.nyqking.kb.SelectionRound
@@ -86,13 +88,15 @@ class SelectionCampusUiTest {
     private fun render(
         plan: SelectionPlan = sample, now: Instant = opening.minusSeconds(3723),
         dark: Boolean = false, font: Float = 1f, offline: Boolean = false,
+        roster: () -> OfficialRoster = { OfficialRoster(emptyList(), open = true) },
     ) {
         SelectionStore.save(ctx, scope, plan)
         val clock = Clock.fixed(now, ZoneId.of("America/New_York"))
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(2f, font)) {
                 KbTheme(darkTheme = dark) {
-                    SelectionScreen(scope, demo = false, offline, foreground = true, resumeCount = 1, clock = clock) {}
+                    SelectionScreen(scope, demo = false, offline, foreground = true, resumeCount = 1, clock = clock,
+                        readRoster = { _, _ -> roster() }) {}
                 }
             }
         }
@@ -127,6 +131,42 @@ class SelectionCampusUiTest {
         assertEquals(SelectionRound.NOTICE, shadowOf(ui.activity).nextStartedActivity.dataString)
         ui.onNodeWithText("操作指南").performClick()
         assertEquals(SelectionRound.GUIDE, shadowOf(ui.activity).nextStartedActivity.dataString)
+    }
+
+    private val enrolled = OfficialRoster(listOf("工程光学", "大学物理", "程序设计", "工程实训", "科学史").mapIndexed { i, name ->
+        ChosenSection("C$i", "J$i", "$name · 0$i 班", "星期${"一二三四五"[i]}第3-4节{1-16周}", 200 + 50 * i, "2200012$i",
+            name, "$name-0$i", "林老师", "一教 10$i")
+    }, open = true)
+
+    @Test fun chosenCoursesLoadWithoutAnyTapAndRefreshKeepsThemOnFailure() {
+        var failure: Exception? = null
+        var reads = 0
+        render(roster = { reads++; failure?.let { throw OfficialRoster.Failure("LIST", it) }; enrolled })
+        ui.waitForIdle()
+        ui.onNodeWithText("官网已选 · 5 个教学班").assertIsDisplayed()
+        ui.onNodeWithText("共 15 学分").assertIsDisplayed()
+        ui.onNodeWithText("星期一第3-4节{1-16周} · 一教 100").assertIsDisplayed()
+        assertEquals(0, ui.onAllNodesWithText("科学史").fetchSemanticsNodes().size)
+        capture("official-roster")
+        ui.onNodeWithText("展开全部 5 个").performClick()
+        ui.onNodeWithText("科学史").assertExists()
+        ui.onNodeWithText("收起").performClick()
+        failure = java.net.SocketTimeoutException()
+        ui.onNodeWithText("刷新").performClick()
+        ui.waitForIdle()
+        assertEquals(2, reads)
+        ui.onNodeWithText("诊断码 XK-LIST-NET").assertIsDisplayed()
+        ui.onNodeWithText("官网已选 · 5 个教学班").assertIsDisplayed()
+    }
+
+    @Test fun expiredSchoolLoginOffersSignInInsteadOfAnEmptyList() {
+        render(dark = true, roster = { throw OfficialRoster.Failure("ACCOUNT", UsstPortal.SignInRequired()) })
+        ui.waitForIdle()
+        ui.onNodeWithText("教务登录已失效，请重新登录学校账号。").assertIsDisplayed()
+        assertEquals(0, ui.onAllNodesWithText("官网返回的已选列表为空。").fetchSemanticsNodes().size)
+        capture("official-roster-login")
+        ui.onNodeWithText("重新登录").performClick()
+        ui.onNodeWithText("校方自主选课").assertExists()
     }
 
     @Test fun addMultipleTimesEditAndDeleteInOneLocalList() {

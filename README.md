@@ -2,7 +2,7 @@
 
 上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载 v3.1.1 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.1.1/TronClass-Lite-3.1.1.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
+**[下载 v3.1.2 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.1.2/TronClass-Lite-3.1.2.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
 Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
@@ -42,6 +42,7 @@ Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
 ## 自主选课（v3.0.6 起）
 
+- 打开「校园 → 自主选课」会自动读取本人在教务官网的已选课程，教务登录过期时先自动续登一次。读取失败会写明原因和诊断码，不会显示成空列表。
 - 「校园 → 自主选课」提供按年级计算的第一轮开放时段、一次性提醒、手动教学班清单、收藏和预排课表。**预排不会提交选课。** 请在校方官网核对已选、余量及最终结果。[选课说明](docs/usst/3.0.2-beta.1/SELECTION.md)
 - [v3.0.5 余量监测与自动加选](docs/usst/3.0.5-watch/AUTOMATIC_ADDITION.md)复用已有教务会话。默认只提醒，符合条件的通识综合素养普通单班可由本人逐班授权一次。**正常账号下点「确认授权并开始自动加选」后，满足条件时会向教务系统实际提交。** 本次开发只使用合成数据和本机回环，未联调真实账号或操作个人选课记录。
 

@@ -281,10 +281,22 @@ object CampusSession {
         context: Context, username: String, week: Int, day: Int, sections: List<Int>, afterWebLogin: Boolean,
     ) = query(context, afterWebLogin) { it.rooms(username, week, day, sections) }
 
-    /** 复用教务互斥锁、账号代次和本站 Cookie。选课查询不跟随重定向或在后台静默恢复 SSO。 */
+    /** 打开自主选课时读取本人已选。先补齐账号绑定，教务会话过期则经统一认证续一次。 */
+    internal suspend fun officialRoster(context: Context, scope: SelectionScope): OfficialRoster = OfficialRoster.step("ACCOUNT") {
+        if (!hasVerifiedSession(context)) throw UsstPortal.SignInRequired()
+        val student = withContext(Dispatchers.IO) { ScheduleStore.read(context)?.username?.takeIf(String::isNotBlank) }
+        if (student == null || verifiedDormOwner(context, scope.profile, student) == null)
+            sync(context, student, valid = { activeProfile == scope.profile })
+        selectionRead(context, scope, recover = true) { portal, _ -> OfficialRoster.read(portal) }
+    }
+
+    /**
+     * 复用教务互斥锁、账号代次和本站 Cookie。后台监测不恢复 SSO；只有用户当面打开的只读查询才传 recover，
+     * 且续登后仍要核对学号。
+     */
     internal suspend fun <T> selectionRead(
         context: Context, scope: SelectionScope, valid: () -> Boolean = { true },
-        bindCookies: Boolean = false,
+        bindCookies: Boolean = false, recover: Boolean = false,
         action: (UsstPortal, String) -> T,
     ): T = schoolRequest({ valid() && activeProfile == scope.profile }) { portal, guard ->
         val student = ScheduleStore.read(context)?.username?.takeIf { it.isNotBlank() }
@@ -293,7 +305,15 @@ object CampusSession {
             throw WatchFailure(WatchBlock.SESSION)
         // 核实当前教务 Cookie 所属学号，不能把本学期课表当作下一学期已选。
         val same = if (bindCookies) portal.selectionGuard() else null
-        UsstAcademicApi(portal).studentName(student)
+        val api = UsstAcademicApi(portal)
+        try {
+            api.studentName(student)
+        } catch (e: UsstPortal.SignInRequired) {
+            if (!recover) throw e
+            portal.resume(UsstPortal.Service.ACADEMIC)
+            api.studentName(student)
+            portal.flushCookies()
+        }
         same?.invoke()
         guard()
         action(portal, student).also { guard() }

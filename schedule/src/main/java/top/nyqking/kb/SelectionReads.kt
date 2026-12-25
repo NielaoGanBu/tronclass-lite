@@ -11,11 +11,12 @@ import java.net.URI
 import java.net.URLEncoder
 
 /** 只承认本次官网页面实际发出过的查询。不存在任意 URL、提交或退换课入口。 */
-internal enum class SelectionRead(val suffix: String) {
-    COURSES("ZzxkYzbPartDisplay"), CLASSES("JxbWithKchZzxkYzb"), CHOSEN("ZzxkYzbChoosedDisplay"),
-    DISPLAY("ZzxkYzbDisplay");
+internal enum class SelectionRead(name: String) {
+    // 教学班明细在官网脚本里用的是 zzxkyzbjk_ 前缀，与其余查询不同。
+    COURSES("zzxkyzb_cxZzxkYzbPartDisplay"), CLASSES("zzxkyzbjk_cxJxbWithKchZzxkYzb"),
+    CHOSEN("zzxkyzb_cxZzxkYzbChoosedDisplay"), DISPLAY("zzxkyzb_cxZzxkYzbDisplay");
 
-    val path get() = "/jwglxt/xsxk/zzxkyzb_cx$suffix.html"
+    val path = "/jwglxt/xsxk/$name.html"
 
     companion object {
         fun allowedResource(url: String, method: String): Boolean = runCatching {
@@ -105,7 +106,8 @@ internal data class OfficialSection(
     val controls: Map<String, String> = emptyMap(),
 )
 internal data class ChosenSection(val course: String, val section: String, val label: String, val time: String,
-    val credits: Int? = null, val code: String = "")
+    val credits: Int? = null, val code: String = "", val name: String = label, val className: String = "",
+    val teacher: String = "", val room: String = "")
 internal class SelectionSnapshot(
     val scope: SelectionScope, val grade: String, val open: Boolean,
     val courses: List<OfficialCourse>, val sections: List<OfficialSection>,
@@ -122,6 +124,11 @@ internal fun JsonObject.text(key: String): String {
 }
 
 private fun String.display() = replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
+
+/** 教师字段为「工号/姓名/职称」，多人以分号分隔。只显示姓名。 */
+private fun teachers(raw: String) = raw.display().split(';').map { item ->
+    if ('/' in item) item.split('/')[1].trim() else item.trim()
+}.filter(String::isNotEmpty).distinct().joinToString("、").take(80)
 
 internal object SelectionReads {
     fun json(body: String): JsonElement {
@@ -179,7 +186,10 @@ internal object SelectionReads {
         val label = listOf(row.text("kcmc").display().ifBlank { row.text("kch").ifBlank { course } },
             row.text("jxbmc").display().ifBlank { id }).filter(String::isNotBlank).joinToString(" · ")
         require(label.isNotBlank())
-        ChosenSection(course, id, label, row.text("sksj").display(), SelectionCredits.parse(row.text("xf")), row.text("kch"))
+        val name = row.text("kcmc").display()
+        ChosenSection(course, id, label, row.text("sksj").display(), SelectionCredits.parse(row.text("xf")), row.text("kch"),
+            name.ifBlank { label }, if (name.isBlank()) "" else row.text("jxbmc").display(),
+            teachers(row.text("jsxx")), row.text("jxdd").display())
     }
 
     fun classes(value: JsonElement, request: SelectionRequest?, courses: Map<String, OfficialCourse>,
@@ -193,7 +203,7 @@ internal object SelectionReads {
             val type = row.text("kklxdm").ifBlank { request?.category.orEmpty() }.ifBlank { category }
             require(request?.category.isNullOrBlank() || type == request?.category)
             val target = WatchTarget(type, id, section, TeachingClass(info.name, info.code, name,
-                row.text("jsxx").display().take(80), credits = SelectionCredits.parse(row.text("xf")) ?: info.credits))
+                teachers(row.text("jsxx")), credits = SelectionCredits.parse(row.text("xf")) ?: info.credits))
             val seats = SeatCount.fromDetail(row.text("jxbrl"), row.text("yxzrs"))
             OfficialSection(target, seats, row.text("sksj").display(), row.text("jxdd").display(),
                 request?.takeIf { it.explicitTerm }, SelectionControls.capture(row))
@@ -234,8 +244,8 @@ internal object SelectionReads {
                 SelectionRead.DISPLAY -> if (request?.category == "10" && request.isPost) display = request
                 SelectionRead.COURSES -> {
                     val page = data.asJsonObject
-                    // flag 的成功码未经核实。只展示确实返回的行，不能从 flag 推断权限。
-                    require(page.has("flag") && page.get("flag").isJsonPrimitive)
+                    // 官网脚本只把 flag 为 0 当作失败，成功时不一定带 flag。只展示确实返回的行。
+                    if (page.has("flag")) require(page.text("flag") != "0")
                     for (row in rows(page.get("tmpList"))) {
                         val item = course(row, request)
                         courses[item.id] = item

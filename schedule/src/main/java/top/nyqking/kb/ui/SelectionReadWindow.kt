@@ -67,7 +67,7 @@ internal fun SelectionReadWindow(scope: SelectionScope, dismiss: () -> Unit, acc
                 busy = false
                 return@LaunchedEffect
             }
-            script = CampusSession.selectionRead(ctx, scope) { _, _ ->
+            script = CampusSession.selectionRead(ctx, scope, recover = true) { _, _ ->
                 ctx.assets.open("kb_selection_read.js").bufferedReader().use { it.readText() }
             }
         } catch (e: Exception) {
