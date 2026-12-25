@@ -2,7 +2,7 @@
 
 上海理工大学学生使用的非官方 Android 客户端，前身是畅课 Lite。打开「今天」就能看到下一节课在哪上、有没有正在进行的签到、最近一份作业什么时候截止。
 
-**[下载 v3.0.9 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.0.9/TronClass-Lite-3.0.9.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
+**[下载 v3.1.0 正式版 APK](https://github.com/NielaoGanBu/usst-assistant/releases/download/v3.1.0/TronClass-Lite-3.1.0.apk)**　·　[最新发布与校验文件](https://github.com/NielaoGanBu/usst-assistant/releases/latest)　·　[反馈问题](https://github.com/NielaoGanBu/usst-assistant/issues)
 
 Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 
@@ -58,6 +58,7 @@ Android 8.0 及以上 · ARM64 手机 · Kotlin / Jetpack Compose
 - 充值前核对学校项目和金额，再到支付宝确认收款方。支付后若显示待核实，请先查单和核对余额，避免重复付款。
 - 点「扫码洗浴」对准浴室设备屏幕，也可手动输入编号或 MAC。登录住理后，通用「扫一扫」也可识别厂商七位屏幕码。扫码只查询设备，无需保存为常用设备。
 - 核对项目、设备编号、位置、状态、单价、预扣和余额扣费方式后，点「确认开水」才会发起联网洗浴。无法确认远程能力、计价或余额渠道时，请按现场提示使用按键或官方住理生活。没有启用蓝牙控制或免密签约。
+- 查询或开水失败时，页面会写明原因和住理的回复，并附一个可复制的诊断码。反馈问题时请带上它。
 - **关闭页面不会停水。** 在用水页点「结束用水」，或从住理钱包点「查看并结束」。断网、超时或状态不明时，请核对现场水流和住理账单，避免重复开水。最终费用以已核实的结算账单为准。联网启停与计费尚未在真实浴室设备上验证。
 
 ## 隐私与反馈
